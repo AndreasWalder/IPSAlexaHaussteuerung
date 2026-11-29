@@ -1127,6 +1127,43 @@ function iah_rc_house_status_display(array $result,array $filters=[]): array
 }
 
 
+/** Find a uniquely identified archived signal beneath the device's approved source. */
+function iah_rc_generic_archive_source_signal(array $device,string $role,array $inventory): int
+{
+    $source=(int)($device['archiveSourceId']??0);
+    if($source<=0||!function_exists('IPS_ObjectExists')||!IPS_ObjectExists($source)
+        ||!function_exists('IPS_GetChildrenIDs'))return 0;
+    $names=[
+        'powerWatts'=>['wirkleistung','pm1_0_apower','switch_0_apower'],
+        'energy'=>['gesamtverbrauch','pm1_0_aenergy_total','switch_0_aenergy_total'],
+        'temperature'=>['temperatur','temperature'],
+        'batteryLevel'=>['batteriestand','battery level','battery_level'],
+        'motion'=>['bewegung','motion'],
+        'status'=>['status','geraetestatus']
+    ];
+    if(!isset($names[$role]))return 0;
+    $wanted=array_map('iah_rc_norm',$names[$role]);
+    $queue=[[$source,0]];$visited=[];$hits=[];
+    while($queue!==[]&&count($visited)<35){
+        [$parent,$depth]=array_shift($queue);
+        if(isset($visited[$parent]))continue;
+        $visited[$parent]=true;
+        try{$children=IPS_GetChildrenIDs($parent);}catch(Throwable $e){continue;}
+        foreach((array)$children as $id){
+            $id=(int)$id;
+            if(!IPS_ObjectExists($id))continue;
+            try{$obj=IPS_GetObject($id);}catch(Throwable $e){continue;}
+            $type=(int)($obj['ObjectType']??-1);
+            if(($type===0||$type===1)&&$depth<2){$queue[]=[$id,$depth+1];continue;}
+            if($type!==2||!isset($inventory[$id])||!IPS_VariableExists($id))continue;
+            $ident=iah_rc_norm((string)($obj['ObjectIdent']??''));
+            $name=iah_rc_norm((string)($obj['ObjectName']??''));
+            if(in_array($name,$wanted,true)||in_array($ident,$wanted,true))$hits[$id]=true;
+        }
+    }
+    return count($hits)===1?(int)array_key_first($hits):0;
+}
+
 /** Status overview for any explicitly matched, already approved typed device. */
 function iah_rc_generic_device_status(array $catalog,string $spoken,int $archiveId,?array $scope=null): ?array
 {
@@ -1186,6 +1223,8 @@ function iah_rc_generic_device_status(array $catalog,string $spoken,int $archive
         foreach(['powerWatts','temperature','energy','batteryLevel','status','motion'] as $role){
             if(isset($props[$role]))continue;
             $id=(int)($dev['reads'][$role]??0);
+            if($id<=0||!isset($inventory[$id]))
+                $id=iah_rc_generic_archive_source_signal($dev,$role,$inventory);
             if($id<=0||!isset($inventory[$id]))continue;
             try{$values=AC_GetLoggedValues($archiveId,$id,max(0,time()-7*86400),time(),1);}
             catch(Throwable $e){continue;}
