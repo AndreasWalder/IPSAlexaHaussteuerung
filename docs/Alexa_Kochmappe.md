@@ -8,7 +8,11 @@ Beim Antippen eines Rezepts oder beim Sprachaufruf öffnet sich dieselbe Rezepts
 
 Bei mehreren Treffern kannst du die angebotene Ziffer sagen oder die Kachel antippen. Die Rezeptseite bittet das Echo per APL, den Bildschirm beim Lesen bis zu 15 Minuten wach zu halten. Danach gilt der angefragte Leerlauf von zwei Minuten. Die tatsächliche Laufzeit hängt vom Echo ab.
 
+**Zurück** führt aus einem Rezept auf die zuletzt geöffnete Seite der Rezeptübersicht, zur Zutatensuche oder zur nummerierten Auswahl. Ein Kochvorschlag, der zu einem Rezept geöffnet wurde, führt zurück zum Rezept. **Haus** öffnet die Hausstartseite.
+
 Beim geöffneten Rezept funktionieren Anfragen wie „Ersten Schritt vorlesen“, „Nächster Schritt“, „Lies die Zubereitung vor“ und „Welche Zutaten brauche ich dafür?“. „Zeige mir Rezepte mit Milch und Eiern“ sucht in den Zutatenlisten nach beiden Zutatennamen. Bei „Rezepte mit nur Milch und Eiern“ erscheinen Rezepte mit weniger zusätzlichen Zutaten zuerst. Wenn der Skill den Satz nicht erkennt, lässt sich der vorhandene Einstieg „Frage …“ verwenden. Zusätzliche Sprechmuster stehen in der Alexa-Intent-Datei.
+
+Im geöffneten Rezept liest „Vorlesen“ den aktuellen Schritt und „Und dann?“ den nächsten. Bei „Wie mache ich das bei meinem Dampfbackofen?“ verwendet der Skill das geöffnete Rezept oder fragt nach dem Gericht, wenn der Bezug fehlt.
 
 Unter der Zubereitung stehen **Empfohlene Geräte**. „Bitte Einstellungen übernehmen“ nennt eine Vorschau der im Rezept angegebenen Ofenwerte. Die Vorschau ist eine Datenbasis für spätere Geräteanbindung und führt keine Geräteaktion aus.
 

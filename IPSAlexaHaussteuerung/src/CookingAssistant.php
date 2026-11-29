@@ -32,6 +32,9 @@ final class IAHCookingAssistant
         if (preg_match('/^(?:welche |was fuer |die |alle )?zutaten\b|^was (?:fuer zutaten )?brauche ich dafuer\b/', $text)) {
             return ['kind'=>'ingredients'];
         }
+        if (in_array($text, ['vorlesen','weiter vorlesen','noch einmal','wiederholen'], true)) {
+            return ['kind'=>'step','step'=>'current','contextOnly'=>true];
+        }
         if (preg_match('/^(?:alle |die ganze |die |ganze |komplette )?(?:kochschritte|schritte|zubereitung|rezept)(?: (?:vorlesen|vor|lesen))+$/', $text)
             || in_array($text, ['alle schritte','ganze zubereitung','komplette zubereitung'], true)) return ['kind'=>'steps'];
         if (preg_match('/^(?:(?:wiederhole|was ist|wie lautet) )?(?:(?:der|den|die|das) )?(?:((?:erste|zweite|dritte|vierte|fuenfte|sechste|siebte|achte|neunte|zehnte|letzte|naechste|vorherige|aktuelle)[nr]?) )?(?:schritt|zubereitungsschritt|zubereitung)(?: (?:nummer )?(\d+|eins|zwei|drei|vier|fuenf|sechs|sieben|acht|neun|zehn))?(?: (?:vorlesen|vor|lesen|zeigen|wiederholen))*$/', $text, $match)) {
@@ -43,7 +46,7 @@ final class IAHCookingAssistant
                 'letzte'=>'last','naechste'=>'next','vorherige'=>'previous', default=>'current'
             }];
         }
-        if (preg_match('/^(?:naechster|weiter|mach weiter)(?: schritt)?$|^wie geht es weiter$/', $text)) return ['kind'=>'step','step'=>'next','contextOnly'=>true];
+        if (preg_match('/^(?:naechster|weiter|mach weiter)(?: schritt)?$|^wie geht es weiter$|^(?:und )?dann$/', $text)) return ['kind'=>'step','step'=>'next','contextOnly'=>true];
         if (preg_match('/^(?:geraeteempfehlung|empfohlene geraete)$|^(?:welche geraete|welches geraet)\b.*\b(?:brauche|dafuer|rezept|kochen|verwenden)\b/', $text)) return ['kind'=>'devices'];
         if (preg_match('/^(?:wie (?:lange|lang|heiss|warm)|bei welcher temperatur|wie viel grad|welche temperatur)\b.*\b(?:dafuer|rezept|backen|ofen|kochen|garen|braten|heissluft)\b|^wie lang(?:e)? dauert (?:das|es)$/', $text)) {
             return ['kind'=>'cookingSettings','contextOnly'=>true];

@@ -2888,7 +2888,7 @@ function Execute($request = null)
         }
         // IAH_ALEXA_QUESTION_CAPTURE_END
         // IAH_COOKING_BEGIN
-        // IAH_COOKING_DIALOG_V7
+        // IAH_COOKING_DIALOG_V8
         $hasCookingTile = false;
         foreach ((array)($launchCatalog['tiles'] ?? []) as $cookingTileIndex => $cookingTile) {
             if (($cookingTile['id'] ?? '') === 'kochen') {
@@ -2904,16 +2904,28 @@ function Execute($request = null)
         $cookingArgs = (array)($APL['args'] ?? []);
         $cookingEvent = '';
         $cookingValue = '';
+        $cookingBackKeys = ['zurück','zurueck','zuruck','back'];
         if ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'iahCooking'
-            && in_array($cookingArgs[1] ?? '', ['page','recipe','searchPage'], true)) {
+            && in_array($cookingArgs[1] ?? '', ['page','recipe','searchPage','back'], true)) {
             $cookingEvent = $cookingArgs[1];
             $cookingValue = is_scalar($cookingArgs[2] ?? null) ? (string)$cookingArgs[2] : '';
         } elseif ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'GetHaus'
             && (($cookingArgs[1] ?? '') === 'kochen'
                 || (($cookingArgs[1] ?? '') === 'home' && ($cookingArgs[2] ?? '') === 'kochen'))) {
             $cookingEvent = 'open';
+        } elseif ((!$iahVoiceIsAplEvent && ($IS_BACK || in_array(mb_strtolower(trim($iahVoiceSpoken)), $cookingBackKeys, true)))
+            || ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'GetHaus'
+                && in_array(($cookingArgs[1] ?? '') === 'home' ? ($cookingArgs[2] ?? '') : ($cookingArgs[1] ?? ''),
+                    $cookingBackKeys, true))) {
+            $cookingEvent = 'back';
+        } elseif (!$iahVoiceIsAplEvent && $iahVoiceRequestType === 'IntentRequest' && $iahVoiceSpoken === ''
+            && !$iahOwnCommandIntent && empty($APL['args'])
+            && ($iahDedicatedSearchIntent || strcasecmp((string)$intentName, 'GetHaus') === 0)
+            && ($iahDedicatedSearchIntent || trim((string)$rawSlotsToText($rawSlots)) === '')) {
+            $cookingEvent = 'emptyQuestion';
         }
-        $cookingLeave = $IS_LAUNCH || $IS_BACK || $wantsExit
+        $cookingLeave = $IS_LAUNCH || (!$iahVoiceIsAplEvent && ($wantsExit
+            || in_array(mb_strtolower(trim($iahVoiceSpoken)), ['haus','hauptmenü','hauptmenue','hausstartseite'], true)))
             || ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'GetHaus'
                 && ($cookingArgs[1] ?? '') === 'home' && ($cookingArgs[2] ?? '') === '');
         if (function_exists('IAH_GetCookingResponse')

@@ -198,7 +198,8 @@ final class IAHCookingPresentation
                     ['type'=>'Container','direction'=>'row','alignItems'=>'center','justifyContent'=>'spaceBetween','items'=>[
                         ['type'=>'Text','text'=>'${payload.cooking.title}','color'=>self::ACCENT,
                             'fontSize'=>'${viewport.width >= 700 ? 32 : 25}','fontWeight'=>'bold','grow'=>1,'shrink'=>1],
-                        self::button('Kochen','page',0)
+                        self::button('Zurück','back','cooking'),
+                        self::homeButton()
                     ]],
                     ['type'=>'Text','text'=>'${payload.cooking.subject}','color'=>self::ACCENT,'fontSize'=>'20dp','paddingBottom'=>'10dp'],
                     ['type'=>'ScrollView','width'=>'100%','grow'=>1,'shrink'=>1,
@@ -206,6 +207,18 @@ final class IAHCookingPresentation
                 ]]
             ]]];
         return ['doc'=>$document,'ds'=>['cooking'=>$data],'token'=>'iah-cooking-advice'];
+    }
+
+    public static function pageForRecipe(array $recipes, string $recipeId): int
+    {
+        return intdiv((int)array_search($recipeId,array_column($recipes,'id'),true),self::PAGE_SIZE);
+    }
+
+    private static function homeButton(): array
+    {
+        return ['type'=>'TouchWrapper',
+            'onPress'=>['type'=>'SendEvent','arguments'=>['GetHaus','home']],
+            'item'=>['type'=>'Text','text'=>'Haus','color'=>self::ACCENT,'fontSize'=>'22dp']];
     }
 
     public static function render(array $recipes, array $selection, string $base, string $token): array
@@ -230,8 +243,7 @@ final class IAHCookingPresentation
             $devices = $selection['recommendation']['devices'] ?? [];
             $data['recommendation'] = self::escape('Empfohlene Geräte: '
                 .($devices === [] ? 'Keine eindeutige Empfehlung aus dem Rezept.' : implode(', ', $devices)));
-            $recipeIndex = array_search($recipe['id'], array_column($recipes, 'id'), true);
-            $navigation[] = self::button('Übersicht', 'page', intdiv((int)$recipeIndex, self::PAGE_SIZE));
+            $navigation[] = self::button('Zurück', 'back', 'cooking');
             $items[] = self::detail();
         } else {
             $search = $selection['search'] ?? null;
@@ -261,11 +273,7 @@ final class IAHCookingPresentation
                 $items[] = ['type'=>'Container', 'direction'=>'row', 'alignItems'=>'center', 'justifyContent'=>'center', 'items'=>$controls];
             }
         }
-        if (!$numberedChoices) {
-            $navigation[] = ['type'=>'TouchWrapper',
-                'onPress'=>['type'=>'SendEvent','arguments'=>['GetHaus','home']],
-                'item'=>['type'=>'Text','text'=>'Haus','color'=>self::ACCENT,'fontSize'=>'22dp']];
-        }
+        if (!$numberedChoices) $navigation[] = self::homeButton();
         $data['title'] = htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         array_unshift($items, ['type'=>'Container','direction'=>'row','alignItems'=>'center','justifyContent'=>'spaceBetween',
             'items'=>[

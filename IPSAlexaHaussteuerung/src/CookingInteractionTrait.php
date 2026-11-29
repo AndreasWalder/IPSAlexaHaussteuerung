@@ -19,10 +19,27 @@ trait IAHCookingInteractionTrait
             is_array($row) && (int)($row['until'] ?? 0) >= $now);
         if ($replace !== null) {
             unset($saved[$key]);
-            $saved[$key] = $replace + ['until'=>$now + 45 * 60];
+            $replace['until'] = $now + 45 * 60;
+            $saved[$key] = $replace;
             $this->WriteAttributeString('CookingProgress', json_encode(array_slice($saved,-32,null,true), JSON_THROW_ON_ERROR));
         }
         return $saved[$key] ?? [];
+    }
+
+    private function cookingRecipesByIds(array $recipes, array $ids): array
+    {
+        $lookup = array_column($recipes,null,'id');
+        $ordered = [];
+        foreach (array_slice($ids,0,12) as $id) if (isset($lookup[$id])) $ordered[] = $lookup[$id];
+        return $ordered;
+    }
+
+    private function cookingSelectionView(array $progress, array $recipes, string $recipeId): array
+    {
+        $view = $progress['view'] ?? $progress['back'] ?? null;
+        if (($view['kind'] ?? '') === 'recipe') $view = $view['back'] ?? null;
+        if (is_array($view)) return $view;
+        return ['kind'=>'all','page'=>IAHCookingPresentation::pageForRecipe($recipes,$recipeId)];
     }
 
     private function cookingDevices(): array
@@ -62,7 +79,7 @@ trait IAHCookingInteractionTrait
         $speech = count($results) === 1 ? 'Ich habe ein passendes Rezept gefunden.' : 'Ich habe '.count($results).' passende Rezepte gefunden.';
         if ($few) $speech .= ' Zuerst kommen die Rezepte mit den wenigsten zusätzlichen Zutaten.';
         if (!$screen) $speech .= ' '.implode(', ', array_column(array_slice($results,0,5),'title')).'.';
-        $response = ['speech'=>$first || !$screen ? $speech : ''];
+        $response = ['speech'=>$first || !$screen ? $speech : '', 'searchMatches'=>count($results)];
         if ($screen) {
             $response['apl'] = IAHCookingPresentation::render($results, ['page'=>(int)($query['page'] ?? 0),
                 'search'=>['terms'=>$terms,'few'=>$few]], $this->ReadPropertyString('BaseUrl'),$this->ReadPropertyString('Token'));
@@ -115,7 +132,7 @@ trait IAHCookingInteractionTrait
                 'current'=>max(1,$current), default=>(int)$command['step']
             };
             if (!isset($steps[$number-1])) return ['speech'=>'Das Rezept hat '.count($steps).' Zubereitungsschritte.'];
-            $this->cookingProgress($progressKey, ['recipe'=>$recipe['id'],'step'=>$number]);
+            $this->cookingProgress($progressKey, array_replace($progress, ['recipe'=>$recipe['id'],'step'=>$number]));
             return ['speech'=>'Schritt '.$number.'. '.$steps[$number-1]];
         }
         if (in_array($command['kind'], ['devices','settings','cookingSettings'], true)) {
@@ -174,8 +191,12 @@ trait IAHCookingInteractionTrait
             'summary'=>mb_substr(strip_tags($result['summary']),0,460),'device'=>$device['name']??'',
             'note'=>is_string($result['note']??null) ? mb_substr(strip_tags($result['note']),0,420) : '',
             'cards'=>IAHCookingAssistant::adviceCards($result)];
+        $back = $previous['view'] ?? $previous['back'] ?? ['kind'=>'all','page'=>0];
+        if (($previous['mode'] ?? '') === 'recipe' && !empty($previous['recipe'])) {
+            $back = ['kind'=>'recipe','id'=>$previous['recipe'],'back'=>$back,'step'=>(int)($previous['step']??0)];
+        }
         $this->cookingProgress($progressKey, ['mode'=>'advice', 'recipe'=>$recipe['id'] ?? null,
-            'step'=>(int)($previous['step'] ?? 0), 'advice'=>$plan]);
+            'step'=>(int)($previous['step'] ?? 0), 'advice'=>$plan, 'back'=>$back]);
         $response = ['speech'=>$plan['summary']];
         if ($screen) $response['apl'] = IAHCookingPresentation::advice($plan);
         return $response;
