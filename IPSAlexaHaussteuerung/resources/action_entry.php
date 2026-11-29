@@ -2354,6 +2354,7 @@ function Execute($request = null)
             $deviceRoom = '';
             $deviceBadge = '';
             $deviceBadgeColor = '#80DCC0';
+            $deviceMessageText = $visualText;
             if ($deviceCards) {
                 if ($title !== '' && preg_match('/^'.preg_quote($title, '/').'\s+(?:im|in der|in den)\s+([^:]{2,60}):/iu', $visualText, $roomMatch))
                     $deviceRoom = trim($roomMatch[1]);
@@ -2369,17 +2370,52 @@ function Execute($request = null)
                             $deviceBadge = 'In Ordnung';
                     }
                 }
+                // The header already communicates reachability and fault state.
+                // Keep those rows in the datasource for diagnostics, but avoid
+                // wasting valuable display space on duplicate status tiles.
+                $deviceCardIndices = array_keys($readings);
+                if ($deviceBadge !== '') {
+                    $deviceCardIndices = array_values(array_filter($deviceCardIndices,
+                        static function(int $i) use($readings): bool {
+                            $label = mb_strtolower((string)($readings[$i]['label']??''), 'UTF-8');
+                            return preg_match('/erreichbarkeit|verbindung|\\bfehler\\b|\\bstörung\\b|\\bstoerung\\b/u', $label)!==1;
+                        }));
+                }
+                // The full voice response remains unchanged. Visually, avoid
+                // reading out metrics again in the explanation card.
+                if (in_array($answerSource, ['shelly_status','device_status'], true)) {
+                    $short = $visualText;
+                    if ($deviceRoom !== '') {
+                        $short = preg_replace('/^'.preg_quote($title,'/').'\\s+(?:im|in der|in den)\\s+'
+                            .preg_quote($deviceRoom,'/').'\\s*:\\s*/iu', '', $short) ?? $short;
+                    }
+                    $parts = preg_split('/;\\s*/u', $short) ?: [];
+                    $facts = array_values(array_filter(array_map('trim',$parts),
+                        static fn(string $part):bool => $part!=='' &&
+                            preg_match('/(?:leistungsaufnahme|gesamtverbrauch|\\bverbrauch\\b|\\btemperatur\\b|\\bkilowattstunden\\b|\\bwatt\\b)/iu', $part)!==1));
+                    if ($facts !== []) {
+                        $deviceMessageText = implode('; ', $facts);
+                        $deviceMessageText = mb_strtoupper(mb_substr($deviceMessageText,0,1,'UTF-8'),'UTF-8')
+                            .mb_substr($deviceMessageText,1,null,'UTF-8');
+                        if (!preg_match('/[.!?]$/u',$deviceMessageText)) $deviceMessageText .= '.';
+                    }
+                }
                 $priority = static function (array $row): int {
                     $label = mb_strtolower((string)($row['label']??''), 'UTF-8');
                     if (preg_match('/leistung|temperatur|verbrauch|energie|batterie|feuchte|helligkeit|position|laufzeit/u', $label)) return 0;
                     if (preg_match('/fehler|stör|stoer|verbind|erreich|online/u', $label)) return 2;
                     return 1;
                 };
-                $indices = array_keys($readings);
+                $indices = $deviceCardIndices;
                 usort($indices, static fn(int $a, int $b): int =>
                     $priority($readings[$a]) <=> $priority($readings[$b]) ?: $a <=> $b);
                 // One hero card (also when there are two or four readings).
                 $heroIndex = array_shift($indices);
+                // A report with just health/status readings has no numeric hero:
+                // show its verified status row instead of rendering an empty tile.
+                if ($heroIndex === null && $readings !== []) {
+                    $heroIndex = (int)array_key_first($readings);
+                }
                 $tile = static function (int $i, bool $hero, array $readings): array {
                     $value = trim((string)($readings[$i]['value']??''));
                     $alert = preg_match('/offline|nicht erreichbar|störung|stoerung|fehler/ui', $value)
@@ -2433,7 +2469,7 @@ function Execute($request = null)
                         'items'=>[
                             ['type'=>'Text','text'=>'STATUSBERICHT','fontSize'=>'$'.'{metricLabelFont}',
                                 'fontWeight'=>'bold','color'=>'#83C7D6'],
-                            ['type'=>'Text','text'=>'$'.'{summary.text}',
+                            ['type'=>'Text','text'=>'$'.'{summary.message}',
                                 'fontSize'=>'$'.'{messageFont}','lineHeight'=>'140%',
                                 'color'=>'#E7F3F8']
                         ]
@@ -2626,6 +2662,8 @@ function Execute($request = null)
                                     'height' => '0dp',
                                     'grow' => 1,
                                     'spacing' => $deviceCards ? '25dp' : '8dp',
+                                    'paddingBottom' => $deviceCards
+                                        ? '${viewport.height < 600 ? 112 : 68}' : '0dp',
                                     'items' => [$body],
                                 ],
                             ],
@@ -2637,6 +2675,7 @@ function Execute($request = null)
                         'title' => $title,
                         'subtitle' => $deviceRoom,
                         'healthBadge' => $deviceBadge,
+                        'message' => str_replace(["\\r\\n", "\\r", "\\n"], '<br>', $escape($deviceMessageText)),
                         'text' => str_replace(["\r\n", "\r", "\n"], '<br>', $escape($visualText)),
                         'rowCount' => count($readings),
                         'readings' => array_map(static fn(array $row): array => [
