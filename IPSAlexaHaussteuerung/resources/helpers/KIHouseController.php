@@ -271,7 +271,7 @@ function iah_rc_shelly_status_query(array $catalog,string $spoken,?array $scope=
         $online=$props['online'];
         if(is_bool($online)){
             $details[]=$online?'ist erreichbar':'ist nicht erreichbar';
-            $rows[]=['label'=>'Erreichbarkeit','value'=>$online?'Online':'Offline'];
+            $rows[]=['label'=>'✅ Erreichbarkeit','value'=>$online?'Online':'Offline'];
         }
     }
     $error=$props['error']??null;
@@ -286,12 +286,12 @@ function iah_rc_shelly_status_query(array $catalog,string $spoken,?array $scope=
     if(isset($props['powerWatts']) && is_numeric($props['powerWatts'])){
         $watts=(float)$props['powerWatts'];
         $details[]='Leistungsaufnahme '.number_format($watts,1,',','.').' Watt';
-        $rows[]=['label'=>'Leistung','value'=>number_format($watts,1,',','.').' W'];
+        $rows[]=['label'=>'⚡ Leistung','value'=>number_format($watts,1,',','.').' W'];
     }
     if(isset($props['energy']) && is_numeric($props['energy'])){
         $kwh=(float)$props['energy'];
         $details[]='erfasster Gesamtverbrauch '.number_format($kwh,2,',','.').' Kilowattstunden';
-        $rows[]=['label'=>'Gesamtverbrauch','value'=>number_format($kwh,2,',','.').' kWh'];
+        $rows[]=['label'=>'⚡ Gesamtverbrauch','value'=>number_format($kwh,2,',','.').' kWh'];
     }
     if($details===[])return null;
     $answer=$device['name'].' im '.$device['room'].': '.implode('; ',$details).'.';
@@ -1126,6 +1126,90 @@ function iah_rc_house_status_display(array $result,array $filters=[]): array
     return ['answerSource'=>'house_status','displayRows'=>$rows,'displayTitle'=>$title,'displayIcon'=>$icon];
 }
 
+
+/** Status overview for any explicitly matched, already approved typed device. */
+function iah_rc_generic_device_status(array $catalog,string $spoken,int $archiveId,?array $scope=null): ?array
+{
+    $q=iah_rc_norm($spoken);
+    if(!preg_match('/(?:wie geht|wie ist|status|zustand|funktioniert|erreichbar|stoerung|fehler)/',$q)
+        ||preg_match('/(?:schalte|einschalten|ausschalten|starte|stoppe|oeffne|schliesse)/',$q))return null;
+    $matches=[];$best=0;
+    foreach(iah_rc_scope_devices(iah_rc_index_catalog($catalog),$scope) as $dev){
+        if(empty($dev['typed'])||empty($dev['reads']))continue;
+        foreach(array_merge([(string)$dev['name']],(array)($dev['synonyms']??[])) as $alias){
+            $name=iah_rc_norm((string)$alias);$len=mb_strlen($name);
+            if($len<5||!str_contains($q,$name))continue;
+            if($len>$best){$matches=[];$best=$len;}
+            if($len===$best)$matches[(string)$dev['id']]=$dev;
+        }
+    }
+    if(count($matches)!==1)return null;
+    $dev=reset($matches);$props=(array)(iah_rc_state($dev)['properties']??[]);
+    $facts=[];$rows=[];
+    $push=static function(string $icon,string $label,string $value) use(&$rows):void{
+        $rows[]=['label'=>$icon.' '.$label,'value'=>$value];
+    };
+    if(isset($props['online'])&&is_bool($props['online'])){
+        $ok=$props['online'];$facts[]=$ok?'erreichbar':'nicht erreichbar';
+        $push($ok?'✅':'🔴','Verbindung',$ok?'Online':'Offline');
+    }
+    if(array_key_exists('error',$props)){
+        $error=$props['error'];
+        $clear=$error===false||is_string($error)&&in_array(iah_rc_norm($error),
+            ['keine stoerung','kein fehler','ok','none','no error'],true);
+        if($clear){$facts[]='keine gemeldete Störung';$push('✅','Fehler','Keine');}
+        elseif($error===true||is_string($error)&&trim($error)!==''){
+            $value=$error===true?'Störung gemeldet':mb_substr(strip_tags($error),0,100);
+            $facts[]='Störung: '.$value;$push('🔴','Fehler',$value);
+        }
+    }
+    foreach(['powerWatts'=>['⚡','Leistung','W'],'energy'=>['⚡','Energie','kWh'],
+        'temperature'=>['🌡️','Temperatur','°C'],'humidity'=>['💧','Luftfeuchte','%'],
+        'batteryLevel'=>['🔋','Batterie','%'],'illuminance'=>['💡','Helligkeit','lx'],
+        'position'=>['🪟','Position','%']] as $role=>[$icon,$label,$unit]){
+        $value=$props[$role]??null;
+        if(!is_numeric($value)||is_bool($value))continue;
+        $shown=number_format((float)$value,$role==='energy'?2:1,',','.').' '.$unit;
+        $facts[]=$label.' '.$shown;$push($icon,$label,$shown);
+        if(count($rows)>=6)break;
+    }
+    if($facts===[]&&isset($props['status'])&&is_scalar($props['status'])){
+        $v=mb_substr(strip_tags((string)$props['status']),0,80);
+        if($v!==''){$facts[]='Status '.$v;$push('ℹ️','Status',$v);}
+    }
+    if($facts===[]&&isset($props['power'])&&is_bool($props['power'])){
+        $v=$props['power']?'Ein':'Aus';$facts[]='Schaltzustand '.$v;$push('💡','Schaltzustand',$v);
+    }
+    // Read only the archive of the exact approved device roles, not arbitrary house variables.
+    if(count($rows)<3&&iah_archive_valid($archiveId)){
+        $inventory=iah_archive_inventory($archiveId);
+        foreach(['powerWatts','temperature','energy','batteryLevel','status','motion'] as $role){
+            if(isset($props[$role]))continue;
+            $id=(int)($dev['reads'][$role]??0);
+            if($id<=0||!isset($inventory[$id]))continue;
+            try{$values=AC_GetLoggedValues($archiveId,$id,max(0,time()-7*86400),time(),1);}
+            catch(Throwable $e){continue;}
+            if(!is_array($values)||!isset($values[0]))continue;
+            $v=$values[0]['Value']??null;$at=(int)($values[0]['TimeStamp']??0);
+            if($at<=0||(!is_bool($v)&&!is_numeric($v)))continue;
+            $display=is_bool($v)?($v?'Ja':'Nein'):number_format((float)$v,1,',','.');
+            $when=date('d.m. H:i',$at);
+            $facts[]='Archiv '.$role.' '.$display.' vom '.$when;
+            $push('🕘','Archiv '.$role,$display.' · '.$when);
+            break;
+        }
+    }
+    if($facts===[])return null;
+    $icons=['light'=>'light','dimmer'=>'light','blind'=>'blind','window'=>'window',
+        'door'=>'door','heating'=>'temperature','temperature'=>'temperature',
+        'smoke'=>'alarm','alarm'=>'alarm','water_leak'=>'water','camera'=>'camera',
+        'network'=>'network','robot'=>'robot','fan'=>'fan','irrigation'=>'water',
+        'weather'=>'weather','energy'=>'energy','switch'=>'energy'];
+    return ['handled'=>true,'answer'=>$dev['name'].' ('.$dev['room'].'): '.implode('; ',$facts).'.',
+        'answerSource'=>'device_status','displayTitle'=>$dev['name'],
+        'displayIcon'=>$icons[$dev['type']]??'device','displayRows'=>$rows];
+}
+
 /** Read a matched RoboHub robot from its approved, read-only RoomsCatalog roles. */
 function iah_rc_robohub_status_query(array $catalog,string $text,?array $scope=null): ?array
 {
@@ -1543,6 +1627,12 @@ function iah_rc_voice(
             return $costFinish(['handled'=>true,'answer'=>'Diesen Raum oder diese Etage kann ich im RoomsCatalog nicht eindeutig zuordnen.']);
         $allowWrites=!$preview&&$scope===null&&(bool)($cfg['allow_writes']??false);
         $localText=$scope===null?$text:IAHHouseQuestionContext::withoutLocation($text,$catalog);
+        $genericStatus=iah_rc_generic_device_status($catalog,$localText,$archiveId,$scope);
+        if($genericStatus!==null){
+            $readSucceeded=true;
+            $readDetails=[['tool'=>'device_status','result'=>$genericStatus['displayRows']]];
+            return $costFinish($genericStatus);
+        }
         $local=iah_rc_preview_lights($localText,$catalog,$scope)
             ??iah_rc_window_answer($localText,$catalog,$scope)
             ??iah_rc_room_temperature($localText,$catalog,$scope)
