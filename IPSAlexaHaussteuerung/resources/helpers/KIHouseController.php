@@ -271,7 +271,7 @@ function iah_rc_shelly_status_query(array $catalog,string $spoken,?array $scope=
         $online=$props['online'];
         if(is_bool($online)){
             $details[]=$online?'ist erreichbar':'ist nicht erreichbar';
-            $rows[]=['label'=>'✅ Erreichbarkeit','value'=>$online?'Online':'Offline'];
+            $rows[]=['label'=>$online?'✅ Erreichbarkeit':'🔴 Erreichbarkeit','value'=>$online?'Online':'Offline'];
         }
     }
     $error=$props['error']??null;
@@ -279,10 +279,15 @@ function iah_rc_shelly_status_query(array $catalog,string $spoken,?array $scope=
         $normal=iah_rc_norm($error);
         if(in_array($normal,['keine stoerung','kein fehler','ok','none','no error'],true)){
             $details[]='meldet keine Störung';
+            $rows[]=['label'=>'✅ Fehler','value'=>'Keine'];
         }else{
             $details[]='meldet einen Fehler: '.mb_substr(strip_tags($error),0,100);
+            $rows[]=['label'=>'🔴 Fehler','value'=>mb_substr(strip_tags($error),0,100)];
         }
-    }elseif($error===false)$details[]='meldet keine Störung';
+    }elseif($error===false){
+        $details[]='meldet keine Störung';
+        $rows[]=['label'=>'✅ Fehler','value'=>'Keine'];
+    }
     if(isset($props['powerWatts']) && is_numeric($props['powerWatts'])){
         $watts=(float)$props['powerWatts'];
         $details[]='Leistungsaufnahme '.number_format($watts,1,',','.').' Watt';
@@ -295,7 +300,6 @@ function iah_rc_shelly_status_query(array $catalog,string $spoken,?array $scope=
     }
     if($details===[])return null;
     $answer=$device['name'].' im '.$device['room'].': '.implode('; ',$details).'.';
-    if(isset($props['powerWatts']))$answer.=' Der Betriebszustand des angeschlossenen Geräts ist aus der Leistung allein nicht sicher ableitbar.';
     return ['handled'=>true,'answer'=>$answer,'answerSource'=>'shelly_status',
         'displayTitle'=>$device['name'],'displayIcon'=>'energy','displayRows'=>$rows];
 }
