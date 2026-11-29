@@ -2440,11 +2440,11 @@ function Execute($request = null)
                                     'fontSize'=>$aplExpr('metricLabelFont'),'fontWeight'=>500,
                                     'color'=>'#ADC0CC','maxLines'=>2,'shrink'=>1]
                             ]],
-                        ['type'=>'Text','text'=>$content,
+                        ['type'=>'Text','text'=>$content,'paddingTop'=>$hero?'15dp':'10dp',
                             'fontSize'=>$hero?$aplExpr('heroValueFont'):$aplExpr('metricValueFont'),
                             'fontWeight'=>'bold','color'=>$color,'maxLines'=>2,'shrink'=>1]
                     ];
-                    if($hero)$items[]=['type'=>'Text','text'=>'MESSWERT',
+                    if($hero)$items[]=['type'=>'Text','text'=>'MESSWERT','paddingTop'=>'10dp',
                         'fontSize'=>$aplExpr('viewport.width < 600 ? 13 : 15'),
                         'color'=>'#79B8B8','letterSpacing'=>'1.5dp'];
                     return [
@@ -2471,7 +2471,10 @@ function Execute($request = null)
                 if($sideIndices!==[]){
                     $sideTiles=[];
                     $singleSide=count($sideIndices)===1;
-                    foreach($sideIndices as $i)$sideTiles[]=$metric($i,false,$singleSide);
+                    foreach($sideIndices as $i){
+                        if($sideTiles!==[])$sideTiles[]=['type'=>'Container','height'=>'14dp'];
+                        $sideTiles[]=$metric($i,false,$singleSide);
+                    }
                     $topColumns[]=['type'=>'Container',
                         'width'=>$aplExpr('viewport.width < 720 ? "100%" : "39%"'),
                         'direction'=>'column','spacing'=>'14dp','items'=>$sideTiles];
@@ -2505,20 +2508,26 @@ function Execute($request = null)
                                 'items'=>[
                                     ['type'=>'Frame','width'=>'26dp','height'=>'4dp','borderRadius'=>'2dp',
                                         'backgroundColor'=>$accent],
-                                    ['type'=>'Text','text'=>'STATUSBERICHT',
+                                    ['type'=>'Text','text'=>'STATUSBERICHT','paddingLeft'=>'12dp',
                                         'fontSize'=>$aplExpr('metricLabelFont'),'fontWeight'=>'bold',
                                         'color'=>'#9FB6C2']
                                 ]],
-                            ['type'=>'Text','text'=>$aplExpr('summary.message'),
+                            ['type'=>'Text','text'=>$aplExpr('summary.message'),'paddingTop'=>'14dp',
                                 'fontSize'=>$aplExpr('messageFont'),'lineHeight'=>'140%',
                                 'color'=>'#E1EDF2','maxLines'=>5]
                         ]
                     ]
                 ];
-                $body=[
-                    'type'=>'Container','width'=>'100%','spacing'=>'19dp',
-                    'items'=>[$metricLayout,...$extraMetrics,$report]
-                ];
+                // APL 1.4 does not reliably honour spacing on a parent Container.
+                // Explicit spacer items guarantee separation on older Echo Show devices.
+                $dashboardItems=[$metricLayout];
+                foreach($extraMetrics as $row){
+                    $dashboardItems[]=['type'=>'Container','height'=>'16dp'];
+                    $dashboardItems[]=$row;
+                }
+                $dashboardItems[]=['type'=>'Container','height'=>'22dp'];
+                $dashboardItems[]=$report;
+                $body=['type'=>'Container','width'=>'100%','items'=>$dashboardItems];
             }
             $heading = [
                 'type' => 'Text',
@@ -2661,8 +2670,10 @@ function Execute($request = null)
                     ]];
                 if ($deviceRoom !== '') $nameColumn['items'][]=[
                     'type'=>'Text','text'=>'$'.'{summary.subtitle}',
-                    'fontSize'=>'$'.'{metricLabelFont}','color'=>'#9FBBCB','maxLines'=>1
+                    'fontSize'=>'$'.'{metricLabelFont}','color'=>'#9FBBCB','maxLines'=>1,
+                    'paddingTop'=>'6dp'
                 ];
+                $nameColumn['paddingLeft']='18dp';
                 $heading['items'][1]=$nameColumn;
                 if ($deviceBadge !== '') $heading['items'][]=[
                     'type'=>'Frame','borderRadius'=>'20dp',
