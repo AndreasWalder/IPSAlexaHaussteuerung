@@ -3511,7 +3511,9 @@ PHP;
             if (!$closed) {
                 throw new RuntimeException('Der Symcon-Dienst kann die Kochmappe nicht speichern.');
             }
-            $recipes = IAHCookingCatalog::read($temporary, $this->cookingImageDirectory());
+            // Validate the document during upload. Images are extracted on
+            // the next catalog read, without the upload payload in memory.
+            $recipes = IAHCookingCatalog::read($temporary, null);
             if ($recipes === []) {
                 throw new RuntimeException('Die Datei enthält keine erkennbaren Rezeptüberschriften.');
             }

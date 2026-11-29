@@ -9,10 +9,22 @@ final class IAHCookingCatalog
         return trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', $value) ?? '');
     }
 
+    private static function readEntry(ZipArchive $zip, string $entry): ?string
+    {
+        $stat = $zip->statName($entry);
+        $size = (int)($stat['size'] ?? 0);
+        if ($stat === false || $size <= 0 || $size > 8 * 1024 * 1024) {
+            return null;
+        }
+        // A fixed length makes PHP reserve that buffer even for tiny ZIP entries.
+        $contents = $zip->getFromIndex($stat['index'], $size);
+        return is_string($contents) && strlen($contents) === $size ? $contents : null;
+    }
+
     private static function xml(ZipArchive $zip, string $entry): SimpleXMLElement
     {
-        $xml = $zip->getFromName($entry, 8 * 1024 * 1024);
-        if (!is_string($xml) || stripos($xml, '<!DOCTYPE') !== false) {
+        $xml = self::readEntry($zip, $entry);
+        if ($xml === null || stripos($xml, '<!DOCTYPE') !== false) {
             throw new RuntimeException('Die Word-Datei ist unvollständig.');
         }
         $document = simplexml_load_string($xml, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
@@ -24,7 +36,7 @@ final class IAHCookingCatalog
         return $document;
     }
 
-    public static function read(string $path, string $imageDirectory): array
+    public static function read(string $path, ?string $imageDirectory): array
     {
         if (!class_exists(ZipArchive::class) || !function_exists('simplexml_load_string')) {
             throw new RuntimeException('PHP benötigt ZipArchive und SimpleXML für die Kochmappe.');
@@ -67,13 +79,13 @@ final class IAHCookingCatalog
                     $recipes[] = ['id'=>substr(hash('sha256', $key . ':' . $current), 0, 20),
                         'title'=>$title, 'image'=>''];
                 }
-                if ($current === null || $recipes[$current]['image'] !== '') continue;
+                if ($imageDirectory === null || $current === null || $recipes[$current]['image'] !== '') continue;
                 foreach ($paragraph->xpath('.//a:blip') ?: [] as $image) {
                     $relation = $image->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships');
                     $entry = $media[(string)$relation['embed']] ?? '';
                     if ($entry === '') continue;
-                    $bytes = $zip->getFromName($entry, 8 * 1024 * 1024);
-                    if (!is_string($bytes)) continue;
+                    $bytes = self::readEntry($zip, $entry);
+                    if ($bytes === null) continue;
                     $mime = (@getimagesizefromstring($bytes) ?: [])['mime'] ?? '';
                     $extension = ['image/jpeg'=>'jpg', 'image/png'=>'png'][$mime] ?? '';
                     if ($extension === '') continue;
