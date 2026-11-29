@@ -124,34 +124,46 @@ ck38($heating->apl['datasources']['summary']['title']==='Warmwasser'
     && str_contains($heating->card[2],'Heizung.png'),
     'heating renders the category and live readings in the responsive summary');
 
-// V2 adaptive device pages: metric hero, responsive cards, status below.
+// V3 responsive device dashboard: balanced metrics, calm report, and legacy safety.
+$binding=static fn(string $expr):string=>'$'.'{'.$expr.'}';
 $wineRows=[
-    ['label'=>'⚡ Leistung','value'=>'4,4 W'],
+    ['label'=>'⚡ Leistung','value'=>'44,5 W'],
     ['label'=>'⚡ Gesamtverbrauch','value'=>'420,94 kWh'],
     ['label'=>'✅ Erreichbarkeit','value'=>'Online'],
     ['label'=>'✅ Fehler','value'=>'Keine']
 ];
-$wine=$summary('Weinschrank im Wintergarten: erreichbar; keine Störung; 4,4 Watt.',
+$wine=$summary('Weinschrank im Wintergarten: erreichbar; keine Störung; 44,5 Watt.',
     'Beantwortet','Wie geht es meinem Weinschrank?',true,
     'shelly_status',$wineRows,'Weinschrank','fridge');
 $wineData=$wine->apl['datasources']['summary'];
-$winePage=$wine->apl['document']['mainTemplate']['items'][0];
+$wineDocument=$wine->apl['document'];
+$winePage=$wineDocument['mainTemplate']['items'][0];
 $wineHeader=$winePage['items'][0];
-$wineBody=$winePage['items'][1]['items'][0];
+$wineScroll=$winePage['items'][1];
+$wineBody=$wineScroll['items'][0];
+$wineMetrics=$wineBody['items'][0];
+$wineHero=$wineMetrics['items'][0]['items'][0];
+$wineSide=$wineMetrics['items'][1]['items'][0];
+$wineReport=$wineBody['items'][1];
 ck38($wineData['subtitle']==='Wintergarten' && $wineData['healthBadge']==='In Ordnung'
-    && $wineData['readings']===$wineRows
-    && $wineData['message']==='Erreichbar; keine Störung.'
-    && $wineBody['items'][1]['item']['items'][0]['text']==='STATUSBERICHT',
-    'V2 shows room, grounded health, original values and the message below the tiles');
-ck38($wineBody['items'][0]['items'][0]['item']['items'][1]['fontSize']==='${heroValueFont}'
-    && $wineBody['items'][0]['items'][1]['direction']==='${viewport.width < 600 ? "column" : "row"}'
-    && count($wineBody['items'][0]['items'][1]['items'])===1
-    && $wineHeader['items'][1]['items'][0]['text']==='${summary.title}'
-    && $wineHeader['items'][2]['item']['text']==='${summary.healthBadge}',
-    'V2 renders a prominent metric, one secondary card and a status pill without duplicate health tiles');
-ck38($winePage['items'][1]['paddingBottom']==='${viewport.height < 600 ? 112 : 68}'
-    && $wineBody['items'][1]['item']['items'][1]['text']==='${summary.message}',
-    'V2 reserves bottom scrolling room and renders the short message instead of repeating metrics');
+    && $wineData['readings']===$wineRows && $wineData['message']==='Erreichbar; keine Störung.',
+    'V3 preserves verified facts and gives the message a concise display copy');
+ck38($wineDocument['background']['type']==='linear'
+    && $wineMetrics['direction']===$binding('viewport.width < 720 ? "column" : "row"')
+    && count($wineMetrics['items'])===2
+    && $wineMetrics['items'][0]['width']===$binding('viewport.width < 720 ? "100%" : "58%"')
+    && $wineMetrics['items'][1]['width']===$binding('viewport.width < 720 ? "100%" : "39%"')
+    && $wineHero['item']['items'][1]['fontSize']===$binding('heroValueFont')
+    && $wineHero['shadowRadius']==='9dp'
+    && $wineSide['item']['items'][1]['text']===$binding('summary.readings[1].value'),
+    'V3 fills the width with hero and secondary card and subtle depth');
+ck38($wineHeader['items'][0]['type']==='Frame'
+    && $wineHeader['items'][1]['items'][0]['text']===$binding('summary.title')
+    && $wineHeader['items'][2]['item']['text']===$binding('summary.healthBadge')
+    && $wineReport['item']['items'][0]['items'][1]['text']==='STATUSBERICHT'
+    && $wineReport['item']['items'][1]['text']===$binding('summary.message')
+    && $wineScroll['paddingBottom']==='20dp',
+    'V3 frames the icon and draws a separate status report without a giant empty footer');
 $one=$summary('Raumheizung im Wintergarten: 21 Grad.','Beantwortet',
     'Wie geht es meiner Heizung?',true,'device_status',
     [['label'=>'Temperatur','value'=>'21 °C']],'Raumheizung','temperature');
@@ -162,13 +174,28 @@ ck38(count($oneBody['items'][0]['items'])===1
     'One reading renders as one wide metric and never invents a healthy badge');
 $unknown=$summary('Nicht erreichbar.','Beantwortet','Wie geht es meinem Weinschrank?',true,
     'shelly_status',[['label'=>'Erreichbarkeit','value'=>'Offline']],'Weinschrank','fridge');
-ck38($unknown->apl['datasources']['summary']['healthBadge']==='Störung',
-    'Explicit offline readings result in the warning badge');
+ck38($unknown->apl['datasources']['summary']['healthBadge']==='Störung'
+    && count($unknown->apl['document']['mainTemplate']['items'][0]['items'][1]['items'][0]['items'][0]['items'])===1,
+    'Offline-only device still produces a warning and a real status tile');
+$multi=$summary('Mehrere Messwerte vorhanden.','Beantwortet','Wie geht es meinem Gerät?',true,
+    'device_status',[
+        ['label'=>'Leistung','value'=>'11 W'],
+        ['label'=>'Temperatur','value'=>'21 °C'],
+        ['label'=>'Verbrauch','value'=>'80 kWh'],
+        ['label'=>'Batterie','value'=>'72 %'],
+        ['label'=>'Erreichbarkeit','value'=>'Online']
+    ],'Mehrfachgerät','energy');
+$multiBody=$multi->apl['document']['mainTemplate']['items'][0]['items'][1]['items'][0];
+ck38(count($multiBody['items'])===3
+    && count($multiBody['items'][0]['items'][1]['items'])===2
+    && count($multiBody['items'][1]['items'])===1,
+    'Four measurements use a two-card right stack and a further responsive row');
 $choice=$summary('Welches Gerät meinst du?','Rückfrage','Wie geht es meiner Waschmaschine?',true,
     'home_connect_all',[['label'=>'1','value'=>'Siemens'],['label'=>'2','value'=>'AEG']]);
 $choiceBody=$choice->apl['document']['mainTemplate']['items'][0]['items'][1]['items'][0];
-ck38(($choiceBody['data']??null)==='${summary.readings}',
-    'Clarification remains a numbered-list dialog, not a status dashboard');
+ck38(($choiceBody['data']??null)===$binding('summary.readings')
+    && $choice->apl['document']['background']==='#0B1D28',
+    'Clarification remains a numbered-list dialog and keeps its original visual');
 
 $oldAction=str_replace($summaryBlock[0],"\$kiAlexaKeepOpen = static fn() => 'previous summary';",$action)
     ."\n// Custom Action retained\n";
