@@ -59,7 +59,9 @@ class IPSAlexaHaussteuerung extends IPSModule
     use IAHEchoRemoteTrait;
     use IAHWeatherForecastTrait;
     use IAHHomeConnectTrait;
-    use IAHAnnouncementTrait;
+    use IAHAnnouncementTrait {
+        MessageSink as private handleAnnouncementMessage;
+    }
 
     /** @var bool */
     private $isApplyingChanges = false;
@@ -75,7 +77,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterAttributeString('EchoRemoteLastResult', 'not_sent');
         $this->RegisterPropertyBoolean('TauernwetterForecastEnabled', true);
         $this->RegisterAttributeString('TauernwetterForecastCache', '{}');
-        $this->RegisterTimer('WeatherForecastRefresh', 0, 'IAH_RefreshWeatherForecast($_IPS["TARGET"]);');
+        $this->RegisterTimer('WeatherForecastRefresh', 0, self::timerScript('IAH_RefreshWeatherForecast($_IPS["TARGET"]);'));
         $this->RegisterPropertyBoolean('HomeConnectEnabled', true);
         $this->RegisterPropertyInteger('HomeConnectRootId', 0);
         $this->RegisterAttributeString('HomeConnectDeviceSettings', '{}');
@@ -85,8 +87,8 @@ class IPSAlexaHaussteuerung extends IPSModule
             'AnnouncementHistory'=>'[]', 'AnnouncementTemplatesSeen'=>'[]', 'AnnouncementSubscriptions'=>'[]'] as $name=>$value) {
             $this->RegisterAttributeString($name, $value);
         }
-        $this->RegisterTimer('AnnouncementDispatch', 0, 'IAH_ProcessAnnouncements($_IPS["TARGET"]);');
-        $this->RegisterTimer('AnnouncementRefresh', 60 * 1000, 'IAH_RefreshAnnouncements($_IPS["TARGET"]);');
+        $this->RegisterTimer('AnnouncementDispatch', 0, self::timerScript('IAH_ProcessAnnouncements($_IPS["TARGET"]);'));
+        $this->RegisterTimer('AnnouncementRefresh', 0, self::timerScript('IAH_RefreshAnnouncements($_IPS["TARGET"]);'));
         $this->RegisterPropertyString('BaseUrl', '');
         $this->RegisterPropertyString('Source', '');
         $this->RegisterPropertyString('Token', '');
@@ -168,9 +170,10 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterAttributeString('VoiceRulesDiagnosticTrace', '[]');
         $this->RegisterAttributeString('HouseQuestionContexts', '{}');
         $this->RegisterAttributeString('AlexaIntentSyncPreview', '');
-        $this->RegisterTimer('DelayedPageSwitch', 0, 'IAH_HandleDelayedPageSwitch($_IPS["TARGET"]);');
-        $this->RegisterTimer('KICostRefresh', (60 * 1000), 'IAH_UpdateKICostExchangeRate($_IPS["TARGET"]); IAH_RefreshKICostDisplay($_IPS["TARGET"]);');
-        $this->RegisterTimer('AlexaLogRefresh', (15 * 1000), 'IAH_RefreshAlexaLogBuffer($_IPS["TARGET"]);');
+        $this->RegisterTimer('DelayedPageSwitch', 0, self::timerScript('IAH_HandleDelayedPageSwitch($_IPS["TARGET"]);'));
+        $this->RegisterTimer('KICostRefresh', 0, self::timerScript(
+            'IAH_UpdateKICostExchangeRate($_IPS["TARGET"]); IAH_RefreshKICostDisplay($_IPS["TARGET"]);'));
+        $this->RegisterTimer('AlexaLogRefresh', 0, self::timerScript('IAH_RefreshAlexaLogBuffer($_IPS["TARGET"]);'));
 
         // Pages
         $this->RegisterPropertyString(
@@ -227,17 +230,53 @@ class IPSAlexaHaussteuerung extends IPSModule
     public function ApplyChanges()
     {
         $this->isApplyingChanges = true;
-        
-        parent::ApplyChanges();
-        $this->SetTimerInterval('WeatherForecastRefresh',$this->ReadPropertyBoolean('TauernwetterForecastEnabled')?1000:0);
-
-        $this->EnsureInfrastructure();
-
-        $this->RefreshAnnouncements();
-
-        $this->isApplyingChanges = false;
+        try {
+            parent::ApplyChanges();
+            $this->RegisterMessage(0, IPS_KERNELSTARTED);
+            $this->RegisterMessage(0, IPS_KERNELSHUTDOWN);
+            $this->EnsureInfrastructure();
+            $this->startBackgroundTimers();
+        } finally {
+            $this->isApplyingChanges = false;
+        }
     }
 
+    private function startBackgroundTimers(): void
+    {
+        if (IPS_GetKernelRunlevel() !== KR_READY) return;
+        $this->RefreshAnnouncements();
+        $this->configureBackgroundTimers(true);
+    }
+
+    private function configureBackgroundTimers(bool $running): void
+    {
+        $this->SetTimerInterval('WeatherForecastRefresh', $running && $this->ReadPropertyBoolean('TauernwetterForecastEnabled') ? 1000 : 0);
+        $this->SetTimerInterval('AnnouncementRefresh', $running ? 60 * 1000 : 0);
+        $this->SetTimerInterval('KICostRefresh', $running ? 60 * 1000 : 0);
+        $this->SetTimerInterval('AlexaLogRefresh', $running ? 15 * 1000 : 0);
+    }
+
+    public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
+    {
+        if ($SenderID === 0 && $Message === IPS_KERNELSTARTED) {
+            $this->startBackgroundTimers();
+            return;
+        }
+        if ($SenderID === 0 && $Message === IPS_KERNELSHUTDOWN) {
+            $this->configureBackgroundTimers(false);
+            $this->SetTimerInterval('AnnouncementDispatch', 0);
+            $this->SetTimerInterval('DelayedPageSwitch', 0);
+            return;
+        }
+        $this->handleAnnouncementMessage($TimeStamp, $SenderID, $Message, $Data);
+    }
+
+    private static function timerScript(string $command): string
+    {
+        $prefix = '<?php ';
+        $source = $prefix . 'if (IPS_GetKernelRunlevel() === KR_READY && IPS_InstanceExists($_IPS["TARGET"])) { ' . $command . ' }';
+        return substr(IAHSymconScriptSource::normalize($source), strlen($prefix));
+    }
 
     /**
      * Ensure categories & runtime variables exist
