@@ -4,7 +4,9 @@ In der Instanz **IPSAlexaHaussteuerung** steht oben **Kochen – Word-Kochmappe*
 
 Die Kachel **Kochen** auf dem Startbildschirm öffnet die Rezeptübersicht. Für den direkten Sprachaufruf **Kochen** als Wert im Alexa-Slot `Device` des vorhandenen `GetHaus`-Intents hinterlegen, falls Alexa das Wort noch nicht an den Skill liefert. Rezeptnamen können über den vorhandenen freien Frageslot übergeben werden, etwa mit „Frage Apfelstrudel“. Die ergänzten Muster „Zeige Rezept für …“ und „Öffne Rezept für …“ stehen in [HomeAgentFrageIntent.json](HomeAgentFrageIntent.json) und müssen für diese Satzformen im Alexa-Sprachmodell übernommen werden.
 
-Die Kochmappe wird nach einem neuen Upload neu eingelesen. Neue Rezeptnamen als Word-Überschrift oder im vorhandenen Überschriftenformat anlegen. Das erste eingebettete JPEG oder PNG ab der Überschrift dient als Rezeptfoto. Die Fotos werden über den bestehenden HTTPS-Bilder-WebHook ausgeliefert. Beim Antippen oder Sprachaufruf erscheint zuerst eine Seite mit Titel und Foto. Zutaten und Zubereitung werden in einem späteren Schritt ergänzt.
+Beim Antippen eines Rezepts oder beim Sprachaufruf öffnet sich dieselbe Rezeptseite. Das Foto steht links, die Zutaten rechts und die nummerierte Zubereitung darunter. Eine Zutat antippen, um sie abzuhaken. Die Häkchen gelten für die gerade geöffnete Seite.
+
+Die Kochmappe wird nach einem neuen Upload neu eingelesen. Neue Rezeptnamen als Word-Überschrift oder im vorhandenen Überschriftenformat anlegen. Überschriften wie **Zutaten** und **Zubereitung** helfen bei der Zuordnung. Die Seite verwendet den Text aus der Kochmappe. Das erste eingebettete JPEG oder PNG ab der Rezeptüberschrift dient als Foto und wird über den bestehenden HTTPS-Bilder-WebHook ausgeliefert.
 
 Für Rezepte ohne Foto verwendet die mitgelieferte Zuordnung diese Beispielbilder. Andere neue Rezepte ohne Bild erscheinen mit dem Kochsymbol.
 

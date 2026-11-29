@@ -3389,7 +3389,7 @@ PHP;
         }
         $stat = fstat($file);
         fclose($file);
-        $stamp = hash('sha256', $path . ':' . ($stat['mtime'] ?? '') . ':' . ($stat['size'] ?? '')
+        $stamp = hash('sha256', IAHCookingCatalog::FORMAT_VERSION . ':' . $path . ':' . ($stat['mtime'] ?? '') . ':' . ($stat['size'] ?? '')
             . ':' . ($stat['ino'] ?? ''));
         $cached = json_decode($this->ReadAttributeString('CookingCatalog'), true);
         if (($cached['stamp'] ?? '') === $stamp && is_array($cached['recipes'] ?? null)) {

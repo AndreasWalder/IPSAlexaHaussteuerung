@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 final class IAHCookingCatalog
 {
+    public const FORMAT_VERSION = 2;
+
     public static function key(string $value): string
     {
         $value = strtr(mb_strtolower($value, 'UTF-8'), ['ä'=>'ae', 'ö'=>'oe', 'ü'=>'ue', 'ß'=>'ss']);
@@ -60,24 +62,42 @@ final class IAHCookingCatalog
             $sections = ['gebaeck','kekse','vorspeisen','suppen','hauptspeisen','nachspeisen',
                 'getraenke','saefte und sirupe','marmeladen'];
             $document = self::xml($zip, 'word/document.xml');
-            foreach ($document->xpath('//w:body/w:p') ?: [] as $paragraph) {
+            $paragraphs = $document->xpath('//w:body/w:p') ?: [];
+            $tableOfContents = [];
+            $styledTitles = [];
+            $inTableOfContents = false;
+            foreach ($paragraphs as $paragraph) {
+                $paragraph->registerXPathNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+                $title = implode(' ', self::paragraphLines($paragraph));
+                if (self::key($title) === 'inhaltsverzeichnis') {
+                    $inTableOfContents = true;
+                } elseif ($inTableOfContents && $title !== '') {
+                    $tableOfContents[self::titleKey($title)] = true;
+                } elseif ($title !== '' && self::isRecipeHeading($paragraph)) {
+                    $styledTitles[self::titleKey($title)] = true;
+                }
+            }
+            $body = [];
+            foreach ($paragraphs as $paragraph) {
                 $paragraph->registerXPathNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
                 $paragraph->registerXPathNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
-                $parts = array_map(static fn(SimpleXMLElement $part): string => (string)$part,
-                    $paragraph->xpath('./w:r/w:t | ./w:hyperlink/w:r/w:t') ?: []);
-                $title = trim(preg_replace('/\s+/u', ' ', implode('', $parts)) ?? '');
+                $lines = self::paragraphLines($paragraph);
+                $title = implode(' ', $lines);
                 $key = self::key($title);
                 if ($key === 'inhaltsverzeichnis') break;
                 if (in_array($key, $sections, true)) {
                     $current = null;
                     continue;
                 }
-                $heading = $paragraph->xpath('./w:pPr/w:pStyle[starts-with(@w:val,"Heading") or starts-with(@w:val,"berschrift") or starts-with(@w:val,"Überschrift")]');
-                $large = $paragraph->xpath('./w:r[w:t]/w:rPr/w:sz[number(@w:val) >= 36 or (number(@w:val) >= 32 and ../w:b and ../w:color)]');
-                if ($key !== '' && ($heading || $large)) {
+                $titleKey = self::titleKey($title);
+                $boldTitle = isset($tableOfContents[$titleKey]) && !isset($styledTitles[$titleKey])
+                    && $paragraph->xpath('./w:r[w:t]/w:rPr/w:b[not(@w:val="0" or @w:val="false")]');
+                if ($key !== '' && (self::isRecipeHeading($paragraph) || $boldTitle)) {
                     $current = count($recipes);
                     $recipes[] = ['id'=>substr(hash('sha256', $key . ':' . $current), 0, 20),
                         'title'=>$title, 'image'=>''];
+                } elseif ($current !== null && $imageDirectory !== null) {
+                    foreach ($lines ?: [''] as $line) $body[$current][] = $line;
                 }
                 if ($imageDirectory === null || $current === null || $recipes[$current]['image'] !== '') continue;
                 foreach ($paragraph->xpath('.//a:blip') ?: [] as $image) {
@@ -97,10 +117,128 @@ final class IAHCookingCatalog
                     }
                 }
             }
+            foreach ($body as $index => $lines) {
+                $recipes[$index] += self::details($lines);
+            }
             return $recipes;
         } finally {
             $zip->close();
         }
+    }
+
+    private static function paragraphLines(SimpleXMLElement $paragraph): array
+    {
+        $text = '';
+        foreach ($paragraph->xpath('./w:r/* | ./w:hyperlink/w:r/*') ?: [] as $part) {
+            $text .= match ($part->getName()) {
+                't' => (string)$part,
+                'br', 'cr' => "\n",
+                'tab' => ' ',
+                default => ''
+            };
+        }
+        $lines = array_map(static fn(string $line): string => trim(preg_replace('/\s+/u', ' ', $line) ?? ''),
+            explode("\n", $text));
+        return array_values(array_filter($lines, static fn(string $line): bool => $line !== ''));
+    }
+
+    private static function isRecipeHeading(SimpleXMLElement $paragraph): bool
+    {
+        return (bool)$paragraph->xpath('./w:pPr/w:pStyle[starts-with(@w:val,"Heading") or starts-with(@w:val,"berschrift") or starts-with(@w:val,"Überschrift")]')
+            || (bool)$paragraph->xpath('./w:r[w:t]/w:rPr/w:sz[number(@w:val) >= 36 or (number(@w:val) >= 32 and ../w:b and ../w:color)]');
+    }
+
+    private static function titleKey(string $title): string
+    {
+        return self::key(preg_replace('/\s*\([^)]*(?:port\.?|portionen|personen|stück)[^)]*\)\s*$/iu', '', $title) ?? $title);
+    }
+
+    private static function details(array $lines): array
+    {
+        $ingredients = [];
+        $steps = [];
+        $mode = 'ingredients';
+        $group = '';
+        $previousBlank = false;
+        $explicitPreparation = false;
+        foreach ($lines as $index => $line) {
+            if ($line === '') {
+                $previousBlank = true;
+                continue;
+            }
+            if (preg_match('/^(?:(?:weitere\s+)?zubereitung|anleitung|arbeitsschritte)(?:\s*:\s*(.*))?$/iu', $line, $heading)) {
+                $mode = 'steps';
+                $explicitPreparation = true;
+                $line = $heading[1] ?? '';
+            } elseif (preg_match('/^zutaten\b/i', $line)) {
+                $mode = 'ingredients';
+                $explicitPreparation = false;
+                $group = '';
+                $line = trim(explode(':', $line, 2)[1] ?? '');
+                if (preg_match('/^\([^()]*\)$/u', $line)) $line = '';
+            } elseif (preg_match('/^(teig|mürbteig|fülle|füllung|belag|creme|glasur|schokoladeglasur|guss|sauce|tomatensauce|soße|marinade|mohnfülle|topfenmasse|spätzle|apfelmus)(?:\s*:\s*(.*))?$/iu', $line, $heading)) {
+                $mode = 'ingredients';
+                $explicitPreparation = false;
+                $group = $heading[1];
+                $line = $heading[2] ?? '';
+            }
+            if ($line === '') continue;
+
+            $numbered = preg_match('/^(?:schritt\s+)?[1-9]\d?[.)]\s+/iu', $line) === 1;
+            $quantity = self::startsWithQuantity($line);
+            $nextQuantity = self::startsWithQuantity($lines[$index + 1] ?? '');
+            if ($quantity && preg_match('/^(.+?)(?:\s+[–—]\s+|,\s+(?=weitere\s+\d))(.+)$/u', $line, $parts)
+                && !self::isInstruction($parts[1]) && self::isInstruction($parts[2])) {
+                $ingredients[] = ['text'=>trim($parts[1]), 'group'=>$group];
+                $line = trim($parts[2]);
+            } elseif ($mode === 'ingredients' && !$previousBlank && !$numbered && !$quantity
+                && $ingredients !== []) {
+                $lastIngredient = array_key_last($ingredients);
+                $previous = $ingredients[$lastIngredient]['text'];
+                if ((!self::isInstruction($line) && preg_match('/\b(?:und|mit)$/u', $previous))
+                    || ($nextQuantity && preg_match('/^\p{Ll}/u', $line) && preg_match('/[,\-]$/u', $previous))
+                    || ($nextQuantity && preg_match('/^wenn\b/iu', $line) && !self::isInstruction($line))) {
+                    $ingredients[$lastIngredient]['text'] .= ' ' . $line;
+                    continue;
+                }
+            }
+            $instruction = self::isInstruction($line);
+            if ($numbered || $instruction) {
+                $mode = 'steps';
+            } elseif (!$explicitPreparation && $mode === 'steps' && $previousBlank && $quantity
+                && $nextQuantity) {
+                // Word recipes can alternate between ingredient blocks and instructions.
+                $mode = 'ingredients';
+                $group = '';
+            }
+            if ($mode === 'steps') {
+                $text = $numbered ? preg_replace('/^(?:schritt\s+)?[1-9]\d?[.)]\s+/iu', '', $line) : $line;
+                $last = array_key_last($steps);
+                if (!$numbered && !$previousBlank && $last !== null && preg_match('/^\p{Ll}/u', $text)
+                    && !preg_match('/[.!?]$/u', $steps[$last])) {
+                    $steps[$last] .= ' ' . $text;
+                } else {
+                    $steps[] = $text;
+                }
+            } else {
+                $ingredients[] = ['text'=>$line, 'group'=>$group];
+            }
+            $previousBlank = false;
+        }
+        return ['ingredients'=>$ingredients, 'steps'=>$steps];
+    }
+
+    private static function startsWithQuantity(string $line): bool
+    {
+        return preg_match('/^(?:(?:ca\.|etwa|gut)\s+)?(?:\d|[¼½¾⅓⅔⅛])/iu', $line) === 1;
+    }
+
+    private static function isInstruction(string $line): bool
+    {
+        // Parentheses in a shopping-list row often contain a short preparation note.
+        $plain = preg_replace('/\([^)]*\)|\bzum\s+\p{L}+/iu', '', $line) ?? $line;
+        return preg_match('/\b(?:abkühlen|abschmecken|abschöpfen|abtropfen|abwaschen|anbraten|ansch[w]itzen|antauen|aufgießen|aufkochen|auflösen|aufschlagen|auskühlen|ausrollen|auswalken|backen|befetten|bestreichen|bestreuen|dazugeben|durchziehen|einkochen|einrühren|einschlagen|entsteinen|erhitzen|formen|füllen|glasieren|halbieren|herausbacken|herausdrücken|hineingeben|hinzugeben|kneten|kochen|marinieren|mischen|mixen|pürieren|raspeln|rasten|reiben|rollen|rösten|ruhen|rühren|schälen|schlagen|schmelzen|schneiden|schütteln|servieren|sieben|stürzen|teilen|überbacken|übergießen|unterheben|unterziehen|verfeinern|verrühren|vermischen|verteilen|vorheizen|wickeln|wenden|ziehen lassen|zubereiten|zugeben)\b/iu', $plain) === 1
+            || preg_match('/^(?:backzeit|kochzeit|ziehzeit|ruhedauer|im vorgeheizten|in den kühlschrank|bei \d+°|tipp\b)/iu', $plain) === 1;
     }
 
     public static function find(array $recipes, string $spoken): array
