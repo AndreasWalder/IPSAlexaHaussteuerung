@@ -191,8 +191,9 @@ ck38(count($multiBody['items'])===5
     && count($multiBody['items'][0]['items'][1]['items'])===3
     && $multiBody['items'][1]['height']==='16dp'
     && count($multiBody['items'][2]['items'])===1
+    && $multiBody['items'][2]['items'][0]['items'][0]['minHeight']==='${viewport.height < 600 ? 94 : 116}'
     && $multiBody['items'][3]['height']==='32dp',
-    'Four measurements use a two-card right stack and a further responsive row');
+    'Four measurements keep the lower single-value cards compact and responsive');
 $choice=$summary('Welches Gerät meinst du?','Rückfrage','Wie geht es meiner Waschmaschine?',true,
     'home_connect_all',[['label'=>'1','value'=>'Siemens'],['label'=>'2','value'=>'AEG']]);
 $choiceBody=$choice->apl['document']['mainTemplate']['items'][0]['items'][1]['items'][0];
