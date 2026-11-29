@@ -2658,6 +2658,7 @@ function Execute($request = null)
                                 $heading,
                                 [
                                     'type' => 'ScrollView',
+                                    'id' => $deviceCards ? 'iah-device-status-scroll' : 'iah-house-status-scroll',
                                     'width' => '100%',
                                     'height' => '0dp',
                                     'grow' => 1,
