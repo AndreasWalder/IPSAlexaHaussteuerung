@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/src/Helpers.php';
 require_once __DIR__ . '/src/SymconScriptSource.php';
+require_once __DIR__ . '/src/CookingCatalog.php';
+require_once __DIR__ . '/src/CookingPresentation.php';
 require_once __DIR__ . '/src/LogTrait.php';
 require_once __DIR__ . '/src/KICostAccounting.php';
 require_once __DIR__ . '/src/KICostCurrency.php';
@@ -144,6 +146,8 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterAttributeString('DelayedPageSwitchPayload', '');
         $this->RegisterAttributeString('SystemNavigationEditorNotice', '');
         $this->RegisterAttributeString('LaunchIconDiagnostics', '');
+        $this->RegisterPropertyString('CookingDocument', '');
+        $this->RegisterAttributeString('CookingCatalog', '{}');
         $this->RegisterAttributeString('VisualNavNotice', '');
         $this->RegisterAttributeString('VisualNavBackup', '');
         $this->RegisterAttributeString('VisualNavDraft', '');
@@ -257,6 +261,9 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->ensureVar($htmlDiag,'Letzte 100 Browser-Ereignisse (JSON-Zeilen)','iahHtmlBrowserHistory',VARIABLETYPE_STRING,'~TextBox',null);
         // Idempotente Einrichtung: keine separaten Installationsskripte erforderlich.
         $this->ensureExternalHtmlBrowserDiagnostics($catHelper);
+        if ($this->ReadPropertyString('CookingDocument') !== '') {
+            $this->GetCookingResponse('', 'page', '0', false);
+        }
         $voiceDiag = $this->ensureCategory($catDiag, 'KI-Sprachrouter und APL-Navigation', 'iahVoiceDiag');
         // Entscheidungen und UI-Kontext pro anonymisiertem Alexa-Gerät.
         $rawVoiceState = $this->ensureVar($voiceDiag, 'Router-Datenspeicher (nicht bearbeiten)', 'iahVoiceState', VARIABLETYPE_STRING, '', null);
@@ -1345,6 +1352,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->patchActionScriptLaunchLiveConfig((int)$id);
         $this->patchActionScriptAplTileRoute((int)$id);
         $this->patchActionScriptAiStatusPage((int)$id);
+        $this->patchActionScriptCooking((int)$id);
 
         $current = $this->getScriptContent((int)$id);
         if (is_string($current)) {
@@ -1375,6 +1383,28 @@ class IPSAlexaHaussteuerung extends IPSModule
      * Der bestehende Action-Skriptinhalt wird nicht ersetzt; ein lesbares
      * Backup muss vor jedem Upgrade erfolgreich erstellt werden.
      */
+    private function patchActionScriptCooking(int $scriptId): void
+    {
+        $current = $this->getScriptContent($scriptId);
+        $template = @file_get_contents(__DIR__ . '/resources/action_entry.php');
+        $begin = '        // IAH_COOKING_BEGIN';
+        $end = '        // IAH_COOKING_END';
+        $anchor = '        // IAH_VOICE_RULES_V37_END';
+        if (!is_string($current) || !is_string($template) || str_contains($current, $begin)
+            || substr_count($current, $anchor) !== 1) return;
+        $from = strpos($template, $begin);
+        $to = strpos($template, $end);
+        if ($from === false || $to === false || $to <= $from) return;
+        $block = substr($template, $from, $to + strlen($end) - $from);
+        $next = str_replace($anchor, $anchor . "\n\n" . $block, $current);
+        try {
+            $this->createNavigationCatalogBackup($scriptId, 'BeforeCooking', $current);
+            IPS_SetScriptContent($scriptId, IAHSymconScriptSource::normalize($next));
+        } catch (Throwable $error) {
+            IPS_LogMessage('Alexa', 'Kochen: Action-Skript konnte nicht ergänzt werden.');
+        }
+    }
+
     private function patchActionScriptAplTileRoute(int $scriptId): void
     {
         $current = $this->getScriptContent($scriptId);
@@ -1854,6 +1884,11 @@ class IPSAlexaHaussteuerung extends IPSModule
             }
         } else {
             IPS_LogMessage('Alexa', 'ExternalHTML.setup cannot_create_icons_directory');
+        }
+        $cookingIcon = @file_get_contents(__DIR__ . '/resources/images/Kochen.png');
+        if (is_dir($dir) && is_string($cookingIcon)
+            && @file_get_contents($dir . DIRECTORY_SEPARATOR . 'Kochen.png') !== $cookingIcon) {
+            @file_put_contents($dir . DIRECTORY_SEPARATOR . 'Kochen.png', $cookingIcon, LOCK_EX);
         }
 
         $controllers = function_exists('IPS_GetInstanceListByModuleID')
@@ -3339,6 +3374,61 @@ PHP;
                 'aplToken'    => 'hv-bewaesserung',
             ],
         ];
+    }
+
+    public function GetCookingResponse(string $spoken, string $event, string $value, bool $screen): string
+    {
+        $path = trim($this->ReadPropertyString('CookingDocument'));
+        $selection = $event === 'page' && ctype_digit($value)
+            ? ['page'=>(int)$value] : IAHCookingCatalog::find([], $spoken);
+        if ($path === '' || !is_file($path) || strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'docx') {
+            return ($event !== '' || $selection !== [])
+                ? json_encode(['speech'=>'Die Kochmappe ist noch nicht eingerichtet.'], JSON_THROW_ON_ERROR) : '';
+        }
+        try {
+            $stamp = hash('sha256', $path . ':' . filemtime($path) . ':' . filesize($path));
+            $cached = json_decode($this->ReadAttributeString('CookingCatalog'), true);
+            if (($cached['stamp'] ?? '') === $stamp && is_array($cached['recipes'] ?? null)) {
+                $recipes = $cached['recipes'];
+            } else {
+                $directory = IPS_GetKernelDir() . 'user' . DIRECTORY_SEPARATOR . 'icons';
+                if (!is_dir($directory) && !@mkdir($directory, 0755, true) && !is_dir($directory)) {
+                    throw new RuntimeException('Der Bilderordner für die Kochmappe fehlt.');
+                }
+                $recipes = IAHCookingCatalog::read($path, $directory);
+                $this->WriteAttributeString('CookingCatalog', json_encode(
+                    ['stamp'=>$stamp,'recipes'=>$recipes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            }
+        } catch (Throwable $error) {
+            if ($event === '' && $selection === []) return '';
+            return json_encode(['speech'=>'Die Kochmappe konnte nicht gelesen werden.'], JSON_THROW_ON_ERROR);
+        }
+        if ($event === 'recipe') {
+            $selection = ['missing'=>true];
+            foreach ($recipes as $recipe) {
+                if ($recipe['id'] === $value) {
+                    $selection = ['recipe'=>$recipe];
+                    break;
+                }
+            }
+        } elseif ($event === '') {
+            $selection = IAHCookingCatalog::find($recipes, $spoken);
+        }
+        if ($selection === []) return '';
+        if (!empty($selection['missing'])) {
+            $response = ['speech'=>'Dieses Rezept finde ich in der Kochmappe nicht.'];
+        } elseif (isset($selection['choices'])) {
+            $recipes = array_values($selection['choices']);
+            $response = ['speech'=>'Ich habe mehrere Varianten gefunden. ' . implode(', ', array_column($recipes, 'title')) . '.'];
+        } else {
+            $response = ['speech'=>$selection['recipe']['title']
+                ?? ($recipes === [] ? 'Die Kochmappe enthält keine Rezeptüberschriften.' : 'Kochen. Braten und Backen.')];
+        }
+        if ($screen && empty($selection['missing'])) {
+            $response['apl'] = IAHCookingPresentation::render($recipes, $selection,
+                $this->ReadPropertyString('BaseUrl'), $this->ReadPropertyString('Token'));
+        }
+        return json_encode($response, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     }
 
     private function launchCatalogDefaults(): array

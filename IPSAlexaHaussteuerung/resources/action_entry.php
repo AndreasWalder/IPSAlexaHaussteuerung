@@ -3142,6 +3142,42 @@ function Execute($request = null)
         }
         // IAH_VOICE_RULES_V37_END
 
+        // IAH_COOKING_BEGIN
+        if (!in_array('kochen', array_column((array)($launchCatalog['tiles'] ?? []), 'id'), true)) {
+            $launchCatalog['tiles'][] = ['id'=>'kochen', 'title'=>'Kochen', 'subtitle'=>'Braten und Backen',
+                'icon'=>'Kochen.png', 'color'=>'#FFB878', 'actionType'=>'route', 'target'=>'kochen'];
+        }
+        $CFG['launchCatalog'] = $launchCatalog;
+        $cookingArgs = (array)($APL['args'] ?? []);
+        $cookingEvent = '';
+        $cookingValue = '';
+        if ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'iahCooking'
+            && in_array($cookingArgs[1] ?? '', ['page','recipe'], true)) {
+            $cookingEvent = $cookingArgs[1];
+            $cookingValue = is_scalar($cookingArgs[2] ?? null) ? (string)$cookingArgs[2] : '';
+        } elseif ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'GetHaus'
+            && (($cookingArgs[1] ?? '') === 'kochen'
+                || (($cookingArgs[1] ?? '') === 'home' && ($cookingArgs[2] ?? '') === 'kochen'))) {
+            $cookingEvent = 'page';
+            $cookingValue = '0';
+        }
+        if (function_exists('IAH_GetCookingResponse') && !$IS_LAUNCH && !$IS_BACK && !$wantsExit
+            && ($cookingEvent !== '' || (!$iahVoiceIsAplEvent && $cookingArgs === [] && $iahVoiceSpoken !== ''))) {
+            try {
+                $cooking = json_decode(IAH_GetCookingResponse(
+                    $instanceId, $iahVoiceSpoken, $cookingEvent, $cookingValue, $iahVoiceHasScreen
+                ), true);
+                if (is_array($cooking) && isset($cooking['speech'])) {
+                    $response = AskResponse::CreatePlainText((string)$cooking['speech']);
+                    $applyApl($response, (array)($cooking['apl'] ?? []), 'iah-cooking');
+                    return $response;
+                }
+            } catch (Throwable $error) {
+                $log('warn', 'Cooking.response.failed', ['type'=>get_class($error)]);
+            }
+        }
+        // IAH_COOKING_END
+
         // PRIO 1: GetHaus mit genau einem Device-/Action-Slot = UI-Kachel.
         // Alexa meldet bei "Jalousie" typischerweise GetHaus/Device=jalousie,
         // nicht HomeAgentFrageIntent. Das darf auch ohne KI-Helper funktionieren.
