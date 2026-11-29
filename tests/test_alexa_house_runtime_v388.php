@@ -139,14 +139,19 @@ $winePage=$wine->apl['document']['mainTemplate']['items'][0];
 $wineHeader=$winePage['items'][0];
 $wineBody=$winePage['items'][1]['items'][0];
 ck38($wineData['subtitle']==='Wintergarten' && $wineData['healthBadge']==='In Ordnung'
-    && $wineData['readings']===$wineRows && $wineBody['items'][1]['item']['items'][0]['text']==='STATUSBERICHT',
+    && $wineData['readings']===$wineRows
+    && $wineData['message']==='Erreichbar; keine Störung.'
+    && $wineBody['items'][1]['item']['items'][0]['text']==='STATUSBERICHT',
     'V2 shows room, grounded health, original values and the message below the tiles');
 ck38($wineBody['items'][0]['items'][0]['item']['items'][1]['fontSize']==='${heroValueFont}'
     && $wineBody['items'][0]['items'][1]['direction']==='${viewport.width < 600 ? "column" : "row"}'
-    && count($wineBody['items'][0]['items'][1]['items'])===2
+    && count($wineBody['items'][0]['items'][1]['items'])===1
     && $wineHeader['items'][1]['items'][0]['text']==='${summary.title}'
     && $wineHeader['items'][2]['item']['text']==='${summary.healthBadge}',
-    'V2 renders a prominent metric, two responsive cards and a status pill');
+    'V2 renders a prominent metric, one secondary card and a status pill without duplicate health tiles');
+ck38($winePage['items'][1]['paddingBottom']==='${viewport.height < 600 ? 112 : 68}'
+    && $wineBody['items'][1]['item']['items'][1]['text']==='${summary.message}',
+    'V2 reserves bottom scrolling room and renders the short message instead of repeating metrics');
 $one=$summary('Raumheizung im Wintergarten: 21 Grad.','Beantwortet',
     'Wie geht es meiner Heizung?',true,'device_status',
     [['label'=>'Temperatur','value'=>'21 °C']],'Raumheizung','temperature');
