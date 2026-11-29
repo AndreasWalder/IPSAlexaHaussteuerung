@@ -2675,7 +2675,7 @@ function Execute($request = null)
                         'title' => $title,
                         'subtitle' => $deviceRoom,
                         'healthBadge' => $deviceBadge,
-                        'message' => str_replace(["\\r\\n", "\\r", "\\n"], '<br>', $escape($deviceMessageText)),
+                        'message' => str_replace(["\r\n", "\r", "\n"], '<br>', $escape($deviceMessageText)),
                         'text' => str_replace(["\r\n", "\r", "\n"], '<br>', $escape($visualText)),
                         'rowCount' => count($readings),
                         'readings' => array_map(static fn(array $row): array => [
