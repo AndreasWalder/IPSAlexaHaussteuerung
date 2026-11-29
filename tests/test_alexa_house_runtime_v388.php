@@ -162,7 +162,7 @@ ck38($wineHeader['items'][0]['type']==='Frame'
     && $wineHeader['items'][2]['item']['text']===$binding('summary.healthBadge')
     && $wineReport['item']['items'][0]['items'][1]['text']==='STATUSBERICHT'
     && $wineReport['item']['items'][1]['text']===$binding('summary.message')
-    && $wineBody['items'][1]['height']==='22dp'
+    && $wineBody['items'][1]['height']==='32dp'
     && $wineScroll['paddingBottom']==='20dp',
     'V3 frames the icon and draws a separate status report without a giant empty footer');
 $one=$summary('Raumheizung im Wintergarten: 21 Grad.','Beantwortet',
@@ -191,7 +191,7 @@ ck38(count($multiBody['items'])===5
     && count($multiBody['items'][0]['items'][1]['items'])===3
     && $multiBody['items'][1]['height']==='16dp'
     && count($multiBody['items'][2]['items'])===1
-    && $multiBody['items'][3]['height']==='22dp',
+    && $multiBody['items'][3]['height']==='32dp',
     'Four measurements use a two-card right stack and a further responsive row');
 $choice=$summary('Welches Gerät meinst du?','Rückfrage','Wie geht es meiner Waschmaschine?',true,
     'home_connect_all',[['label'=>'1','value'=>'Siemens'],['label'=>'2','value'=>'AEG']]);
