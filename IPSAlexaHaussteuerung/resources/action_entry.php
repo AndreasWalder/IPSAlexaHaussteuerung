@@ -2490,7 +2490,7 @@ function Execute($request = null)
                     $cells=[];
                     foreach($pair as $i)$cells[]=['type'=>'Container',
                         'width'=>$aplExpr('viewport.width < 720 ? "100%" : "48.5%"'),
-                        'items'=>[$metric($i,false,true)]];
+                        'items'=>[$metric($i,false,false)]];
                     $extraMetrics[]=['type'=>'Container','width'=>'100%',
                         'direction'=>$aplExpr('viewport.width < 720 ? "column" : "row"'),
                         'justifyContent'=>'spaceBetween','spacing'=>'16dp','items'=>$cells];
