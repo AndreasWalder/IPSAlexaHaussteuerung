@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 final class IAHCookingCatalog
 {
-    public const FORMAT_VERSION = 2;
+    public const FORMAT_VERSION = 3;
 
     public static function key(string $value): string
     {
@@ -106,13 +106,15 @@ final class IAHCookingCatalog
                     if ($entry === '') continue;
                     $bytes = self::readEntry($zip, $entry);
                     if ($bytes === null) continue;
-                    $mime = (@getimagesizefromstring($bytes) ?: [])['mime'] ?? '';
+                    $imageSize = @getimagesizefromstring($bytes) ?: [];
+                    $mime = $imageSize['mime'] ?? '';
                     $extension = ['image/jpeg'=>'jpg', 'image/png'=>'png'][$mime] ?? '';
                     if ($extension === '') continue;
                     $name = 'kochen-' . hash('sha256', $bytes) . '.' . $extension;
                     $file = $imageDirectory . DIRECTORY_SEPARATOR . $name;
                     if (is_file($file) || @file_put_contents($file, $bytes, LOCK_EX) === strlen($bytes)) {
                         $recipes[$current]['image'] = $name;
+                        $recipes[$current]['imageRatio'] = round($imageSize[0] / max(1, $imageSize[1]), 4);
                         break;
                     }
                 }
