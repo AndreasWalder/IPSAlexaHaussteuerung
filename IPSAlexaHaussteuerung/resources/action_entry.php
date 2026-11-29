@@ -2437,7 +2437,7 @@ function Execute($request = null)
                                 ['type'=>'Frame','width'=>'9dp','height'=>'9dp','borderRadius'=>'5dp',
                                     'backgroundColor'=>$alert?'#FF978D':$accent],
                                 ['type'=>'Text','text'=>$title,
-                                    'fontSize'=>$aplExpr('metricLabelFont'),'fontWeight'=>'medium',
+                                    'fontSize'=>$aplExpr('metricLabelFont'),'fontWeight'=>500,
                                     'color'=>'#ADC0CC','maxLines'=>2,'shrink'=>1]
                             ]],
                         ['type'=>'Text','text'=>$content,
