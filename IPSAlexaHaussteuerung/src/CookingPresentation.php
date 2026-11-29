@@ -124,7 +124,9 @@ final class IAHCookingPresentation
                                 'fontSize'=>'${payload.cooking.largeText && viewport.width >= 700 ? 24 : 21}',
                                 'grow'=>1,'shrink'=>1]
                         ]]]
-                ]]
+                ]],
+                ['type'=>'Text','text'=>'${payload.cooking.recommendation}','color'=>self::ACCENT,
+                    'fontWeight'=>'bold','fontSize'=>'21dp','paddingTop'=>'14dp','paddingBottom'=>'6dp']
             ]]];
     }
 
@@ -182,11 +184,16 @@ final class IAHCookingPresentation
                 $data['steps'][] = ['number'=>(string)($index + 1), 'text'=>self::escape($step)];
             }
             $data['largeText'] = count($data['ingredients']) <= 14 && count($data['steps']) <= 8;
+            $devices = $selection['recommendation']['devices'] ?? [];
+            $data['recommendation'] = self::escape('Empfohlene Geräte: '
+                .($devices === [] ? 'Keine eindeutige Empfehlung aus dem Rezept.' : implode(', ', $devices)));
             $recipeIndex = array_search($recipe['id'], array_column($recipes, 'id'), true);
             $navigation[] = self::button('Übersicht', 'page', intdiv((int)$recipeIndex, self::PAGE_SIZE));
             $items[] = self::detail();
         } else {
-            $title = $numberedChoices ? 'Welches Rezept möchtest du?' : 'Kochen';
+            $search = $selection['search'] ?? null;
+            $title = $numberedChoices ? 'Welches Rezept möchtest du?'
+                : (is_array($search) ? 'Rezepte mit '.implode(', ', $search['terms']) : 'Kochen');
             $pageSize = self::PAGE_SIZE;
             $pages = max(1, (int)ceil(count($recipes) / $pageSize));
             $page = max(0, min($pages - 1, (int)($selection['page'] ?? 0)));
@@ -201,9 +208,12 @@ final class IAHCookingPresentation
             $items[] = self::overviewGrid(count($data['recipes']), 3, self::TWO_COLUMNS);
             $items[] = self::overviewGrid(count($data['recipes']), 2, '${viewport.width < 700}');
             $controls = [];
-            if ($page > 0) $controls[] = self::button('‹ Zurück', 'page', $page - 1);
+            $pagingEvent = is_array($search) ? 'searchPage' : 'page';
+            $pageValue = static fn(int $target): string|int => is_array($search)
+                ? json_encode($search + ['page'=>$target], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) : $target;
+            if ($page > 0) $controls[] = self::button('‹ Zurück', $pagingEvent, $pageValue($page - 1));
             $controls[] = ['type'=>'Text', 'text'=>($page + 1).' / '.$pages, 'color'=>self::TEXT,'fontSize'=>'19dp'];
-            if ($page + 1 < $pages) $controls[] = self::button('Weiter ›', 'page', $page + 1);
+            if ($page + 1 < $pages) $controls[] = self::button('Weiter ›', $pagingEvent, $pageValue($page + 1));
             if (!$numberedChoices) {
                 $items[] = ['type'=>'Container', 'direction'=>'row', 'alignItems'=>'center', 'justifyContent'=>'center', 'items'=>$controls];
             }

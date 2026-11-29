@@ -5,6 +5,8 @@ require_once __DIR__ . '/src/Helpers.php';
 require_once __DIR__ . '/src/SymconScriptSource.php';
 require_once __DIR__ . '/src/CookingCatalog.php';
 require_once __DIR__ . '/src/CookingPresentation.php';
+require_once __DIR__ . '/src/CookingAssistant.php';
+require_once __DIR__ . '/src/CookingInteractionTrait.php';
 require_once __DIR__ . '/src/LogTrait.php';
 require_once __DIR__ . '/src/KICostAccounting.php';
 require_once __DIR__ . '/src/KICostCurrency.php';
@@ -45,6 +47,7 @@ require_once __DIR__ . '/src/Renderers/RenderExternal.php';
 
 class IPSAlexaHaussteuerung extends IPSModule
 {
+    use IAHCookingInteractionTrait;
     use \IPSAlexaHaussteuerung\LogTrait;
     use \IAHKICost\KICostTrait;
     use \IAHAlexaLog\AlexaLogTrait;
@@ -148,6 +151,8 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterAttributeString('LaunchIconDiagnostics', '');
         $this->RegisterAttributeString('CookingCatalog', '{}');
         $this->RegisterAttributeString('CookingChoices', '{}');
+        $this->RegisterAttributeString('CookingProgress', '{}');
+        $this->RegisterPropertyBoolean('CookingAIEnabled', false);
         $this->RegisterAttributeString('VisualNavNotice', '');
         $this->RegisterAttributeString('VisualNavBackup', '');
         $this->RegisterAttributeString('VisualNavDraft', '');
@@ -1386,9 +1391,9 @@ class IPSAlexaHaussteuerung extends IPSModule
         $template = @file_get_contents(__DIR__ . '/resources/action_entry.php');
         $begin = '        // IAH_COOKING_BEGIN';
         $end = '        // IAH_COOKING_END';
-        $anchor = '        // IAH_VOICE_RULES_V37_END';
+        $anchor = '        // IAH_VOICE_RULES_V37_BEGIN';
         if (!is_string($current) || !is_string($template)
-            || str_contains($current, '// IAH_COOKING_DIALOG_V5')) return;
+            || str_contains($current, '// IAH_COOKING_DIALOG_V6')) return;
         $from = strpos($template, $begin);
         $to = strpos($template, $end);
         if ($from === false || $to === false || $to <= $from) return;
@@ -1398,11 +1403,12 @@ class IPSAlexaHaussteuerung extends IPSModule
         if ($oldFrom !== false || $oldTo !== false) {
             if ($oldFrom === false || $oldTo === false || $oldTo <= $oldFrom
                 || substr_count($current, $begin) !== 1 || substr_count($current, $end) !== 1) return;
-            $next = substr_replace($current, $block, $oldFrom, $oldTo + strlen($end) - $oldFrom);
+            $next = substr_replace($current, '', $oldFrom, $oldTo + strlen($end) - $oldFrom);
         } else {
-            if (substr_count($current, $anchor) !== 1) return;
-            $next = str_replace($anchor, $anchor . "\n\n" . $block, $current);
+            $next = $current;
         }
+        if (substr_count($next, $anchor) !== 1) return;
+        $next = str_replace($anchor, $block . "\n\n" . $anchor, $next);
         try {
             $this->createNavigationCatalogBackup($scriptId, 'BeforeCooking', $current);
             IPS_SetScriptContent($scriptId, IAHSymconScriptSource::normalize($next));
@@ -3449,7 +3455,9 @@ PHP;
                     ],
                     'buttons'=>[['caption'=>'Prüfen und speichern',
                         'onClick'=>'IAH_UploadCookingDocument($id, (string)$CookingUpload);']]
-                ]]
+                ]],
+                ['type'=>'CheckBox','name'=>'CookingAIEnabled',
+                    'caption'=>'Freie Rezeptfragen an die KI senden (nur das geöffnete Rezept und die Frage)']
             ]];
     }
 
@@ -3507,6 +3515,7 @@ PHP;
             }
             $this->WriteAttributeString('CookingCatalog', '{}');
             $this->WriteAttributeString('CookingChoices', '{}');
+            $this->WriteAttributeString('CookingProgress', '{}');
             $result = 'Kochmappe erfolgreich gespeichert. ' . count($recipes) . ' Rezepte erkannt.';
             $saved = true;
         } catch (RuntimeException $error) {
@@ -3528,20 +3537,32 @@ PHP;
     public function GetCookingResponse(string $spoken, string $event, string $value, bool $screen, string $conversation = ''): string
     {
         $path = $this->cookingUploadPath();
+        $command = $event === '' ? IAHCookingAssistant::command($spoken) : [];
         $selection = match (true) {
             $event === 'open' => ['page'=>0],
             $event === 'page' && ctype_digit($value) => ['page'=>(int)$value],
             default => IAHCookingCatalog::find([], $spoken)
         };
         if ($path === '' || !is_file($path) || strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'docx') {
-            return ($event !== '' || $selection !== [])
+            return ($event !== '' || $selection !== [] || ($command !== [] && empty($command['contextOnly'])))
                 ? json_encode(['speech'=>'Die Kochmappe ist noch nicht eingerichtet.'], JSON_THROW_ON_ERROR) : '';
         }
         try {
             $recipes = $this->cookingRecipes($path);
         } catch (Throwable $error) {
-            if ($event === '' && $selection === []) return '';
+            if ($event === '' && $selection === [] && ($command === [] || !empty($command['contextOnly']))) return '';
             return json_encode(['speech'=>'Die Kochmappe konnte nicht gelesen werden.'], JSON_THROW_ON_ERROR);
+        }
+        $progressKey = $this->cookingProgressKey($conversation);
+        if ($event === 'searchPage' || ($command['kind'] ?? '') === 'search') {
+            $query = $event === 'searchPage' && strlen($value) <= 1600 ? json_decode($value,true) : $command;
+            if (!is_array($query)) return '';
+            return json_encode($this->cookingSearchResponse($recipes,$query,$screen,$event!=='searchPage'),
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        }
+        if ($command !== []) {
+            $reply = $this->cookingFollowUp($command,$spoken,$recipes,$progressKey);
+            return $reply === null ? '' : json_encode($reply,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         }
         $contextKey = $conversation !== '' ? hash('sha256', $conversation) : '';
         $contexts = $contextKey !== '' ? json_decode($this->ReadAttributeString('CookingChoices'), true) : [];
@@ -3591,6 +3612,10 @@ PHP;
             $prompt = 'Welches Rezept möchtest du? ' . implode('. ', $options) . '.';
             $response = ['speech'=>$prompt, 'reprompt'=>$prompt];
         } else {
+            if (isset($selection['recipe'])) {
+                $this->cookingProgress($progressKey, ['recipe'=>$selection['recipe']['id'],'step'=>0]);
+                $selection['recommendation'] = IAHCookingAssistant::recommendations($selection['recipe'],$this->cookingDevices());
+            }
             $overviewSpeech = $recipes === [] ? 'Die Kochmappe enthält keine Rezeptüberschriften.'
                 : ($event === 'page' && $screen ? '' : 'Kochen. Braten und Backen.');
             $response = ['speech'=>$selection['recipe']['title']

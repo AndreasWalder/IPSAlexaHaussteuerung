@@ -8,6 +8,12 @@ Beim Antippen eines Rezepts oder beim Sprachaufruf öffnet sich dieselbe Rezepts
 
 Bei mehreren Treffern kannst du die angebotene Ziffer sagen oder die Kachel antippen. Die Rezeptseite bittet das Echo per APL, den Bildschirm beim Lesen bis zu 15 Minuten wach zu halten. Danach gilt der angefragte Leerlauf von zwei Minuten. Die tatsächliche Laufzeit hängt vom Echo ab.
 
+Beim geöffneten Rezept funktionieren Anfragen wie „Ersten Schritt vorlesen“, „Nächster Schritt“, „Lies die Zubereitung vor“ und „Welche Zutaten brauche ich dafür?“. „Zeige mir Rezepte mit Milch und Eiern“ sucht in den Zutatenlisten nach beiden Zutatennamen. Bei „Rezepte mit nur Milch und Eiern“ erscheinen Rezepte mit weniger zusätzlichen Zutaten zuerst. Wenn der Skill den Satz nicht erkennt, lässt sich der vorhandene Einstieg „Frage …“ verwenden. Zusätzliche Sprechmuster stehen in der Alexa-Intent-Datei.
+
+Unter der Zubereitung stehen **Empfohlene Geräte**. „Bitte Einstellungen übernehmen“ nennt eine Vorschau der im Rezept angegebenen Ofenwerte. Die Vorschau ist eine Datenbasis für spätere Geräteanbindung und führt keine Geräteaktion aus.
+
+Wenn **Freie Rezeptfragen an die KI senden** aktiv ist, nutzt der Skill bei offenen Fragen den vorhandenen OpenAI-Zugang. Dafür werden die aktuelle Frage und der Text des geöffneten Rezepts übermittelt. Zutaten, Schritte und eindeutige Geräteeinstellungen beantwortet der Skill lokal.
+
 Die Kochmappe wird nach einem neuen Upload neu eingelesen. Neue Rezeptnamen als Word-Überschrift oder im vorhandenen Überschriftenformat anlegen. Überschriften wie **Zutaten** und **Zubereitung** helfen bei der Zuordnung. Die Seite verwendet den Text aus der Kochmappe. Das erste eingebettete JPEG oder PNG ab der Rezeptüberschrift dient als Foto und wird über den bestehenden HTTPS-Bilder-WebHook ausgeliefert.
 
 Für Rezepte ohne Foto verwendet die mitgelieferte Zuordnung diese Beispielbilder. Andere neue Rezepte ohne Bild erscheinen mit dem Kochsymbol.

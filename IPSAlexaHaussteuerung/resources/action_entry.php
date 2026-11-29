@@ -2887,6 +2887,58 @@ function Execute($request = null)
             ]);
         }
         // IAH_ALEXA_QUESTION_CAPTURE_END
+        // IAH_COOKING_BEGIN
+        // IAH_COOKING_DIALOG_V6
+        $hasCookingTile = false;
+        foreach ((array)($launchCatalog['tiles'] ?? []) as $cookingTileIndex => $cookingTile) {
+            if (($cookingTile['id'] ?? '') === 'kochen') {
+                $launchCatalog['tiles'][$cookingTileIndex]['color'] = '#24466F';
+                $hasCookingTile = true;
+            }
+        }
+        if (!$hasCookingTile) {
+            $launchCatalog['tiles'][] = ['id'=>'kochen', 'title'=>'Kochen', 'subtitle'=>'Braten und Backen',
+                'icon'=>'Kochen.png', 'color'=>'#24466F', 'actionType'=>'route', 'target'=>'kochen'];
+        }
+        $CFG['launchCatalog'] = $launchCatalog;
+        $cookingArgs = (array)($APL['args'] ?? []);
+        $cookingEvent = '';
+        $cookingValue = '';
+        if ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'iahCooking'
+            && in_array($cookingArgs[1] ?? '', ['page','recipe','searchPage'], true)) {
+            $cookingEvent = $cookingArgs[1];
+            $cookingValue = is_scalar($cookingArgs[2] ?? null) ? (string)$cookingArgs[2] : '';
+        } elseif ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'GetHaus'
+            && (($cookingArgs[1] ?? '') === 'kochen'
+                || (($cookingArgs[1] ?? '') === 'home' && ($cookingArgs[2] ?? '') === 'kochen'))) {
+            $cookingEvent = 'open';
+        }
+        if (function_exists('IAH_GetCookingResponse') && !$IS_LAUNCH && !$IS_BACK && !$wantsExit
+            && ($cookingEvent !== '' || (!$iahVoiceIsAplEvent && $cookingArgs === [] && $iahVoiceSpoken !== ''))) {
+            try {
+                $cookingDeviceId = $iahVoiceDeviceId !== '' ? $iahVoiceDeviceId
+                    : (string)(((array)$rawData)['context']['System']['device']['deviceId'] ?? '');
+                $cooking = json_decode(IAH_GetCookingResponse(
+                    $instanceId, $iahVoiceSpoken, $cookingEvent, $cookingValue, $iahVoiceHasScreen,
+                    $iahHouseSessionId !== '' || $cookingDeviceId !== '' ? $iahHouseSessionId . '|' . $cookingDeviceId : ''
+                ), true);
+                if (is_array($cooking) && isset($cooking['speech'])) {
+                    $speech = (string)$cooking['speech'];
+                    $response = $speech === '' ? AskResponse::Create() : AskResponse::CreatePlainText($speech);
+                    if (!empty($cooking['reprompt'])) {
+                        $response->SetRepromptPlainText((string)$cooking['reprompt']);
+                    }
+                    // Patami serializes the SDK response before forwarding it to Alexa.
+                    $applyApl($response, (array)($cooking['apl'] ?? []), 'iah-cooking');
+                    $iahLastOutcome('Kochen', $speech, 'Verarbeitet');
+                    return $response;
+                }
+            } catch (Throwable $error) {
+                $log('warn', 'Cooking.response.failed', ['type'=>get_class($error)]);
+            }
+        }
+        // IAH_COOKING_END
+
         // IAH_VOICE_RULES_V37_BEGIN
         // For older GetHaus models the resolved slot display text may be
         // empty while the action ID still contains the spoken command.
@@ -3141,56 +3193,6 @@ function Execute($request = null)
                 ->SetRepromptPlainText('Welchen eigenen Befehl meinst du?');
         }
         // IAH_VOICE_RULES_V37_END
-
-        // IAH_COOKING_BEGIN
-        // IAH_COOKING_DIALOG_V5
-        $hasCookingTile = false;
-        foreach ((array)($launchCatalog['tiles'] ?? []) as $cookingTileIndex => $cookingTile) {
-            if (($cookingTile['id'] ?? '') === 'kochen') {
-                $launchCatalog['tiles'][$cookingTileIndex]['color'] = '#24466F';
-                $hasCookingTile = true;
-            }
-        }
-        if (!$hasCookingTile) {
-            $launchCatalog['tiles'][] = ['id'=>'kochen', 'title'=>'Kochen', 'subtitle'=>'Braten und Backen',
-                'icon'=>'Kochen.png', 'color'=>'#24466F', 'actionType'=>'route', 'target'=>'kochen'];
-        }
-        $CFG['launchCatalog'] = $launchCatalog;
-        $cookingArgs = (array)($APL['args'] ?? []);
-        $cookingEvent = '';
-        $cookingValue = '';
-        if ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'iahCooking'
-            && in_array($cookingArgs[1] ?? '', ['page','recipe'], true)) {
-            $cookingEvent = $cookingArgs[1];
-            $cookingValue = is_scalar($cookingArgs[2] ?? null) ? (string)$cookingArgs[2] : '';
-        } elseif ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'GetHaus'
-            && (($cookingArgs[1] ?? '') === 'kochen'
-                || (($cookingArgs[1] ?? '') === 'home' && ($cookingArgs[2] ?? '') === 'kochen'))) {
-            $cookingEvent = 'open';
-        }
-        if (function_exists('IAH_GetCookingResponse') && !$IS_LAUNCH && !$IS_BACK && !$wantsExit
-            && ($cookingEvent !== '' || (!$iahVoiceIsAplEvent && $cookingArgs === [] && $iahVoiceSpoken !== ''))) {
-            try {
-                $cooking = json_decode(IAH_GetCookingResponse(
-                    $instanceId, $iahVoiceSpoken, $cookingEvent, $cookingValue, $iahVoiceHasScreen,
-                    $iahHouseSessionId !== '' || $iahVoiceDeviceId !== '' ? $iahHouseSessionId . '|' . $iahVoiceDeviceId : ''
-                ), true);
-                if (is_array($cooking) && isset($cooking['speech'])) {
-                    $speech = (string)$cooking['speech'];
-                    $response = $speech === '' ? AskResponse::Create() : AskResponse::CreatePlainText($speech);
-                    if (!empty($cooking['reprompt'])) {
-                        $response->SetRepromptPlainText((string)$cooking['reprompt']);
-                    }
-                    // Patami serializes the SDK response before forwarding it to Alexa.
-                    $applyApl($response, (array)($cooking['apl'] ?? []), 'iah-cooking');
-                    $iahLastOutcome('Kochen', $speech, 'Verarbeitet');
-                    return $response;
-                }
-            } catch (Throwable $error) {
-                $log('warn', 'Cooking.response.failed', ['type'=>get_class($error)]);
-            }
-        }
-        // IAH_COOKING_END
 
         // PRIO 1: GetHaus mit genau einem Device-/Action-Slot = UI-Kachel.
         // Alexa meldet bei "Jalousie" typischerweise GetHaus/Device=jalousie,

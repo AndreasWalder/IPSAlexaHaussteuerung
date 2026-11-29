@@ -14,6 +14,9 @@
     "ich möchte wissen {Frage}",
     "kontrolliere {Frage}",
     "zeige Rezept für {Frage}",
-    "öffne Rezept für {Frage}"
+    "öffne Rezept für {Frage}",
+    "zeige mir {Frage}",
+    "lies mir {Frage} vor",
+    "{Frage} vorlesen"
   ]
 }
