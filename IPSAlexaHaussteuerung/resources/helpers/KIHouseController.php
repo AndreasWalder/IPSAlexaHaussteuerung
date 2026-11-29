@@ -301,7 +301,7 @@ function iah_rc_shelly_status_query(array $catalog,string $spoken,?array $scope=
     if($details===[])return null;
     $answer=$device['name'].' im '.$device['room'].': '.implode('; ',$details).'.';
     return ['handled'=>true,'answer'=>$answer,'answerSource'=>'shelly_status',
-        'displayTitle'=>$device['name'],'displayIcon'=>'energy','displayRows'=>$rows];
+        'displayTitle'=>$device['name'],'displayIcon'=>preg_match('/weinschrank|kuehlschrank|kühlschrank|gefrierschrank/ui',(string)$device['name'])?'fridge':'energy','displayRows'=>$rows];
 }
 
 function iah_rc_index_catalog(array $rooms,bool $includeArchiveOnly=false,bool $includeUnknownWindows=false): array
@@ -1250,7 +1250,7 @@ function iah_rc_generic_device_status(array $catalog,string $spoken,int $archive
         'weather'=>'weather','energy'=>'energy','switch'=>'energy'];
     return ['handled'=>true,'answer'=>$dev['name'].' ('.$dev['room'].'): '.implode('; ',$facts).'.',
         'answerSource'=>'device_status','displayTitle'=>$dev['name'],
-        'displayIcon'=>$icons[$dev['type']]??'device','displayRows'=>$rows];
+        'displayIcon'=>preg_match('/weinschrank|kuehlschrank|kühlschrank|gefrierschrank/ui',(string)$dev['name'])?'fridge':($icons[$dev['type']]??'device'),'displayRows'=>$rows];
 }
 
 /** Read a matched RoboHub robot from its approved, read-only RoomsCatalog roles. */
