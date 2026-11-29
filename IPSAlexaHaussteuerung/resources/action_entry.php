@@ -2241,13 +2241,14 @@ function Execute($request = null)
                 'alarm'=>'statusAlarm','water'=>'statusWater','energy'=>'statusEnergy','lock'=>'statusLock',
                 'smoke'=>'statusSmoke','shield'=>'statusShield','battery'=>'statusBattery',
                 'fan'=>'statusFan','camera'=>'statusCamera','media'=>'statusMedia','network'=>'statusNetwork',
-                'robot'=>'statusRobot','device'=>'statusDevice'
+                'robot'=>'statusRobot','fridge'=>'statusFridge','device'=>'statusDevice'
             ];
             [$iconFile, $graphicName] = match (true) {
                 $answerSource === 'robohub' => ['Geraete.png', 'statusRobot'],
                 $homeKind !== '' => ['Geraete.png', 'homeConnectDevice'],
                 $houseStatus => [match($displayIcon) {
                     'energy','battery' => 'Energie.png',
+                    'fridge' => 'Geraete.png',
                     'temperature' => 'Heizung.png',
                     'water' => 'Bewaesserung.png',
                     'camera' => 'Kamera.png',
@@ -2358,7 +2359,7 @@ function Execute($request = null)
                     $tiles=[];
                     foreach($group as $i){
                         $big=count($group)===1;
-                        $tiles[]=['type'=>'Frame','width'=>$big?'100%':'49%','backgroundColor'=>'#173243',
+                        $tiles[]=['type'=>'Frame','width'=>$big?'100%':'49%','backgroundColor'=>preg_match('/offline|störung|stoerung|fehler/ui',(string)($readings[$i]['value']??'')) && !preg_match('/kein|keine|ohne/ui',(string)($readings[$i]['value']??''))?'#482A33':'#173243',
                             'borderRadius'=>'14dp','item'=>['type'=>'Container','spacing'=>'9dp',
                                 'paddingLeft'=>'16dp','paddingRight'=>'16dp','paddingTop'=>'15dp','paddingBottom'=>'15dp',
                                 'items'=>[
@@ -2472,6 +2473,7 @@ function Execute($request = null)
                     'battery' => 'M6,10 H28 V14 H32 V24 H28 V28 H6 Z M9,13 V25 H25 V13 Z M11,15 H15 V23 H11 Z M17,15 H21 V23 H17 Z',
                     'water' => 'M18,5 C14,12 8,17 8,23 A10,10 0 1,0 28,23 C28,17 22,12 18,5 Z',
                     'energy' => 'M20,4 L8,21 H16 L14,33 L28,15 H20 Z',
+                    'fridge' => 'M9,3 H27 V33 H9 Z M10,15 H26 V17 H10 Z M12,8 H14 V13 H12 Z M12,20 H14 V26 H12 Z',
                     'lock' => 'M10,16 H26 V31 H10 Z M13,16 V12 A5,5 0 0,1 23,12 V16 H21 V12 A3,3 0 0,0 15,12 V16 Z M17,21 H19 V27 H17 Z',
                     'fan' => 'M18,16 A3,3 0 1,0 18,22 A3,3 0 1,0 18,16 Z M18,15 C11,3 7,12 15,17 Z M21,19 C34,15 28,8 20,16 Z M17,22 C17,36 27,31 20,21 Z',
                     'camera' => 'M6,12 H12 L15,8 H23 L26,12 H30 V29 H6 Z M18,15 A5,5 0 1,0 18,25 A5,5 0 1,0 18,15 Z',
