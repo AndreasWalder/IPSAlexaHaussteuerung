@@ -1386,13 +1386,22 @@ class IPSAlexaHaussteuerung extends IPSModule
         $begin = '        // IAH_COOKING_BEGIN';
         $end = '        // IAH_COOKING_END';
         $anchor = '        // IAH_VOICE_RULES_V37_END';
-        if (!is_string($current) || !is_string($template) || str_contains($current, $begin)
-            || substr_count($current, $anchor) !== 1) return;
+        if (!is_string($current) || !is_string($template)
+            || str_contains($current, '// IAH_COOKING_PALETTE_V2')) return;
         $from = strpos($template, $begin);
         $to = strpos($template, $end);
         if ($from === false || $to === false || $to <= $from) return;
         $block = substr($template, $from, $to + strlen($end) - $from);
-        $next = str_replace($anchor, $anchor . "\n\n" . $block, $current);
+        $oldFrom = strpos($current, $begin);
+        $oldTo = strpos($current, $end);
+        if ($oldFrom !== false || $oldTo !== false) {
+            if ($oldFrom === false || $oldTo === false || $oldTo <= $oldFrom
+                || substr_count($current, $begin) !== 1 || substr_count($current, $end) !== 1) return;
+            $next = substr_replace($current, $block, $oldFrom, $oldTo + strlen($end) - $oldFrom);
+        } else {
+            if (substr_count($current, $anchor) !== 1) return;
+            $next = str_replace($anchor, $anchor . "\n\n" . $block, $current);
+        }
         try {
             $this->createNavigationCatalogBackup($scriptId, 'BeforeCooking', $current);
             IPS_SetScriptContent($scriptId, IAHSymconScriptSource::normalize($next));

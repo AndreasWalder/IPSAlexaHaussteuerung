@@ -3143,9 +3143,17 @@ function Execute($request = null)
         // IAH_VOICE_RULES_V37_END
 
         // IAH_COOKING_BEGIN
-        if (!in_array('kochen', array_column((array)($launchCatalog['tiles'] ?? []), 'id'), true)) {
+        // IAH_COOKING_PALETTE_V2
+        $hasCookingTile = false;
+        foreach ((array)($launchCatalog['tiles'] ?? []) as $cookingTileIndex => $cookingTile) {
+            if (($cookingTile['id'] ?? '') === 'kochen') {
+                $launchCatalog['tiles'][$cookingTileIndex]['color'] = '#24466F';
+                $hasCookingTile = true;
+            }
+        }
+        if (!$hasCookingTile) {
             $launchCatalog['tiles'][] = ['id'=>'kochen', 'title'=>'Kochen', 'subtitle'=>'Braten und Backen',
-                'icon'=>'Kochen.png', 'color'=>'#FFB878', 'actionType'=>'route', 'target'=>'kochen'];
+                'icon'=>'Kochen.png', 'color'=>'#24466F', 'actionType'=>'route', 'target'=>'kochen'];
         }
         $CFG['launchCatalog'] = $launchCatalog;
         $cookingArgs = (array)($APL['args'] ?? []);

@@ -3,9 +3,12 @@ declare(strict_types=1);
 
 final class IAHCookingPresentation
 {
-    private const ACCENT = '#FFB878';
-    private const PANEL = '#302A39';
-    private const TEXT = '#FFF4EB';
+    private const BACKGROUND = '#09182C';
+    private const PANEL = '#142D4B';
+    private const ACCENT = '#A9CFFF';
+    private const TEXT = '#EFF6FF';
+    private const CHECKED = '#76B7FF';
+    private const TWO_COLUMNS = '${viewport.width >= 700}';
     private const PAGE_SIZE = 24;
 
     public static function imageUrl(array $recipe, string $base, string $token): string
@@ -53,51 +56,68 @@ final class IAHCookingPresentation
         return $rows;
     }
 
-    private static function detail(): array
+    private static function ingredientColumns(array $rows): array
+    {
+        $split = (int)ceil(count($rows) / 2);
+        // Keep a group label with at least its first ingredient.
+        if ($split > 0 && $rows[$split - 1]['heading']) $split--;
+        return [array_slice($rows, 0, $split), array_slice($rows, $split)];
+    }
+
+    private static function ingredientList(string $source): array
     {
         $ingredient = ['type'=>'TouchWrapper', 'when'=>'${!data.heading}',
             'bind'=>[['name'=>'ingredientChecked', 'type'=>'boolean', 'value'=>false]],
             'onPress'=>['type'=>'SetValue', 'property'=>'ingredientChecked', 'value'=>'${!ingredientChecked}'],
             'accessibilityLabel'=>'${data.text}',
             'item'=>['type'=>'Container', 'direction'=>'row', 'alignItems'=>'center',
-                'paddingTop'=>'6dp', 'paddingBottom'=>'6dp', 'items'=>[
-                    ['type'=>'Text','width'=>'35dp','text'=>'${ingredientChecked ? "☑" : "☐"}',
-                        'color'=>'${ingredientChecked ? "#A6E7BE" : "#FFB878"}','fontSize'=>'24dp'],
+                'paddingTop'=>'4dp', 'paddingBottom'=>'4dp', 'items'=>[
+                    ['type'=>'Text','width'=>'27dp','text'=>'${ingredientChecked ? "☑" : "☐"}',
+                        'color'=>'${ingredientChecked ? "' . self::CHECKED . '" : "' . self::ACCENT . '"}','fontSize'=>'21dp'],
                     ['type'=>'Text','text'=>'${data.text}','grow'=>1,'shrink'=>1,
-                        'color'=>'${ingredientChecked ? "#A6E7BE" : "#FFF4EB"}','fontSize'=>'20dp']
+                        'color'=>'${ingredientChecked ? "' . self::CHECKED . '" : "' . self::TEXT . '"}','fontSize'=>'18dp']
                 ]]];
+        return ['type'=>'Container','data'=>$source,'items'=>[
+            ['type'=>'Text','when'=>'${data.heading}','text'=>'${data.text}',
+                'paddingTop'=>'5dp','fontWeight'=>'bold','fontSize'=>'18dp','color'=>self::ACCENT],
+            $ingredient
+        ]];
+    }
+
+    private static function detail(): array
+    {
         return ['type'=>'ScrollView', 'width'=>'100%', 'grow'=>1, 'shrink'=>1,
             'item'=>['type'=>'Container', 'width'=>'100%', 'items'=>[
-                ['type'=>'Container', 'direction'=>'row', 'alignItems'=>'start',
-                    'paddingTop'=>'10dp', 'paddingBottom'=>'18dp', 'items'=>[
-                        ['type'=>'Frame', 'width'=>'42%', 'borderRadius'=>'14dp', 'backgroundColor'=>self::PANEL,
+                ['type'=>'Container', 'direction'=>'row', 'alignItems'=>'start', 'justifyContent'=>'spaceBetween',
+                    'paddingTop'=>'8dp', 'paddingBottom'=>'12dp', 'items'=>[
+                        ['type'=>'Frame', 'width'=>'27%', 'backgroundColor'=>self::PANEL,
                             'item'=>['type'=>'Image','source'=>'${payload.cooking.photo}','width'=>'100%',
-                                'height'=>'${viewport.width >= 900 ? 310 : 190}', 'scale'=>'best-fit']],
-                        ['type'=>'Container', 'width'=>'54%', 'spacing'=>'12dp',
-                            'padding'=>'12dp', 'items'=>[
+                                'height'=>'${viewport.width >= 700 ? 168 : 112}', 'scale'=>'best-fit']],
+                        ['type'=>'Container', 'width'=>'70%', 'items'=>[
                                 ['type'=>'Text','text'=>'Zutaten','fontWeight'=>'bold',
-                                    'fontSize'=>'26dp','color'=>self::ACCENT],
+                                    'fontSize'=>'23dp','color'=>self::ACCENT],
                                 ['type'=>'Text','when'=>'${payload.cooking.ingredients.length == 0}',
                                     'text'=>'Keine Zutatenliste in der Kochmappe.','color'=>self::TEXT,'fontSize'=>'19dp'],
-                                ['type'=>'Container','data'=>'${payload.cooking.ingredients}','items'=>[
-                                    ['type'=>'Text','when'=>'${data.heading}','text'=>'${data.text}',
-                                        'paddingTop'=>'8dp','fontWeight'=>'bold','fontSize'=>'20dp','color'=>self::ACCENT],
-                                    $ingredient
-                                ]]
+                                ['type'=>'Container', 'when'=>self::TWO_COLUMNS, 'direction'=>'row',
+                                    'justifyContent'=>'spaceBetween', 'alignItems'=>'start', 'items'=>[
+                                        self::ingredientList('${payload.cooking.leftIngredients}') + ['width'=>'48%'],
+                                        self::ingredientList('${payload.cooking.rightIngredients}') + ['width'=>'48%']
+                                    ]],
+                                self::ingredientList('${payload.cooking.ingredients}') + ['when'=>'${viewport.width < 700}']
                             ]]
                     ]],
                 ['type'=>'Text','text'=>'Zubereitung','fontWeight'=>'bold','color'=>self::ACCENT,
-                    'fontSize'=>'26dp','paddingBottom'=>'10dp'],
+                    'fontSize'=>'24dp','paddingBottom'=>'6dp'],
                 ['type'=>'Text','when'=>'${payload.cooking.steps.length == 0}',
                     'text'=>'Für dieses Rezept stehen keine Zubereitungsschritte in der Kochmappe.',
                     'color'=>self::TEXT,'fontSize'=>'19dp'],
                 ['type'=>'Container','data'=>'${payload.cooking.steps}','items'=>[
-                    ['type'=>'Frame','backgroundColor'=>self::PANEL,'borderRadius'=>'10dp','spacing'=>'8dp',
-                        'item'=>['type'=>'Container','direction'=>'row','alignItems'=>'start','padding'=>'12dp','items'=>[
-                            ['type'=>'Text','text'=>'${data.number}','width'=>'42dp','color'=>self::ACCENT,
-                                'fontSize'=>'23dp','fontWeight'=>'bold'],
+                    ['type'=>'Frame','backgroundColor'=>self::PANEL,'borderRadius'=>'8dp','spacing'=>'5dp',
+                        'item'=>['type'=>'Container','direction'=>'row','alignItems'=>'start','padding'=>'9dp','items'=>[
+                            ['type'=>'Text','text'=>'${data.number}','width'=>'34dp','color'=>self::ACCENT,
+                                'fontSize'=>'20dp','fontWeight'=>'bold'],
                             ['type'=>'Text','text'=>'${data.text}','color'=>self::TEXT,
-                                'fontSize'=>'21dp','grow'=>1,'shrink'=>1]
+                                'fontSize'=>'19dp','grow'=>1,'shrink'=>1]
                         ]]]
                 ]]
             ]]];
@@ -108,17 +128,19 @@ final class IAHCookingPresentation
         $base = rtrim($base, '/');
         $items = [];
         $data = [];
+        $navigation = [];
         if (isset($selection['recipe'])) {
             $recipe = $selection['recipe'];
             $title = $recipe['title'];
             $data['photo'] = self::imageUrl($recipe, $base, $token);
             $data['ingredients'] = self::ingredientRows($recipe['ingredients'] ?? []);
+            [$data['leftIngredients'], $data['rightIngredients']] = self::ingredientColumns($data['ingredients']);
             $data['steps'] = [];
             foreach ($recipe['steps'] ?? [] as $index => $step) {
                 $data['steps'][] = ['number'=>(string)($index + 1), 'text'=>self::escape($step)];
             }
             $recipeIndex = array_search($recipe['id'], array_column($recipes, 'id'), true);
-            $items[] = self::button('Zur Übersicht', 'page', intdiv((int)$recipeIndex, self::PAGE_SIZE));
+            $navigation[] = self::button('Übersicht', 'page', intdiv((int)$recipeIndex, self::PAGE_SIZE));
             $items[] = self::detail();
         } else {
             $title = 'Kochen';
@@ -130,21 +152,25 @@ final class IAHCookingPresentation
                 'photo'=>self::imageUrl($recipe, $base, $token)
             ], array_slice($recipes, $page * $pageSize, $pageSize));
             $items[] = ['type'=>'GridSequence', 'grow'=>1, 'width'=>'100%', 'scrollDirection'=>'vertical',
-                'childWidth'=>'${viewport.width >= 900 ? "31%" : "46%"}', 'childHeight'=>'170dp',
+                'childWidth'=>'${viewport.width >= 900 ? "25%" : viewport.width >= 700 ? "33%" : "50%"}',
+                'childHeight'=>'${viewport.width >= 700 ? 120 : 96}',
                 'data'=>'${payload.cooking.recipes}', 'item'=>[
                     'type'=>'TouchWrapper', 'paddingLeft'=>'6dp', 'paddingRight'=>'6dp', 'paddingBottom'=>'8dp',
                     'onPress'=>['type'=>'SendEvent', 'arguments'=>['iahCooking','recipe','${data.id}']],
-                    'item'=>['type'=>'Frame', 'width'=>'100%', 'height'=>'100%', 'borderRadius'=>'14dp',
-                        'backgroundColor'=>'#302A39', 'item'=>['type'=>'Container','height'=>'100%', 'items'=>[
-                            ['type'=>'Image','source'=>'${data.photo}','width'=>'100%','height'=>'105dp','scale'=>'best-fill'],
-                            ['type'=>'Text','text'=>'${data.title}','color'=>'#FFF4EB','fontSize'=>'19dp',
-                                'maxLines'=>2,'paddingLeft'=>'10dp','paddingRight'=>'10dp']
+                    'item'=>['type'=>'Frame', 'width'=>'100%', 'height'=>'100%',
+                        'backgroundColor'=>self::PANEL, 'item'=>['type'=>'Container','height'=>'100%', 'items'=>[
+                            ['type'=>'Image','source'=>'${data.photo}','width'=>'100%','height'=>'100%','scale'=>'best-fill'],
+                            ['type'=>'Frame', 'position'=>'absolute', 'left'=>0, 'bottom'=>0, 'width'=>'100%',
+                                'backgroundColor'=>self::PANEL, 'item'=>[
+                                    'type'=>'Text','text'=>'${data.title}','color'=>self::TEXT,'fontSize'=>'17dp',
+                                    'maxLines'=>2,'padding'=>'5dp'
+                                ]]
                         ]]
                     ]
                 ]];
             $controls = [];
             if ($page > 0) $controls[] = self::button('‹ Zurück', 'page', $page - 1);
-            $controls[] = ['type'=>'Text', 'text'=>($page + 1).' / '.$pages, 'color'=>'#FFF4EB','fontSize'=>'19dp'];
+            $controls[] = ['type'=>'Text', 'text'=>($page + 1).' / '.$pages, 'color'=>self::TEXT,'fontSize'=>'19dp'];
             if ($page + 1 < $pages) $controls[] = self::button('Weiter ›', 'page', $page + 1);
             $items[] = ['type'=>'Container', 'direction'=>'row', 'alignItems'=>'center', 'justifyContent'=>'center', 'items'=>$controls];
         }
@@ -152,15 +178,16 @@ final class IAHCookingPresentation
         array_unshift($items, ['type'=>'Container','direction'=>'row','alignItems'=>'center','justifyContent'=>'spaceBetween',
             'items'=>[
                 ['type'=>'Text','text'=>'${payload.cooking.title}','color'=>self::ACCENT,
-                    'fontWeight'=>'bold','fontSize'=>'32dp','grow'=>1,'shrink'=>1,'maxLines'=>2],
+                    'fontWeight'=>'bold','fontSize'=>'${viewport.width >= 700 ? 28 : 22}','grow'=>1,'shrink'=>1,'maxLines'=>2],
+                ...$navigation,
                 ['type'=>'TouchWrapper',
                     'onPress'=>['type'=>'SendEvent','arguments'=>['GetHaus','home']],
                     'item'=>['type'=>'Text','text'=>'Haus','color'=>self::ACCENT,'fontSize'=>'22dp']]
             ]]);
         return ['doc'=>['type'=>'APL','version'=>'1.4','theme'=>'dark',
             'mainTemplate'=>['parameters'=>['payload'],'items'=>[
-                ['type'=>'Container','height'=>'100%','width'=>'100%','padding'=>'18dp',
-                    'backgroundColor'=>'#201B27','items'=>$items]
+                ['type'=>'Container','height'=>'100%','width'=>'100%','padding'=>'12dp',
+                    'backgroundColor'=>self::BACKGROUND,'items'=>$items]
             ]]], 'ds'=>['cooking'=>$data], 'token'=>'iah-cooking'];
     }
 }

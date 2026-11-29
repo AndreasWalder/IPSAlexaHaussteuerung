@@ -18,7 +18,7 @@ return [
         ['id' => 'listen',       'title' => 'Listen',       'subtitle' => 'Aufgaben & Notizen',     'icon' => 'Listen.png',       'color' => '#D8F212'],
         ['id' => 'energie',      'title' => 'Energie',      'subtitle' => 'Verbrauch & PV',         'icon' => 'Energie.png',      'color' => '#63EE1E'],
         ['id' => 'kamera',       'title' => 'Kamera',       'subtitle' => 'Live',                   'icon' => 'Kamera.png',       'color' => '#A59CCF'],
-        ['id' => 'kochen',       'title' => 'Kochen',       'subtitle' => 'Braten und Backen',       'icon' => 'Kochen.png',       'color' => '#FFB878', 'actionType' => 'route', 'target' => 'kochen'],
+        ['id' => 'kochen',       'title' => 'Kochen',       'subtitle' => 'Braten und Backen',       'icon' => 'Kochen.png',       'color' => '#24466F', 'actionType' => 'route', 'target' => 'kochen'],
         ['id' => 'info',         'title' => 'Information',  'subtitle' => 'System & Wetter',        'icon' => 'Information.png',  'color' => '#99E9F2'],
         ['id' => 'szene',        'title' => 'Szene',        'subtitle' => 'auswählen & mehr',       'icon' => 'Szene.png',        'color' => '#E599F7'],
         ['id' => 'einstellungen','title' => 'Einstellungen','subtitle' => '',                      'icon' => 'Einstellungen.png','color' => '#63E6BE'],
