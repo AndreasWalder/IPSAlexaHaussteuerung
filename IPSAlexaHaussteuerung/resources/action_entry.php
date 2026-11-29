@@ -2888,7 +2888,7 @@ function Execute($request = null)
         }
         // IAH_ALEXA_QUESTION_CAPTURE_END
         // IAH_COOKING_BEGIN
-        // IAH_COOKING_DIALOG_V6
+        // IAH_COOKING_DIALOG_V7
         $hasCookingTile = false;
         foreach ((array)($launchCatalog['tiles'] ?? []) as $cookingTileIndex => $cookingTile) {
             if (($cookingTile['id'] ?? '') === 'kochen') {
@@ -2913,13 +2913,16 @@ function Execute($request = null)
                 || (($cookingArgs[1] ?? '') === 'home' && ($cookingArgs[2] ?? '') === 'kochen'))) {
             $cookingEvent = 'open';
         }
-        if (function_exists('IAH_GetCookingResponse') && !$IS_LAUNCH && !$IS_BACK && !$wantsExit
-            && ($cookingEvent !== '' || (!$iahVoiceIsAplEvent && $cookingArgs === [] && $iahVoiceSpoken !== ''))) {
+        $cookingLeave = $IS_LAUNCH || $IS_BACK || $wantsExit
+            || ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'GetHaus'
+                && ($cookingArgs[1] ?? '') === 'home' && ($cookingArgs[2] ?? '') === '');
+        if (function_exists('IAH_GetCookingResponse')
+            && ($cookingLeave || $cookingEvent !== '' || (!$iahVoiceIsAplEvent && $cookingArgs === [] && $iahVoiceSpoken !== ''))) {
             try {
                 $cookingDeviceId = $iahVoiceDeviceId !== '' ? $iahVoiceDeviceId
                     : (string)(((array)$rawData)['context']['System']['device']['deviceId'] ?? '');
                 $cooking = json_decode(IAH_GetCookingResponse(
-                    $instanceId, $iahVoiceSpoken, $cookingEvent, $cookingValue, $iahVoiceHasScreen,
+                    $instanceId, $iahVoiceSpoken, $cookingLeave ? 'leave' : $cookingEvent, $cookingValue, $iahVoiceHasScreen,
                     $iahHouseSessionId !== '' || $cookingDeviceId !== '' ? $iahHouseSessionId . '|' . $cookingDeviceId : ''
                 ), true);
                 if (is_array($cooking) && isset($cooking['speech'])) {

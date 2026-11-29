@@ -7,6 +7,17 @@ final class IAHCookingAssistant
     {
         $text = preg_replace('/^(?:(?:bitte|kannst du|frage|sage? mir|zeige? mir|lies mir|lies) )+/', '',
             IAHCookingCatalog::key($spoken)) ?? '';
+        if (preg_match('/^(?:wie|was|welche|bei welcher|kann ich|gaere?|dampfgare?)\b/', $text)
+            && preg_match('/\b(?:machen|mache|zubereiten|zubereitung|gar(?:en|e|t|zeit)|dampfgaren|kochen|koche|reis|backen|backe|aufswaermen|aufwaermen|einschub|lochblech|garbehaelter|blech|einstellungen|programm)\b/', $text)) {
+            $role = match (true) {
+                preg_match('/\bdampf ?(?:garer|back ?ofen|ofen)\b/', $text) === 1 => 'steam',
+                preg_match('/\b(?:mikrowelle|mi[ck]ro ?back ?ofen)\b/', $text) === 1 => 'microwave',
+                preg_match('/\b(?:koch ?feld|induktionsfeld|herd)\b/', $text) === 1 => 'hob',
+                preg_match('/\b(?:back ?ofen|backrohr|ofen)\b/', $text) === 1 => 'oven',
+                default => ''
+            };
+            if ($role !== '') return ['kind'=>'deviceAdvice','role'=>$role];
+        }
         if (preg_match('/^was kann ich mit (.+) (?:kochen|backen|machen)$/', $text, $match)) {
             $terms = preg_split('/\s+(?:und|sowie|plus)\s+/u', preg_replace('/^(?:nur|noch) /', '', $match[1]) ?? '');
             return ['kind'=>'search','terms'=>$terms ?: [], 'few'=>true];
@@ -42,6 +53,26 @@ final class IAHCookingAssistant
             return ['kind'=>'question','contextOnly'=>!preg_match('/\b(?:rezept|kochmappe)\b/', $text)];
         }
         return [];
+    }
+
+    public static function isOpenCookingQuestion(string $spoken): bool
+    {
+        $text = IAHCookingCatalog::key($spoken);
+        if (preg_match('/\b(?:wohnzimmer|technikraum|heizung|rollladen|jalousie|garten|stromverbrauch)\b/', $text)) return false;
+        return preg_match('/^(?:(?:bitte|frage|sag mir|sage mir|kannst du mir sagen|zeige mir|zeig mir) )*(?:wie|was|welche[rsn]?|womit|wodurch|warum|wann|wieviel|wie viel|kann ich|darf ich|soll ich|muss ich|gibt es|brauche ich|bei welcher|rezept fuer)\b/', $text) === 1;
+    }
+
+    public static function adviceCards(array $advice): array
+    {
+        $labels = ['mode'=>'Betriebsart','temperature'=>'Temperatur','duration'=>'Garzeit',
+            'tray'=>'Blech oder Einsatz','level'=>'Einschub','liquid'=>'Flüssigkeit'];
+        $cards = [];
+        foreach ($labels as $field=>$label) {
+            if (!is_string($advice[$field] ?? null)) continue;
+            $value = trim(strip_tags($advice[$field]));
+            if ($value !== '') $cards[] = ['label'=>$label,'value'=>mb_substr($value,0,110)];
+        }
+        return $cards;
     }
 
     private static function searchText(string $spoken, string $fallback): string

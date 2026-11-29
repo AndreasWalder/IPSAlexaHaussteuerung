@@ -248,7 +248,8 @@ final class IAHCookingCatalog
         $key = self::key($spoken);
         $explicit = preg_match('/^(?:oeffne |zeige (?:mir )?)?(?:das )?rezept (?:fuer |von )?/', $key) === 1;
         $key = preg_replace('/^(?:oeffne |zeige (?:mir )?)?(?:das )?rezept (?:fuer |von )?|^(?:oeffne |zeige (?:mir )?)/', '', $key) ?? '';
-        if (in_array($key, ['kochen', 'kochmappe', 'rezepte', 'braten und backen'], true)) {
+        if (in_array($key, ['kochen', 'kochmappe', 'rezepte', 'braten und backen',
+            'kochmenue','koch menue','kuechenmenue','kuechen menue'], true)) {
             return ['page'=>0];
         }
         if ($key === '') return [];

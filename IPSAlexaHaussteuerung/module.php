@@ -1393,7 +1393,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $end = '        // IAH_COOKING_END';
         $anchor = '        // IAH_VOICE_RULES_V37_BEGIN';
         if (!is_string($current) || !is_string($template)
-            || str_contains($current, '// IAH_COOKING_DIALOG_V6')) return;
+            || str_contains($current, '// IAH_COOKING_DIALOG_V7')) return;
         $from = strpos($template, $begin);
         $to = strpos($template, $end);
         if ($from === false || $to === false || $to <= $from) return;
@@ -3457,7 +3457,7 @@ PHP;
                         'onClick'=>'IAH_UploadCookingDocument($id, (string)$CookingUpload);']]
                 ]],
                 ['type'=>'CheckBox','name'=>'CookingAIEnabled',
-                    'caption'=>'Freie Rezeptfragen an die KI senden (nur das geöffnete Rezept und die Frage)']
+                    'caption'=>'Freie Kochfragen an die KI senden (Frage, ggf. Rezept oder Gerätename)']
             ]];
     }
 
@@ -3538,6 +3538,15 @@ PHP;
     {
         $path = $this->cookingUploadPath();
         $command = $event === '' ? IAHCookingAssistant::command($spoken) : [];
+        $progressKey = $this->cookingProgressKey($conversation);
+        if ($event === 'leave') {
+            if ($this->cookingProgress($progressKey) !== []) $this->cookingProgress($progressKey, ['mode'=>'outside']);
+            return '';
+        }
+        if (($command['kind'] ?? '') === 'deviceAdvice') {
+            return json_encode($this->cookingAdviceResponse($spoken,$command,$screen,$progressKey),
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        }
         $selection = match (true) {
             $event === 'open' => ['page'=>0],
             $event === 'page' && ctype_digit($value) => ['page'=>(int)$value],
@@ -3553,16 +3562,18 @@ PHP;
             if ($event === '' && $selection === [] && ($command === [] || !empty($command['contextOnly']))) return '';
             return json_encode(['speech'=>'Die Kochmappe konnte nicht gelesen werden.'], JSON_THROW_ON_ERROR);
         }
-        $progressKey = $this->cookingProgressKey($conversation);
+        $progress = $this->cookingProgress($progressKey);
+        $insideMenu = in_array($progress['mode'] ?? '', ['menu','recipe','advice'], true) || isset($progress['recipe']);
         if ($event === 'searchPage' || ($command['kind'] ?? '') === 'search') {
             $query = $event === 'searchPage' && strlen($value) <= 1600 ? json_decode($value,true) : $command;
             if (!is_array($query)) return '';
+            $this->cookingProgress($progressKey, ['mode'=>'menu']);
             return json_encode($this->cookingSearchResponse($recipes,$query,$screen,$event!=='searchPage'),
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         }
-        if ($command !== []) {
+        if ($command !== [] && ($command['kind'] ?? '') !== 'question') {
             $reply = $this->cookingFollowUp($command,$spoken,$recipes,$progressKey);
-            return $reply === null ? '' : json_encode($reply,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            if ($reply !== null) return json_encode($reply,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         }
         $contextKey = $conversation !== '' ? hash('sha256', $conversation) : '';
         $contexts = $contextKey !== '' ? json_decode($this->ReadAttributeString('CookingChoices'), true) : [];
@@ -3602,6 +3613,11 @@ PHP;
             }
             $this->WriteAttributeString('CookingChoices', json_encode(array_slice($contexts, -32, null, true), JSON_THROW_ON_ERROR));
         }
+        if (($selection === [] || !empty($selection['missing'])) && $insideMenu && IAHCookingAssistant::isOpenCookingQuestion($spoken)) {
+            $recipe = array_column($recipes,null,'id')[$progress['recipe'] ?? ''] ?? null;
+            return json_encode($this->cookingAdviceResponse($spoken,$command,$screen,$progressKey,$recipe),
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        }
         if ($selection === []) return '';
         if (!empty($selection['missing'])) {
             $response = ['speech'=>'Dieses Rezept finde ich in der Kochmappe nicht.'];
@@ -3613,8 +3629,10 @@ PHP;
             $response = ['speech'=>$prompt, 'reprompt'=>$prompt];
         } else {
             if (isset($selection['recipe'])) {
-                $this->cookingProgress($progressKey, ['recipe'=>$selection['recipe']['id'],'step'=>0]);
+                $this->cookingProgress($progressKey, ['mode'=>'recipe','recipe'=>$selection['recipe']['id'],'step'=>0]);
                 $selection['recommendation'] = IAHCookingAssistant::recommendations($selection['recipe'],$this->cookingDevices());
+            } elseif (isset($selection['page'])) {
+                $this->cookingProgress($progressKey, ['mode'=>'menu']);
             }
             $overviewSpeech = $recipes === [] ? 'Die Kochmappe enthält keine Rezeptüberschriften.'
                 : ($event === 'page' && $screen ? '' : 'Kochen. Braten und Backen.');

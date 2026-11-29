@@ -165,6 +165,49 @@ final class IAHCookingPresentation
             'item'=>['type'=>'Container','width'=>'100%', 'items'=>$rows]];
     }
 
+    public static function advice(array $plan): array
+    {
+        $data = ['title'=>self::escape(trim($plan['title']) ?: 'Kochvorschlag'),
+            'subject'=>self::escape($plan['device'] !== '' ? $plan['device'].' · KI-Kochvorschlag' : 'KI-Kochvorschlag'),
+            'summary'=>self::escape($plan['summary']),'note'=>self::escape($plan['note']), 'cards'=>[]];
+        foreach ($plan['cards'] as $card) {
+            $data['cards'][] = ['label'=>self::escape($card['label']),'value'=>self::escape($card['value'])];
+        }
+        $content = [];
+        foreach (array_chunk(array_keys($data['cards']),2) as $indexes) {
+            $tiles = [];
+            foreach ($indexes as $index) {
+                $source = 'payload.cooking.cards['.$index.']';
+                $tiles[] = ['type'=>'Frame','width'=>'49%','backgroundColor'=>self::PANEL,
+                    'borderRadius'=>'10dp','item'=>['type'=>'Container','padding'=>'12dp','items'=>[
+                        ['type'=>'Text','text'=>'${'.$source.'.label}','color'=>self::ACCENT,'fontSize'=>'19dp'],
+                        ['type'=>'Text','text'=>'${'.$source.'.value}','color'=>self::TEXT,'fontWeight'=>'bold',
+                            'fontSize'=>'${viewport.width >= 700 ? 25 : 21}']
+                    ]]];
+            }
+            $content[] = ['type'=>'Container','direction'=>'row','justifyContent'=>'spaceBetween',
+                'alignItems'=>'stretch','paddingBottom'=>'8dp','items'=>$tiles];
+        }
+        $content[] = ['type'=>'Text','text'=>'${payload.cooking.summary}','color'=>self::TEXT,'fontSize'=>'23dp','paddingTop'=>'8dp'];
+        $content[] = ['type'=>'Text','when'=>'${payload.cooking.note != ""}','text'=>'${payload.cooking.note}',
+            'color'=>self::ACCENT,'fontSize'=>'19dp','paddingTop'=>'8dp'];
+        $document = ['type'=>'APL','version'=>'1.4','theme'=>'dark','settings'=>['idleTimeout'=>self::IDLE_TIMEOUT_MS],
+            'onMount'=>[['type'=>'Idle','sequencer'=>'CookingReading','screenLock'=>true,'delay'=>self::READING_TIME_MS]],
+            'mainTemplate'=>['parameters'=>['payload'],'items'=>[
+                ['type'=>'Container','height'=>'100%','width'=>'100%','padding'=>'12dp','backgroundColor'=>self::BACKGROUND,'items'=>[
+                    ['type'=>'Container','direction'=>'row','alignItems'=>'center','justifyContent'=>'spaceBetween','items'=>[
+                        ['type'=>'Text','text'=>'${payload.cooking.title}','color'=>self::ACCENT,
+                            'fontSize'=>'${viewport.width >= 700 ? 32 : 25}','fontWeight'=>'bold','grow'=>1,'shrink'=>1],
+                        self::button('Kochen','page',0)
+                    ]],
+                    ['type'=>'Text','text'=>'${payload.cooking.subject}','color'=>self::ACCENT,'fontSize'=>'20dp','paddingBottom'=>'10dp'],
+                    ['type'=>'ScrollView','width'=>'100%','grow'=>1,'shrink'=>1,
+                        'item'=>['type'=>'Container','width'=>'100%','items'=>$content]]
+                ]]
+            ]]];
+        return ['doc'=>$document,'ds'=>['cooking'=>$data],'token'=>'iah-cooking-advice'];
+    }
+
     public static function render(array $recipes, array $selection, string $base, string $token): array
     {
         $base = rtrim($base, '/');

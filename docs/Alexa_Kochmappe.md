@@ -12,7 +12,9 @@ Beim geöffneten Rezept funktionieren Anfragen wie „Ersten Schritt vorlesen“
 
 Unter der Zubereitung stehen **Empfohlene Geräte**. „Bitte Einstellungen übernehmen“ nennt eine Vorschau der im Rezept angegebenen Ofenwerte. Die Vorschau ist eine Datenbasis für spätere Geräteanbindung und führt keine Geräteaktion aus.
 
-Wenn **Freie Rezeptfragen an die KI senden** aktiv ist, nutzt der Skill bei offenen Fragen den vorhandenen OpenAI-Zugang. Dafür werden die aktuelle Frage und der Text des geöffneten Rezepts übermittelt. Zutaten, Schritte und eindeutige Geräteeinstellungen beantwortet der Skill lokal.
+Wenn **Freie Kochfragen an die KI senden** aktiv ist, nutzt der Skill bei offenen Fragen im Kochmenü den vorhandenen OpenAI-Zugang. Dafür werden die aktuelle Frage und gegebenenfalls das geöffnete Rezept oder der Name des gewählten Küchengeräts übermittelt. Zutaten, Schritte und eindeutige Geräteeinstellungen aus dem Rezept beantwortet der Skill lokal.
+
+„Wie mache ich Risottoreis mit meinem Dampfgarer?“ funktioniert auch ohne geöffnetes Rezept. Bei eindeutiger Zuordnung im RoomsCatalog zeigt Alexa eine Seite **KI-Kochvorschlag** mit Kacheln für verfügbare Angaben wie Betriebsart, Temperatur, Garzeit, Einsatz, Einschub und Flüssigkeit. Die Anzeige nennt Richtwerte zur manuellen Einstellung. Folgefragen können sich auf den angezeigten Vorschlag beziehen.
 
 Die Kochmappe wird nach einem neuen Upload neu eingelesen. Neue Rezeptnamen als Word-Überschrift oder im vorhandenen Überschriftenformat anlegen. Überschriften wie **Zutaten** und **Zubereitung** helfen bei der Zuordnung. Die Seite verwendet den Text aus der Kochmappe. Das erste eingebettete JPEG oder PNG ab der Rezeptüberschrift dient als Foto und wird über den bestehenden HTTPS-Bilder-WebHook ausgeliefert.
 
