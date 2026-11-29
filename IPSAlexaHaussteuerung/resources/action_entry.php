@@ -2194,7 +2194,7 @@ function Execute($request = null)
                 default => '',
             };
             $homeKind = str_starts_with($answerSource, 'home_connect_') ? substr($answerSource, strlen('home_connect_')) : '';
-            $houseStatus = $answerSource === 'house_status' || $tileResult;
+            $houseStatus = in_array($answerSource, ['house_status', 'shelly_status', 'device_status'], true) || $tileResult;
             if ($tileResult && !$tileShowStatus) $displayStatus='unknown';
             $hasFactRows=$readings !== [];
             if ($tileResult && $tileShowStatus && $tileLayout !== 'text'
