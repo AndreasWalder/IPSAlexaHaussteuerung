@@ -261,9 +261,6 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->ensureVar($htmlDiag,'Letzte 100 Browser-Ereignisse (JSON-Zeilen)','iahHtmlBrowserHistory',VARIABLETYPE_STRING,'~TextBox',null);
         // Idempotente Einrichtung: keine separaten Installationsskripte erforderlich.
         $this->ensureExternalHtmlBrowserDiagnostics($catHelper);
-        if ($this->ReadPropertyString('CookingDocument') !== '') {
-            $this->GetCookingResponse('', 'page', '0', false);
-        }
         $voiceDiag = $this->ensureCategory($catDiag, 'KI-Sprachrouter und APL-Navigation', 'iahVoiceDiag');
         // Entscheidungen und UI-Kontext pro anonymisiertem Alexa-Gerät.
         $rawVoiceState = $this->ensureVar($voiceDiag, 'Router-Datenspeicher (nicht bearbeiten)', 'iahVoiceState', VARIABLETYPE_STRING, '', null);
@@ -468,7 +465,7 @@ class IPSAlexaHaussteuerung extends IPSModule
                 $keptElements[] = $element;
             }
         }
-        $form['elements'] = $keptElements;
+        $form['elements'] = array_merge([$this->buildCookingForm()], $keptElements);
         $visual = $this->buildVisualNavigationForm();
         $visual['items'][] = [
             'type'=>'ExpansionPanel',
@@ -3376,9 +3373,148 @@ PHP;
         ];
     }
 
+    private function cookingUploadPath(): string
+    {
+        return IPS_GetKernelDir() . 'kochmappe' . DIRECTORY_SEPARATOR . $this->InstanceID . '.docx';
+    }
+
+    private function cookingDocumentPath(): string
+    {
+        $configured = trim($this->ReadPropertyString('CookingDocument'));
+        return $configured !== '' ? $configured : $this->cookingUploadPath();
+    }
+
+    private function cookingRecipes(string $path): array
+    {
+        clearstatcache(true, $path);
+        if (strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'docx' || !is_file($path)) {
+            throw new RuntimeException('Symcon findet dort keine DOCX-Datei. Bitte Pfad und Ordnerrechte prüfen.');
+        }
+        $file = @fopen($path, 'rb');
+        if ($file === false) {
+            throw new RuntimeException('Der Symcon-Dienst kann die Datei nicht öffnen. Bitte die Leserechte prüfen.');
+        }
+        $stat = fstat($file);
+        fclose($file);
+        $stamp = hash('sha256', $path . ':' . ($stat['mtime'] ?? '') . ':' . ($stat['size'] ?? '')
+            . ':' . ($stat['ino'] ?? ''));
+        $cached = json_decode($this->ReadAttributeString('CookingCatalog'), true);
+        if (($cached['stamp'] ?? '') === $stamp && is_array($cached['recipes'] ?? null)) {
+            return $cached['recipes'];
+        }
+        $recipes = IAHCookingCatalog::read($path, $this->cookingImageDirectory());
+        $this->WriteAttributeString('CookingCatalog', json_encode(
+            ['stamp'=>$stamp, 'recipes'=>$recipes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        return $recipes;
+    }
+
+    private function cookingImageDirectory(): string
+    {
+        $directory = IPS_GetKernelDir() . 'user' . DIRECTORY_SEPARATOR . 'icons';
+        if (!is_dir($directory) && !@mkdir($directory, 0755, true) && !is_dir($directory)) {
+            throw new RuntimeException('Der Bilderordner für die Kochmappe ist nicht verfügbar.');
+        }
+        return $directory;
+    }
+
+    private function cookingDocumentStatus(): string
+    {
+        $external = trim($this->ReadPropertyString('CookingDocument')) !== '';
+        if (!$external && !is_file($this->cookingUploadPath())) {
+            return 'Noch keine Word-Kochmappe ausgewählt.';
+        }
+        try {
+            $recipes = $this->cookingRecipes($this->cookingDocumentPath());
+            $source = $external ? 'Datei am Serverpfad' : 'Hochgeladene Datei';
+            return $source . ' ist für Symcon lesbar. ' . count($recipes) . ' Rezepte erkannt.';
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        } catch (Throwable $error) {
+            return 'Die Word-Kochmappe konnte nicht eingelesen werden.';
+        }
+    }
+
+    private function buildCookingForm(): array
+    {
+        return ['type'=>'ExpansionPanel', 'caption'=>'Kochen – Word-Kochmappe',
+            'expanded'=>true, 'items'=>[
+                ['type'=>'Label', 'name'=>'CookingDocumentStatus', 'caption'=>$this->cookingDocumentStatus()],
+                ['type'=>'PopupButton', 'name'=>'CookingFilePicker', 'caption'=>'Word-Datei auswählen', 'popup'=>[
+                    'caption'=>'Word-Kochmappe', 'closeCaption'=>'Abbrechen',
+                    'items'=>[
+                        ['type'=>'SelectFile', 'name'=>'CookingUpload', 'caption'=>'DOCX-Datei', 'extensions'=>'.docx'],
+                        ['type'=>'Label', 'caption'=>'Beim Speichern öffnet Symcon die Datei und prüft die Rezeptüberschriften.']
+                    ],
+                    'buttons'=>[['caption'=>'Prüfen und speichern',
+                        'onClick'=>'IAH_UploadCookingDocument($id, (string)$CookingUpload);']]
+                ]],
+                ['type'=>'ValidationTextBox', 'name'=>'CookingDocument',
+                    'caption'=>'Serverpfad für automatische Word-Updates (optional)',
+                    'onChange'=>'IAH_CheckCookingDocument($id, (string)$CookingDocument);'],
+                ['type'=>'Label', 'caption'=>'Ein eingetragener Serverpfad hat Vorrang. Für die hochgeladene Datei das Pfadfeld leeren und übernehmen.']
+            ]];
+    }
+
+    public function CheckCookingDocument(string $path): void
+    {
+        $path = trim($path);
+        if ($path === '') $path = $this->cookingUploadPath();
+        try {
+            $result = 'Datei ist für Symcon lesbar. ' . count($this->cookingRecipes($path)) . ' Rezepte erkannt.';
+        } catch (RuntimeException $error) {
+            $result = $error->getMessage();
+        } catch (Throwable $error) {
+            $result = 'Die Word-Kochmappe konnte nicht eingelesen werden.';
+        }
+        $this->UpdateFormField('CookingDocumentStatus', 'caption', $result);
+    }
+
+    public function UploadCookingDocument(string $encoded): void
+    {
+        $temporary = '';
+        try {
+            if ($encoded === '' || strlen($encoded) > 32 * 1024 * 1024) {
+                throw new RuntimeException('Bitte eine DOCX-Datei bis 24 MiB auswählen.');
+            }
+            $bytes = base64_decode($encoded, true);
+            if ($bytes === false || $bytes === '' || strlen($bytes) > 24 * 1024 * 1024) {
+                throw new RuntimeException('Die Datei konnte nicht übertragen werden.');
+            }
+            $target = $this->cookingUploadPath();
+            $directory = dirname($target);
+            if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
+                throw new RuntimeException('Der Symcon-Dienst kann den Ordner für die Kochmappe nicht anlegen.');
+            }
+            $temporary = $directory . DIRECTORY_SEPARATOR . bin2hex(random_bytes(12)) . '.tmp';
+            if (@file_put_contents($temporary, $bytes, LOCK_EX) !== strlen($bytes)) {
+                throw new RuntimeException('Der Symcon-Dienst kann die Kochmappe nicht speichern.');
+            }
+            $recipes = IAHCookingCatalog::read($temporary, $this->cookingImageDirectory());
+            if ($recipes === []) {
+                throw new RuntimeException('Die Datei enthält keine erkennbaren Rezeptüberschriften.');
+            }
+            if (!@rename($temporary, $target)) {
+                throw new RuntimeException('Der Symcon-Dienst kann die Kochmappe nicht ablegen.');
+            }
+            $this->WriteAttributeString('CookingCatalog', '{}');
+            $result = 'Word-Datei gespeichert und lesbar. ' . count($recipes) . ' Rezepte erkannt.';
+            if (trim($this->ReadPropertyString('CookingDocument')) !== '') {
+                $result .= ' Der eingetragene Serverpfad ist weiterhin aktiv.';
+            }
+        } catch (RuntimeException $error) {
+            $result = $error->getMessage();
+        } catch (Throwable $error) {
+            $result = 'Die Word-Kochmappe konnte nicht verarbeitet werden.';
+        } finally {
+            if ($temporary !== '' && is_file($temporary)) @unlink($temporary);
+        }
+        $this->UpdateFormField('CookingDocumentStatus', 'caption', $result);
+        echo $result;
+    }
+
     public function GetCookingResponse(string $spoken, string $event, string $value, bool $screen): string
     {
-        $path = trim($this->ReadPropertyString('CookingDocument'));
+        $path = $this->cookingDocumentPath();
         $selection = $event === 'page' && ctype_digit($value)
             ? ['page'=>(int)$value] : IAHCookingCatalog::find([], $spoken);
         if ($path === '' || !is_file($path) || strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'docx') {
@@ -3386,19 +3522,7 @@ PHP;
                 ? json_encode(['speech'=>'Die Kochmappe ist noch nicht eingerichtet.'], JSON_THROW_ON_ERROR) : '';
         }
         try {
-            $stamp = hash('sha256', $path . ':' . filemtime($path) . ':' . filesize($path));
-            $cached = json_decode($this->ReadAttributeString('CookingCatalog'), true);
-            if (($cached['stamp'] ?? '') === $stamp && is_array($cached['recipes'] ?? null)) {
-                $recipes = $cached['recipes'];
-            } else {
-                $directory = IPS_GetKernelDir() . 'user' . DIRECTORY_SEPARATOR . 'icons';
-                if (!is_dir($directory) && !@mkdir($directory, 0755, true) && !is_dir($directory)) {
-                    throw new RuntimeException('Der Bilderordner für die Kochmappe fehlt.');
-                }
-                $recipes = IAHCookingCatalog::read($path, $directory);
-                $this->WriteAttributeString('CookingCatalog', json_encode(
-                    ['stamp'=>$stamp,'recipes'=>$recipes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
-            }
+            $recipes = $this->cookingRecipes($path);
         } catch (Throwable $error) {
             if ($event === '' && $selection === []) return '';
             return json_encode(['speech'=>'Die Kochmappe konnte nicht gelesen werden.'], JSON_THROW_ON_ERROR);

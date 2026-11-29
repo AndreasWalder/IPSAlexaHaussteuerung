@@ -1,6 +1,8 @@
 # Kochmappe auf Alexa
 
-Im Modul **IPSAlexaHaussteuerung → Kochen** den vollständigen Pfad zur DOCX-Datei auf dem Symcon-Server eintragen und **Übernehmen** wählen. Das Dienstkonto von Symcon braucht Leserechte für die Datei. Die Pfadangabe und die Word-Datei bleiben auf dem Server.
+In der Instanz **IPSAlexaHaussteuerung** steht oben **Kochen – Word-Kochmappe**. Mit **Word-Datei auswählen → Prüfen und speichern** die DOCX-Datei hochladen. Symcon prüft beim Speichern, ob sich die Datei öffnen lässt, und zeigt die Anzahl der erkannten Rezepte an. Wenn du die Word-Datei später bearbeitest, kannst du sie erneut hochladen.
+
+Für automatische Updates beim Speichern in Word den vollständigen Pfad zu einer DOCX-Datei auf dem Symcon-Server eintragen. Symcon prüft den Pfad mit den Rechten seines Dienstkontos. **Übernehmen** aktiviert den Pfad. Ein eingetragener Pfad hat Vorrang vor der hochgeladenen Datei.
 
 Die Kachel **Kochen** auf dem Startbildschirm öffnet die Rezeptübersicht. Für den direkten Sprachaufruf **Kochen** als Wert im Alexa-Slot `Device` des vorhandenen `GetHaus`-Intents hinterlegen, falls Alexa das Wort noch nicht an den Skill liefert. Rezeptnamen können über den vorhandenen freien Frageslot übergeben werden, etwa mit „Frage Apfelstrudel“. Die ergänzten Muster „Zeige Rezept für …“ und „Öffne Rezept für …“ stehen in [HomeAgentFrageIntent.json](HomeAgentFrageIntent.json) und müssen für diese Satzformen im Alexa-Sprachmodell übernommen werden.
 

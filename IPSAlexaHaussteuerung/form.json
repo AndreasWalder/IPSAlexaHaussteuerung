@@ -1,17 +1,6 @@
 {
   "elements": [
     {
-      "type": "ExpansionPanel",
-      "caption": "Kochen",
-      "items": [
-        {
-          "name": "CookingDocument",
-          "type": "ValidationTextBox",
-          "caption": "Pfad zur Word-Kochmappe auf dem Symcon-Server (.docx)"
-        }
-      ]
-    },
-    {
       "name": "BaseUrl",
       "type": "ValidationTextBox",
       "caption": "Base URL",
