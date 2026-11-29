@@ -10,6 +10,8 @@ final class IAHCookingPresentation
     private const CHECKED = '#76B7FF';
     private const TWO_COLUMNS = '${viewport.width >= 700}';
     private const PAGE_SIZE = 24;
+    private const READING_TIME_MS = 15 * 60 * 1000;
+    private const IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 
     public static function imageUrl(array $recipe, string $base, string $token): string
     {
@@ -167,6 +169,7 @@ final class IAHCookingPresentation
         $items = [];
         $data = [];
         $navigation = [];
+        $numberedChoices = !empty($selection['choices']);
         if (isset($selection['recipe'])) {
             $recipe = $selection['recipe'];
             $title = $recipe['title'];
@@ -183,7 +186,7 @@ final class IAHCookingPresentation
             $navigation[] = self::button('Übersicht', 'page', intdiv((int)$recipeIndex, self::PAGE_SIZE));
             $items[] = self::detail();
         } else {
-            $title = 'Kochen';
+            $title = $numberedChoices ? 'Welches Rezept möchtest du?' : 'Kochen';
             $pageSize = self::PAGE_SIZE;
             $pages = max(1, (int)ceil(count($recipes) / $pageSize));
             $page = max(0, min($pages - 1, (int)($selection['page'] ?? 0)));
@@ -191,29 +194,44 @@ final class IAHCookingPresentation
                 'id'=>$recipe['id'], 'title'=>htmlspecialchars($recipe['title'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
                 'photo'=>self::imageUrl($recipe, $base, $token)
             ], array_slice($recipes, $page * $pageSize, $pageSize));
+            if ($numberedChoices) {
+                foreach ($data['recipes'] as $index => &$card) $card['title'] = ($index + 1) . '. ' . $card['title'];
+                unset($card);
+            }
             $items[] = self::overviewGrid(count($data['recipes']), 3, self::TWO_COLUMNS);
             $items[] = self::overviewGrid(count($data['recipes']), 2, '${viewport.width < 700}');
             $controls = [];
             if ($page > 0) $controls[] = self::button('‹ Zurück', 'page', $page - 1);
             $controls[] = ['type'=>'Text', 'text'=>($page + 1).' / '.$pages, 'color'=>self::TEXT,'fontSize'=>'19dp'];
             if ($page + 1 < $pages) $controls[] = self::button('Weiter ›', 'page', $page + 1);
-            $items[] = ['type'=>'Container', 'direction'=>'row', 'alignItems'=>'center', 'justifyContent'=>'center', 'items'=>$controls];
+            if (!$numberedChoices) {
+                $items[] = ['type'=>'Container', 'direction'=>'row', 'alignItems'=>'center', 'justifyContent'=>'center', 'items'=>$controls];
+            }
+        }
+        if (!$numberedChoices) {
+            $navigation[] = ['type'=>'TouchWrapper',
+                'onPress'=>['type'=>'SendEvent','arguments'=>['GetHaus','home']],
+                'item'=>['type'=>'Text','text'=>'Haus','color'=>self::ACCENT,'fontSize'=>'22dp']];
         }
         $data['title'] = htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         array_unshift($items, ['type'=>'Container','direction'=>'row','alignItems'=>'center','justifyContent'=>'spaceBetween',
             'items'=>[
                 ['type'=>'Text','text'=>'${payload.cooking.title}','color'=>self::ACCENT,
                     'fontWeight'=>'bold','fontSize'=>'${viewport.width >= 700 ? 34 : 26}','grow'=>1,'shrink'=>1,'maxLines'=>2],
-                ...$navigation,
-                ['type'=>'TouchWrapper',
-                    'onPress'=>['type'=>'SendEvent','arguments'=>['GetHaus','home']],
-                    'item'=>['type'=>'Text','text'=>'Haus','color'=>self::ACCENT,'fontSize'=>'22dp']]
+                ...$navigation
             ]]);
-        return ['doc'=>['type'=>'APL','version'=>'1.4','theme'=>'dark',
+        $document = ['type'=>'APL','version'=>'1.4','theme'=>'dark',
+            'settings'=>['idleTimeout'=>self::IDLE_TIMEOUT_MS],
             'layouts'=>['CookingRecipeCard'=>self::recipeCardLayout()],
             'mainTemplate'=>['parameters'=>['payload'],'items'=>[
                 ['type'=>'Container','height'=>'100%','width'=>'100%','padding'=>'12dp',
                     'backgroundColor'=>self::BACKGROUND,'items'=>$items]
-            ]]], 'ds'=>['cooking'=>$data], 'token'=>'iah-cooking'];
+            ]]];
+        if (isset($selection['recipe'])) {
+            // A separate local sequencer keeps the timer independent of recipe taps and scrolling.
+            $document['onMount'] = [['type'=>'Idle','sequencer'=>'CookingReading',
+                'screenLock'=>true,'delay'=>self::READING_TIME_MS]];
+        }
+        return ['doc'=>$document, 'ds'=>['cooking'=>$data], 'token'=>'iah-cooking'];
     }
 }

@@ -147,6 +147,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterAttributeString('SystemNavigationEditorNotice', '');
         $this->RegisterAttributeString('LaunchIconDiagnostics', '');
         $this->RegisterAttributeString('CookingCatalog', '{}');
+        $this->RegisterAttributeString('CookingChoices', '{}');
         $this->RegisterAttributeString('VisualNavNotice', '');
         $this->RegisterAttributeString('VisualNavBackup', '');
         $this->RegisterAttributeString('VisualNavDraft', '');
@@ -1387,7 +1388,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $end = '        // IAH_COOKING_END';
         $anchor = '        // IAH_VOICE_RULES_V37_END';
         if (!is_string($current) || !is_string($template)
-            || str_contains($current, '// IAH_COOKING_PALETTE_V2')) return;
+            || str_contains($current, '// IAH_COOKING_DIALOG_V3')) return;
         $from = strpos($template, $begin);
         $to = strpos($template, $end);
         if ($from === false || $to === false || $to <= $from) return;
@@ -3505,6 +3506,7 @@ PHP;
                 throw new RuntimeException('Der Symcon-Dienst kann die Kochmappe nicht ablegen.');
             }
             $this->WriteAttributeString('CookingCatalog', '{}');
+            $this->WriteAttributeString('CookingChoices', '{}');
             $result = 'Kochmappe erfolgreich gespeichert. ' . count($recipes) . ' Rezepte erkannt.';
             $saved = true;
         } catch (RuntimeException $error) {
@@ -3523,7 +3525,7 @@ PHP;
         $this->UpdateFormField('CookingDocumentStatus', 'caption', $result);
     }
 
-    public function GetCookingResponse(string $spoken, string $event, string $value, bool $screen): string
+    public function GetCookingResponse(string $spoken, string $event, string $value, bool $screen, string $conversation = ''): string
     {
         $path = $this->cookingUploadPath();
         $selection = $event === 'page' && ctype_digit($value)
@@ -3538,6 +3540,21 @@ PHP;
             if ($event === '' && $selection === []) return '';
             return json_encode(['speech'=>'Die Kochmappe konnte nicht gelesen werden.'], JSON_THROW_ON_ERROR);
         }
+        $contextKey = $conversation !== '' ? hash('sha256', $conversation) : '';
+        $contexts = $contextKey !== '' ? json_decode($this->ReadAttributeString('CookingChoices'), true) : [];
+        $contexts = is_array($contexts) ? $contexts : [];
+        $pending = $contexts[$contextKey] ?? [];
+        $number = $event === '' ? IAHCookingCatalog::choiceNumber($spoken) : 0;
+        $activeChoice = $number > 0 && (int)($pending['until'] ?? 0) >= time();
+        if ($activeChoice) {
+            $byId = array_column($recipes, null, 'id');
+            $value = (string)($pending['ids'][$number - 1] ?? '');
+            if (!isset($byId[$value])) {
+                $selection = ['choices'=>array_values(array_intersect_key($byId, array_flip($pending['ids'])))];
+            } else {
+                $event = 'recipe';
+            }
+        }
         if ($event === 'recipe') {
             $selection = ['missing'=>true];
             foreach ($recipes as $recipe) {
@@ -3546,17 +3563,33 @@ PHP;
                     break;
                 }
             }
-        } elseif ($event === '') {
+        } elseif ($event === '' && !$activeChoice) {
             $selection = IAHCookingCatalog::find($recipes, $spoken);
+        }
+        if (!empty($selection['choices'])) {
+            $selection['choices'] = array_slice($selection['choices'], 0, 12);
+        }
+        if ($contextKey !== '' && (!empty($selection['choices']) || isset($contexts[$contextKey]))) {
+            $now = time();
+            $contexts = array_filter($contexts, static fn(array $context): bool => $context['until'] >= $now);
+            unset($contexts[$contextKey]);
+            if (!empty($selection['choices'])) {
+                $contexts[$contextKey] = ['until'=>$now + 120, 'ids'=>array_column($selection['choices'], 'id')];
+            }
+            $this->WriteAttributeString('CookingChoices', json_encode(array_slice($contexts, -32, null, true), JSON_THROW_ON_ERROR));
         }
         if ($selection === []) return '';
         if (!empty($selection['missing'])) {
             $response = ['speech'=>'Dieses Rezept finde ich in der Kochmappe nicht.'];
-        } elseif (isset($selection['choices'])) {
+        } elseif (!empty($selection['choices'])) {
             $recipes = array_values($selection['choices']);
-            $response = ['speech'=>'Ich habe mehrere Varianten gefunden. ' . implode(', ', array_column($recipes, 'title')) . '.'];
+            $options = [];
+            foreach ($recipes as $index => $recipe) $options[] = ($index + 1) . '. ' . $recipe['title'];
+            $prompt = 'Welches Rezept möchtest du? ' . implode('. ', $options) . '.';
+            $response = ['speech'=>$prompt, 'reprompt'=>$prompt];
         } else {
-            $response = ['speech'=>$selection['recipe']['title']
+            $response = ['passiveDisplay'=>$screen && isset($selection['recipe']),
+                'speech'=>$selection['recipe']['title']
                 ?? ($recipes === [] ? 'Die Kochmappe enthält keine Rezeptüberschriften.' : 'Kochen. Braten und Backen.')];
         }
         if ($screen && empty($selection['missing'])) {

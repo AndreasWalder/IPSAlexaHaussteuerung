@@ -252,14 +252,26 @@ final class IAHCookingCatalog
             return ['page'=>0];
         }
         if ($key === '') return [];
-        $exact = $aliases = [];
+        $exact = $variants = [];
         foreach ($recipes as $recipe) {
             if (self::key($recipe['title']) === $key) $exact[] = $recipe;
-            elseif (self::key(preg_replace('/\([^)]*\)/u', '', $recipe['title']) ?? '') === $key) $aliases[] = $recipe;
+            $shortTitle = self::key(preg_replace('/\([^)]*\)/u', '', $recipe['title']) ?? '');
+            if ($shortTitle === $key || (mb_strlen($key, 'UTF-8') >= 5 && str_starts_with($shortTitle, $key . ' '))) {
+                $variants[] = $recipe;
+            }
         }
-        $matches = $exact ?: $aliases;
+        $matches = $exact ?: $variants;
         if (count($matches) === 1) return ['recipe'=>$matches[0]];
         if ($matches !== []) return ['choices'=>$matches];
         return $explicit ? ['missing'=>true] : [];
+    }
+
+    public static function choiceNumber(string $spoken): int
+    {
+        $key = self::key($spoken);
+        $key = preg_replace('/^(?:nummer|auswahl|option)\s+/', '', $key) ?? '';
+        if (preg_match('/^[1-9]\d?$/D', $key)) return (int)$key;
+        return ['eins'=>1, 'ein'=>1, 'zwei'=>2, 'zwo'=>2, 'drei'=>3, 'vier'=>4, 'fuenf'=>5,
+            'sechs'=>6, 'sieben'=>7, 'acht'=>8, 'neun'=>9, 'zehn'=>10, 'elf'=>11, 'zwoelf'=>12][$key] ?? 0;
     }
 }

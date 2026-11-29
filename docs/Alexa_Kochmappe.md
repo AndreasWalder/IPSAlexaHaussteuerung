@@ -6,6 +6,8 @@ Die Kachel **Kochen** auf dem Startbildschirm öffnet die Rezeptübersicht. Für
 
 Beim Antippen eines Rezepts oder beim Sprachaufruf öffnet sich dieselbe Rezeptseite. Das Foto steht links, die Zutaten rechts und die nummerierte Zubereitung darunter. Eine Zutat antippen, um sie abzuhaken. Die Häkchen gelten für die gerade geöffnete Seite.
 
+Bei mehreren Treffern kannst du die angebotene Ziffer sagen oder die Kachel antippen. Die Rezeptseite bittet das Echo per APL, den Bildschirm beim Lesen bis zu 15 Minuten wach zu halten. Danach gilt der angefragte Leerlauf von zwei Minuten. Die tatsächliche Laufzeit hängt vom Echo ab.
+
 Die Kochmappe wird nach einem neuen Upload neu eingelesen. Neue Rezeptnamen als Word-Überschrift oder im vorhandenen Überschriftenformat anlegen. Überschriften wie **Zutaten** und **Zubereitung** helfen bei der Zuordnung. Die Seite verwendet den Text aus der Kochmappe. Das erste eingebettete JPEG oder PNG ab der Rezeptüberschrift dient als Foto und wird über den bestehenden HTTPS-Bilder-WebHook ausgeliefert.
 
 Für Rezepte ohne Foto verwendet die mitgelieferte Zuordnung diese Beispielbilder. Andere neue Rezepte ohne Bild erscheinen mit dem Kochsymbol.

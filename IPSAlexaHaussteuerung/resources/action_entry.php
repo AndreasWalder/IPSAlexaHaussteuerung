@@ -3143,7 +3143,7 @@ function Execute($request = null)
         // IAH_VOICE_RULES_V37_END
 
         // IAH_COOKING_BEGIN
-        // IAH_COOKING_PALETTE_V2
+        // IAH_COOKING_DIALOG_V3
         $hasCookingTile = false;
         foreach ((array)($launchCatalog['tiles'] ?? []) as $cookingTileIndex => $cookingTile) {
             if (($cookingTile['id'] ?? '') === 'kochen') {
@@ -3173,10 +3173,29 @@ function Execute($request = null)
             && ($cookingEvent !== '' || (!$iahVoiceIsAplEvent && $cookingArgs === [] && $iahVoiceSpoken !== ''))) {
             try {
                 $cooking = json_decode(IAH_GetCookingResponse(
-                    $instanceId, $iahVoiceSpoken, $cookingEvent, $cookingValue, $iahVoiceHasScreen
+                    $instanceId, $iahVoiceSpoken, $cookingEvent, $cookingValue, $iahVoiceHasScreen,
+                    $iahHouseSessionId !== '' || $iahVoiceDeviceId !== '' ? $iahHouseSessionId . '|' . $iahVoiceDeviceId : ''
                 ), true);
                 if (is_array($cooking) && isset($cooking['speech'])) {
                     $response = AskResponse::CreatePlainText((string)$cooking['speech']);
+                    if (!empty($cooking['reprompt'])) {
+                        $response->SetRepromptPlainText((string)$cooking['reprompt']);
+                    } elseif (!empty($cooking['passiveDisplay']) && !empty($cooking['apl'])
+                        && method_exists(AskResponse::class, 'GetData') && method_exists(AskResponse::class, 'SetPlainText')
+                        && !(new ReflectionClass(AskResponse::class))->isFinal()
+                        && !(new ReflectionMethod(AskResponse::class, 'GetData'))->isFinal()) {
+                        // Patami's GetData supplies the Alexa response envelope.
+                        // Undefined shouldEndSession lets Alexa show APL without prompting for speech.
+                        $response = new class extends AskResponse {
+                            public function GetData(): array
+                            {
+                                $data = parent::GetData();
+                                unset($data['response']['shouldEndSession'], $data['response']['reprompt']);
+                                return $data;
+                            }
+                        };
+                        $response->SetPlainText((string)$cooking['speech']);
+                    }
                     $applyApl($response, (array)($cooking['apl'] ?? []), 'iah-cooking');
                     return $response;
                 }
