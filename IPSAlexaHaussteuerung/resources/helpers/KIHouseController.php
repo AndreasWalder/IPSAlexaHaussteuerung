@@ -204,6 +204,102 @@ function iah_rc_load_catalog(int $scriptId): array
     return $rooms;
 }
 
+/**
+ * Shelly Gen2 / ShellyDevice: read-only discovery for ALREADY approved catalog devices.
+ * Never creates devices, moves rooms, changes kiEnabled, or grants write permissions.
+ * Exact variable identifiers take precedence over the displayed German names.
+ */
+function iah_rc_shelly_auto_roles(int $instanceId): array
+{
+    if($instanceId<=0 || !function_exists('IPS_InstanceExists')
+        || !IPS_InstanceExists($instanceId) || !function_exists('IPS_GetChildrenIDs'))return [];
+    try{
+        $instance=IPS_GetInstance($instanceId);
+        $module=iah_rc_norm((string)($instance['ModuleInfo']['ModuleName']??''));
+        if(!str_contains($module,'shelly'))return [];
+        $children=IPS_GetChildrenIDs($instanceId);
+    }catch(Throwable $ignored){return [];}
+    $found=[];
+    $candidates=[
+        'powerWatts'=>['pm1_0_apower','switch_0_apower','wirkleistung'],
+        'energy'=>['pm1_0_aenergy_total','switch_0_aenergy_total','gesamtverbrauch'],
+        'online'=>['reachable','erreichbar'],
+        'error'=>['pm1_0_errors','pm1_0_fault','pm1 fehler','fehler']
+    ];
+    // Check ObjectIdent before the display name to avoid depending on localization.
+    foreach($children as $id){
+        if(!IPS_VariableExists((int)$id))continue;
+        try{
+            $obj=IPS_GetObject((int)$id);
+            $variable=IPS_GetVariable((int)$id);
+            $keys=[iah_rc_norm((string)($obj['ObjectIdent']??'')),
+                iah_rc_norm((string)($obj['ObjectName']??''))];
+            $type=(int)($variable['VariableType']??-1);
+        }catch(Throwable $ignored){continue;}
+        foreach($candidates as $role=>$names){
+            if(isset($found[$role]))continue;
+            if($role==='error' && !in_array($type,[0,3],true))continue;
+            if($role==='online' && $type!==0)continue;
+            if(in_array($role,['powerWatts','energy'],true) && !in_array($type,[1,2],true))continue;
+            foreach($names as $candidate){
+                if(in_array(iah_rc_norm($candidate),$keys,true)){
+                    $found[$role]=(int)$id;break;
+                }
+            }
+        }
+    }
+    return $found;
+}
+
+function iah_rc_shelly_status_query(array $catalog,string $spoken,?array $scope=null): ?array
+{
+    $question=iah_rc_norm($spoken);
+    if(!preg_match('/(?:wie geht|wie ist|status|zustand|funktioniert|erreichbar|stoerung|fehler)/',$question)
+        || preg_match('/(?:schalte|einschalten|ausschalten|starte|stoppe)/',$question))return null;
+    $matched=[];
+    foreach(iah_rc_scope_devices(iah_rc_index_catalog($catalog),$scope) as $dev){
+        if(empty($dev['shellyDevice']))continue;
+        $name=iah_rc_norm((string)$dev['name']);
+        if(strlen($name)<5 || !str_contains($question,$name))continue;
+        $matched[]=$dev;
+    }
+    if(count($matched)!==1)return null;
+    $device=$matched[0];$state=iah_rc_state($device);
+    $props=(array)($state['properties']??[]);
+    $details=[];$rows=[];
+    if(array_key_exists('online',$props)){
+        $online=$props['online'];
+        if(is_bool($online)){
+            $details[]=$online?'ist erreichbar':'ist nicht erreichbar';
+            $rows[]=['label'=>'Erreichbarkeit','value'=>$online?'Online':'Offline'];
+        }
+    }
+    $error=$props['error']??null;
+    if(is_string($error) && trim($error)!==''){
+        $normal=iah_rc_norm($error);
+        if(in_array($normal,['keine stoerung','kein fehler','ok','none','no error'],true)){
+            $details[]='meldet keine Störung';
+        }else{
+            $details[]='meldet einen Fehler: '.mb_substr(strip_tags($error),0,100);
+        }
+    }elseif($error===false)$details[]='meldet keine Störung';
+    if(isset($props['powerWatts']) && is_numeric($props['powerWatts'])){
+        $watts=(float)$props['powerWatts'];
+        $details[]='Leistungsaufnahme '.number_format($watts,1,',','.').' Watt';
+        $rows[]=['label'=>'Leistung','value'=>number_format($watts,1,',','.').' W'];
+    }
+    if(isset($props['energy']) && is_numeric($props['energy'])){
+        $kwh=(float)$props['energy'];
+        $details[]='erfasster Gesamtverbrauch '.number_format($kwh,2,',','.').' Kilowattstunden';
+        $rows[]=['label'=>'Gesamtverbrauch','value'=>number_format($kwh,2,',','.').' kWh'];
+    }
+    if($details===[])return null;
+    $answer=$device['name'].' im '.$device['room'].': '.implode('; ',$details).'.';
+    if(isset($props['powerWatts']))$answer.=' Der Betriebszustand des angeschlossenen Geräts ist aus der Leistung allein nicht sicher ableitbar.';
+    return ['handled'=>true,'answer'=>$answer,'answerSource'=>'shelly_status',
+        'displayTitle'=>$device['name'],'displayIcon'=>'energy','displayRows'=>$rows];
+}
+
 function iah_rc_index_catalog(array $rooms,bool $includeArchiveOnly=false,bool $includeUnknownWindows=false): array
 {
     $fullCatalog=$rooms;
@@ -259,6 +355,13 @@ function iah_rc_index_catalog(array $rooms,bool $includeArchiveOnly=false,bool $
                                 || (int)$variableId <= 0 || !IPS_VariableExists((int)$variableId)) continue;
                             $mapped[$role] = (int)$variableId;
                         }
+                        // Fill only missing readable roles from an existing approved Shelly instance.
+                        // Explicit mappings always win; no commands or unapproved instances are added.
+                        $shellyRoles=in_array($type,['energy','switch'],true)
+                            ? iah_rc_shelly_auto_roles((int)($dev['discoverySourceId']??0)) : [];
+                        foreach($shellyRoles as $role=>$variableId)
+                            if(!isset($mapped[$role]) && in_array($role,$knownTypes[$type],true))
+                                $mapped[$role]=$variableId;
                         foreach ($mapped as $role => $variableId)
                             if (!in_array($role,['action','control'],true)) $reads[$role] = $variableId;
                         // Vorhandene, ausdrueckliche Legacy-Heizungswerte nicht verlieren,
@@ -317,6 +420,7 @@ function iah_rc_index_catalog(array $rooms,bool $includeArchiveOnly=false,bool $
                         'typed' => $typed, 'type' => $typed ? $type : (string)$group,
                         'reads' => $reads, 'writeRoles' => $writeRoles,
                         'archiveSourceId' => (int)($dev['discoverySourceId']??0),
+                        'shellyDevice' => $typed && !empty($shellyRoles),
                         'archiveOnly' => $reads===[],
                         'stateMapping' => $typed && is_array($ai['stateMapping'] ?? null) ? $ai['stateMapping'] : [],
                         'setpoint' => (int)($dev['eingestellt'] ?? $dev['soll'] ?? 0),
@@ -1324,6 +1428,12 @@ function iah_rc_voice(
         if($security!==null){
             $readSucceeded=true;$readDetails=[['tool'=>'security_status','result'=>$security['securityDiagnostics']??[]]];
             return $costFinish($security);
+        }
+        $shellyStatus=iah_rc_shelly_status_query($catalog,$text,$scope);
+        if($shellyStatus!==null){
+            $readSucceeded=true;
+            $readDetails=[['tool'=>'shelly_status','result'=>$shellyStatus['displayRows']??[]]];
+            return $costFinish($shellyStatus);
         }
         $robotStatus=iah_rc_robohub_status_query($catalog,$text,$scope);
         if($robotStatus!==null){
