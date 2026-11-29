@@ -2400,87 +2400,124 @@ function Execute($request = null)
                         if (!preg_match('/[.!?]$/u',$deviceMessageText)) $deviceMessageText .= '.';
                     }
                 }
-                $priority = static function (array $row): int {
-                    $label = mb_strtolower((string)($row['label']??''), 'UTF-8');
-                    if (preg_match('/leistung|temperatur|verbrauch|energie|batterie|feuchte|helligkeit|position|laufzeit/u', $label)) return 0;
-                    if (preg_match('/fehler|stör|stoer|verbind|erreich|online/u', $label)) return 2;
+                // V3: verified metrics drive the visual hierarchy, never invented data.
+                $priority = static function(array $row):int {
+                    $label=mb_strtolower((string)($row['label']??''),'UTF-8');
+                    if(preg_match('/leistung|temperatur|verbrauch|energie|batterie|feuchte|helligkeit|position|laufzeit/u',$label))return 0;
+                    if(preg_match('/fehler|stör|stoer|verbind|erreich|online/u',$label))return 2;
                     return 1;
                 };
-                $indices = $deviceCardIndices;
-                usort($indices, static fn(int $a, int $b): int =>
-                    $priority($readings[$a]) <=> $priority($readings[$b]) ?: $a <=> $b);
-                // One hero card (also when there are two or four readings).
-                $heroIndex = array_shift($indices);
-                // A report with just health/status readings has no numeric hero:
-                // show its verified status row instead of rendering an empty tile.
-                if ($heroIndex === null && $readings !== []) {
-                    $heroIndex = (int)array_key_first($readings);
-                }
-                $tile = static function (int $i, bool $hero, array $readings): array {
-                    $value = trim((string)($readings[$i]['value']??''));
-                    $alert = preg_match('/offline|nicht erreichbar|störung|stoerung|fehler/ui', $value)
-                        && !preg_match('/kein|keine|ohne/ui', $value);
-                    $healthy = !$alert && preg_match('/^(?:online|ja|erreichbar|keine|kein|in ordnung)/ui', $value);
-                    return [
-                        'type'=>'Frame',
-                        'width'=>$hero ? '100%' : '$'.'{viewport.width < 600 ? "100%" : "48.5%"}',
-                        'backgroundColor'=>$alert ? '#402D3B' : ($hero ? '#173F50' : '#1B3445'),
-                        'borderRadius'=>'18dp',
-                        'item'=>[
-                            'type'=>'Container','direction'=>'column','spacing'=>$hero?'17dp':'12dp',
-                            'paddingLeft'=>$hero?'26dp':'22dp',
-                            'paddingRight'=>$hero?'26dp':'22dp',
-                            'paddingTop'=>$hero?'24dp':'21dp',
-                            'paddingBottom'=>$hero?'25dp':'22dp',
+                $indices=$deviceCardIndices;
+                usort($indices,static fn(int $a,int $b):int=>
+                    $priority($readings[$a])<=>$priority($readings[$b])?:$a<=>$b);
+                $heroIndex=array_shift($indices);
+                if($heroIndex===null && $readings!==[])$heroIndex=(int)array_key_first($readings);
+                $accent=match($displayIcon){
+                    'temperature'=>'#F7C98E','water'=>'#7AD7E8',
+                    'battery','energy'=>'#88E0D3','shield','smoke','alarm'=>'#91DBB3',
+                    'light'=>'#F7D684','blind'=>'#B8B8F4',default=>'#86DDD5'
+                };
+                // APL 1.4 expressions remain strings; evaluated on the Echo Show.
+                $aplExpr=static fn(string $value):string=>'$'.'{'.$value.'}';
+                $metric=static function(int $i,bool $hero,bool $singleSide)use($readings,$aplExpr,$accent):array{
+                    $value=trim((string)($readings[$i]['value']??''));
+                    $alert=preg_match('/offline|nicht erreichbar|störung|stoerung|fehler/ui',$value)
+                        && !preg_match('/kein|keine|ohne/ui',$value);
+                    $healthy=!$alert && preg_match('/^(?:online|ja|erreichbar|keine|kein|in ordnung)/ui',$value);
+                    $color=$alert?'#FFA79B':($healthy?'#8CE8C7':'#F4F7FB');
+                    $background=$alert?'#31252E':($hero?'#15323D':'#1B2A35');
+                    $minHeight=$hero||$singleSide
+                        ?$aplExpr('viewport.height < 600 ? 168 : 210')
+                        :$aplExpr('viewport.height < 600 ? 94 : 116');
+                    $title=$aplExpr('summary.readings['.$i.'].label');
+                    $content=$aplExpr('summary.readings['.$i.'].value');
+                    $items=[
+                        ['type'=>'Container','direction'=>'row','alignItems'=>'center','spacing'=>'12dp',
                             'items'=>[
-                                ['type'=>'Text',
-                                    'text'=>'$'.'{summary.readings['.$i.'].label}',
-                                    'fontSize'=>'$'.'{metricLabelFont}',
-                                    'color'=>'#ADC8D6','maxLines'=>2],
-                                ['type'=>'Text',
-                                    'text'=>'$'.'{summary.readings['.$i.'].value}',
-                                    'fontSize'=>$hero?'$'.'{heroValueFont}':'$'.'{metricValueFont}',
-                                    'fontWeight'=>'bold',
-                                    'color'=>$alert?'#FFA79B':($healthy?'#8CE8C7':'#F5FBFF'),
-                                    'maxLines'=>2,'shrink'=>1]
-                            ]
+                                ['type'=>'Frame','width'=>'9dp','height'=>'9dp','borderRadius'=>'5dp',
+                                    'backgroundColor'=>$alert?'#FF978D':$accent],
+                                ['type'=>'Text','text'=>$title,
+                                    'fontSize'=>$aplExpr('metricLabelFont'),'fontWeight'=>'medium',
+                                    'color'=>'#ADC0CC','maxLines'=>2,'shrink'=>1]
+                            ]],
+                        ['type'=>'Text','text'=>$content,
+                            'fontSize'=>$hero?$aplExpr('heroValueFont'):$aplExpr('metricValueFont'),
+                            'fontWeight'=>'bold','color'=>$color,'maxLines'=>2,'shrink'=>1]
+                    ];
+                    if($hero)$items[]=['type'=>'Text','text'=>'MESSWERT',
+                        'fontSize'=>$aplExpr('viewport.width < 600 ? 13 : 15'),
+                        'color'=>'#79B8B8','letterSpacing'=>'1.5dp'];
+                    return [
+                        'type'=>'Frame','width'=>'100%','minHeight'=>$minHeight,
+                        'backgroundColor'=>$background,'borderRadius'=>'21dp',
+                        'borderWidth'=>'1dp','borderColor'=>$alert?'#6C3D46':($hero?'#326064':'#324451'),
+                        'shadowColor'=>'#00000066','shadowRadius'=>'9dp','shadowVerticalOffset'=>'4dp',
+                        'item'=>[
+                            'type'=>'Container','width'=>'100%','direction'=>'column',
+                            'justifyContent'=>'center','spacing'=>$hero?'20dp':'13dp',
+                            'paddingLeft'=>$hero?'26dp':'22dp','paddingRight'=>$hero?'26dp':'22dp',
+                            'paddingTop'=>$hero?'24dp':'19dp','paddingBottom'=>$hero?'25dp':'20dp',
+                            'items'=>$items
                         ]
                     ];
                 };
-                $cardItems = [$tile($heroIndex, true, $readings)];
-                foreach (array_chunk($indices, 2) as $pair) {
-                    $cells = [];
-                    foreach ($pair as $i) $cells[] = $tile($i, false, $readings);
-                    $cardItems[] = [
-                        'type'=>'Container',
-                        'direction'=>'$'.'{viewport.width < 600 ? "column" : "row"}',
-                        'width'=>'100%','justifyContent'=>'spaceBetween',
-                        'spacing'=>'16dp','items'=>$cells
-                    ];
+                $hero=$metric($heroIndex,true,false);
+                $sideIndices=array_splice($indices,0,count($indices)>1?2:1);
+                $topColumns=[
+                    ['type'=>'Container','width'=>$sideIndices!==[]
+                        ?$aplExpr('viewport.width < 720 ? "100%" : "58%"'):'100%',
+                        'items'=>[$hero]]
+                ];
+                if($sideIndices!==[]){
+                    $sideTiles=[];
+                    $singleSide=count($sideIndices)===1;
+                    foreach($sideIndices as $i)$sideTiles[]=$metric($i,false,$singleSide);
+                    $topColumns[]=['type'=>'Container',
+                        'width'=>$aplExpr('viewport.width < 720 ? "100%" : "39%"'),
+                        'direction'=>'column','spacing'=>'14dp','items'=>$sideTiles];
                 }
-                // Long explanations live below the readings and scroll naturally.
-                $messageCard = [
-                    'type'=>'Frame','width'=>'100%',
-                    'backgroundColor'=>'#182E3D','borderRadius'=>'18dp',
+                $metricLayout=[
+                    'type'=>'Container','width'=>'100%',
+                    'direction'=>$aplExpr('viewport.width < 720 ? "column" : "row"'),
+                    'justifyContent'=>'spaceBetween','spacing'=>'18dp',
+                    'items'=>$topColumns
+                ];
+                $extraMetrics=[];
+                foreach(array_chunk($indices,2) as $pair){
+                    $cells=[];
+                    foreach($pair as $i)$cells[]=['type'=>'Container',
+                        'width'=>$aplExpr('viewport.width < 720 ? "100%" : "48.5%"'),
+                        'items'=>[$metric($i,false,true)]];
+                    $extraMetrics[]=['type'=>'Container','width'=>'100%',
+                        'direction'=>$aplExpr('viewport.width < 720 ? "column" : "row"'),
+                        'justifyContent'=>'spaceBetween','spacing'=>'16dp','items'=>$cells];
+                }
+                $report=[
+                    'type'=>'Frame','width'=>'100%','minHeight'=>$aplExpr('viewport.height < 600 ? 106 : 132'),
+                    'backgroundColor'=>'#111F2A','borderRadius'=>'20dp',
+                    'borderWidth'=>'1dp','borderColor'=>'#2B424D',
                     'item'=>[
-                        'type'=>'Container','spacing'=>'14dp',
-                        'paddingLeft'=>'24dp','paddingRight'=>'24dp',
+                        'type'=>'Container','spacing'=>'15dp','justifyContent'=>'center',
+                        'paddingLeft'=>'25dp','paddingRight'=>'25dp',
                         'paddingTop'=>'22dp','paddingBottom'=>'24dp',
                         'items'=>[
-                            ['type'=>'Text','text'=>'STATUSBERICHT','fontSize'=>'$'.'{metricLabelFont}',
-                                'fontWeight'=>'bold','color'=>'#83C7D6'],
-                            ['type'=>'Text','text'=>'$'.'{summary.message}',
-                                'fontSize'=>'$'.'{messageFont}','lineHeight'=>'140%',
-                                'color'=>'#E7F3F8']
+                            ['type'=>'Container','direction'=>'row','alignItems'=>'center','spacing'=>'12dp',
+                                'items'=>[
+                                    ['type'=>'Frame','width'=>'26dp','height'=>'4dp','borderRadius'=>'2dp',
+                                        'backgroundColor'=>$accent],
+                                    ['type'=>'Text','text'=>'STATUSBERICHT',
+                                        'fontSize'=>$aplExpr('metricLabelFont'),'fontWeight'=>'bold',
+                                        'color'=>'#9FB6C2']
+                                ]],
+                            ['type'=>'Text','text'=>$aplExpr('summary.message'),
+                                'fontSize'=>$aplExpr('messageFont'),'lineHeight'=>'140%',
+                                'color'=>'#E1EDF2','maxLines'=>5]
                         ]
                     ]
                 ];
                 $body=[
-                    'type'=>'Container','width'=>'100%','spacing'=>'24dp',
-                    'items'=>[
-                        ['type'=>'Container','width'=>'100%','spacing'=>'16dp','items'=>$cardItems],
-                        $messageCard
-                    ]
+                    'type'=>'Container','width'=>'100%','spacing'=>'19dp',
+                    'items'=>[$metricLayout,...$extraMetrics,$report]
                 ];
             }
             $heading = [
@@ -2607,6 +2644,13 @@ function Execute($request = null)
             }
             if ($deviceCards) {
                 // Icon, device/room and an evidence-based health pill.
+                $deviceHeadingIcon=$heading['items'][0];
+                $deviceHeadingIcon['width']='55dp';
+                $deviceHeadingIcon['height']='55dp';
+                $heading['items'][0]=['type'=>'Frame','width'=>'72dp','height'=>'72dp',
+                    'borderRadius'=>'20dp','backgroundColor'=>'#1B3541',
+                    'borderWidth'=>'1dp','borderColor'=>'#345765',
+                    'item'=>$deviceHeadingIcon];
                 $heading['items'][0]['width']='72dp';
                 $heading['items'][0]['height']='72dp';
                 $nameColumn=['type'=>'Container','direction'=>'column','grow'=>1,
@@ -2643,7 +2687,9 @@ function Execute($request = null)
                 'doc' => [
                     'type' => 'APL',
                     'version' => '1.4',
-                    'background' => '#0B1D28',
+                    'background' => $deviceCards
+                        ? ['type'=>'linear','angle'=>90,'colorRange'=>['#08131D','#122A34']]
+                        : '#0B1D28',
                     'mainTemplate' => [
                         'parameters' => ['summary'],
                         'items' => [[
@@ -2660,11 +2706,11 @@ function Execute($request = null)
                                     'type' => 'ScrollView',
                                     'id' => $deviceCards ? 'iah-device-status-scroll' : 'iah-house-status-scroll',
                                     'width' => '100%',
+                                    'paddingTop' => $deviceCards ? '22dp' : '0dp',
                                     'height' => '0dp',
                                     'grow' => 1,
                                     'spacing' => $deviceCards ? '25dp' : '8dp',
-                                    'paddingBottom' => $deviceCards
-                                        ? '${viewport.height < 600 ? 112 : 68}' : '0dp',
+                                    'paddingBottom' => $deviceCards ? '20dp' : '0dp',
                                     'items' => [$body],
                                 ],
                             ],
