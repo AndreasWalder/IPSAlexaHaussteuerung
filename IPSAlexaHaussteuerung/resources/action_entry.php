@@ -2344,6 +2344,38 @@ function Execute($request = null)
                     ];
                 }
             }
+            // Responsive status cards: measured values above the spoken summary.
+            $deviceCards=$readings!==[] && (in_array($answerSource,['shelly_status','device_status','house_status'],true)||$homeKind!=='');
+            if($deviceCards){
+                $indexes=array_keys($readings);
+                usort($indexes,static fn(int $a,int $b):int=>
+                    (preg_match('/leistung|temperatur|energie|verbrauch|batterie|feuchte/ui',(string)$readings[$b]['label'])?1:0)
+                    <=> (preg_match('/leistung|temperatur|energie|verbrauch|batterie|feuchte/ui',(string)$readings[$a]['label'])?1:0));
+                $groups=count($indexes)%2===1?[[array_shift($indexes)]]:[];
+                $groups=array_merge($groups,array_chunk($indexes,2));
+                $metricRows=[];
+                foreach($groups as $group){
+                    $tiles=[];
+                    foreach($group as $i){
+                        $big=count($group)===1;
+                        $tiles[]=['type'=>'Frame','width'=>$big?'100%':'49%','backgroundColor'=>'#173243',
+                            'borderRadius'=>'14dp','item'=>['type'=>'Container','spacing'=>'9dp',
+                                'paddingLeft'=>'16dp','paddingRight'=>'16dp','paddingTop'=>'15dp','paddingBottom'=>'15dp',
+                                'items'=>[
+                                    ['type'=>'Text','text'=>'$'.'{summary.readings['.$i.'].label}','fontSize'=>'$'.'{readingFont}','color'=>'#B3CDD8','maxLines'=>2],
+                                    ['type'=>'Text','text'=>'$'.'{summary.readings['.$i.'].value}','fontSize'=>$big?'$'.'{headingFont}':'$'.'{readingFont}','fontWeight'=>'bold','color'=>'#F2FBFD','maxLines'=>2]
+                                ]]];
+                    }
+                    $metricRows[]=['type'=>'Container','direction'=>'row','width'=>'100%','justifyContent'=>'spaceBetween','items'=>$tiles];
+                }
+                $metricRows[]=['type'=>'Frame','width'=>'100%','backgroundColor'=>'#193243','borderRadius'=>'14dp',
+                    'item'=>['type'=>'Container','spacing'=>'10dp','paddingLeft'=>'17dp','paddingRight'=>'17dp',
+                        'paddingTop'=>'15dp','paddingBottom'=>'17dp','items'=>[
+                            ['type'=>'Text','text'=>'MELDUNG','fontSize'=>'$'.'{readingFont}','color'=>'#86BECE','fontWeight'=>'bold'],
+                            ['type'=>'Text','text'=>'$'.'{summary.text}','fontSize'=>'$'.'{readingFont}','color'=>'#E7F2F7','lineHeight'=>'125%']
+                        ]]];
+                $body=['type'=>'Container','width'=>'100%','spacing'=>'10dp','items'=>$metricRows];
+            }
             $heading = [
                 'type' => 'Text',
                 'text' => '${summary.title}',
