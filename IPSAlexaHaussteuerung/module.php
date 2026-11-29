@@ -146,7 +146,6 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterAttributeString('DelayedPageSwitchPayload', '');
         $this->RegisterAttributeString('SystemNavigationEditorNotice', '');
         $this->RegisterAttributeString('LaunchIconDiagnostics', '');
-        $this->RegisterPropertyString('CookingDocument', '');
         $this->RegisterAttributeString('CookingCatalog', '{}');
         $this->RegisterAttributeString('VisualNavNotice', '');
         $this->RegisterAttributeString('VisualNavBackup', '');
@@ -3378,12 +3377,6 @@ PHP;
         return IPS_GetKernelDir() . 'kochmappe' . DIRECTORY_SEPARATOR . $this->InstanceID . '.docx';
     }
 
-    private function cookingDocumentPath(): string
-    {
-        $configured = trim($this->ReadPropertyString('CookingDocument'));
-        return $configured !== '' ? $configured : $this->cookingUploadPath();
-    }
-
     private function cookingRecipes(string $path): array
     {
         clearstatcache(true, $path);
@@ -3419,14 +3412,13 @@ PHP;
 
     private function cookingDocumentStatus(): string
     {
-        $external = trim($this->ReadPropertyString('CookingDocument')) !== '';
-        if (!$external && !is_file($this->cookingUploadPath())) {
+        $path = $this->cookingUploadPath();
+        if (!is_file($path)) {
             return 'Noch keine Word-Kochmappe ausgewählt.';
         }
         try {
-            $recipes = $this->cookingRecipes($this->cookingDocumentPath());
-            $source = $external ? 'Datei am Serverpfad' : 'Hochgeladene Datei';
-            return $source . ' ist für Symcon lesbar. ' . count($recipes) . ' Rezepte erkannt.';
+            $recipes = $this->cookingRecipes($path);
+            return 'Kochmappe aktiv und lesbar. ' . count($recipes) . ' Rezepte erkannt.';
         } catch (RuntimeException $error) {
             return $error->getMessage();
         } catch (Throwable $error) {
@@ -3434,21 +3426,11 @@ PHP;
         }
     }
 
-    private function cookingActivePathCaption(): string
-    {
-        $path = $this->cookingDocumentPath();
-        if ($path === $this->cookingUploadPath() && !is_file($path)) {
-            return 'Aktive Word-Datei: noch keine Datei ausgewählt.';
-        }
-        return 'Aktive Word-Datei: ' . $path;
-    }
-
     private function buildCookingForm(): array
     {
         return ['type'=>'ExpansionPanel', 'caption'=>'Kochen – Word-Kochmappe',
             'expanded'=>true, 'items'=>[
                 ['type'=>'Label', 'name'=>'CookingDocumentStatus', 'caption'=>$this->cookingDocumentStatus()],
-                ['type'=>'Label', 'name'=>'CookingActivePath', 'caption'=>$this->cookingActivePathCaption()],
                 ['type'=>'PopupButton', 'name'=>'CookingFilePicker', 'caption'=>'Word-Datei auswählen', 'popup'=>[
                     'caption'=>'Word-Kochmappe', 'closeCaption'=>'Abbrechen',
                     'items'=>[
@@ -3457,26 +3439,8 @@ PHP;
                     ],
                     'buttons'=>[['caption'=>'Prüfen und speichern',
                         'onClick'=>'IAH_UploadCookingDocument($id, (string)$CookingUpload);']]
-                ]],
-                ['type'=>'ValidationTextBox', 'name'=>'CookingDocument',
-                    'caption'=>'Eigener Serverpfad für automatische Word-Updates (optional)',
-                    'onChange'=>'IAH_CheckCookingDocument($id, (string)$CookingDocument);'],
-                ['type'=>'Label', 'caption'=>'Ein eingetragener Serverpfad hat Vorrang. Für die hochgeladene Datei das Pfadfeld leeren und übernehmen.']
+                ]]
             ]];
-    }
-
-    public function CheckCookingDocument(string $path): void
-    {
-        $path = trim($path);
-        if ($path === '') $path = $this->cookingUploadPath();
-        try {
-            $result = 'Datei ist für Symcon lesbar. ' . count($this->cookingRecipes($path)) . ' Rezepte erkannt.';
-        } catch (RuntimeException $error) {
-            $result = $error->getMessage();
-        } catch (Throwable $error) {
-            $result = 'Die Word-Kochmappe konnte nicht eingelesen werden.';
-        }
-        $this->UpdateFormField('CookingDocumentStatus', 'caption', $result);
     }
 
     public function UploadCookingDocument(string $encoded): void
@@ -3532,10 +3496,7 @@ PHP;
                 throw new RuntimeException('Der Symcon-Dienst kann die Kochmappe nicht ablegen.');
             }
             $this->WriteAttributeString('CookingCatalog', '{}');
-            $result = 'Word-Datei gespeichert und lesbar. ' . count($recipes) . ' Rezepte erkannt.';
-            if (trim($this->ReadPropertyString('CookingDocument')) !== '') {
-                $result .= ' Der eingetragene Serverpfad ist weiterhin aktiv.';
-            }
+            $result = 'Kochmappe erfolgreich gespeichert. ' . count($recipes) . ' Rezepte erkannt.';
             $saved = true;
         } catch (RuntimeException $error) {
             $result = $error->getMessage();
@@ -3551,12 +3512,11 @@ PHP;
         }
         // Symcon closes a PopupButton when its callback emits no output.
         $this->UpdateFormField('CookingDocumentStatus', 'caption', $result);
-        $this->UpdateFormField('CookingActivePath', 'caption', $this->cookingActivePathCaption());
     }
 
     public function GetCookingResponse(string $spoken, string $event, string $value, bool $screen): string
     {
-        $path = $this->cookingDocumentPath();
+        $path = $this->cookingUploadPath();
         $selection = $event === 'page' && ctype_digit($value)
             ? ['page'=>(int)$value] : IAHCookingCatalog::find([], $spoken);
         if ($path === '' || !is_file($path) || strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'docx') {
