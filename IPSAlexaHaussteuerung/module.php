@@ -3472,12 +3472,13 @@ PHP;
     public function UploadCookingDocument(string $encoded): void
     {
         $temporary = '';
+        $stream = null;
         try {
-            if ($encoded === '' || strlen($encoded) > 32 * 1024 * 1024) {
+            $length = strlen($encoded);
+            if ($length === 0 || $length > 32 * 1024 * 1024) {
                 throw new RuntimeException('Bitte eine DOCX-Datei bis 24 MiB auswählen.');
             }
-            $bytes = base64_decode($encoded, true);
-            if ($bytes === false || $bytes === '' || strlen($bytes) > 24 * 1024 * 1024) {
+            if ($length % 4 !== 0) {
                 throw new RuntimeException('Die Datei konnte nicht übertragen werden.');
             }
             $target = $this->cookingUploadPath();
@@ -3486,7 +3487,28 @@ PHP;
                 throw new RuntimeException('Der Symcon-Dienst kann den Ordner für die Kochmappe nicht anlegen.');
             }
             $temporary = $directory . DIRECTORY_SEPARATOR . bin2hex(random_bytes(12)) . '.tmp';
-            if (@file_put_contents($temporary, $bytes, LOCK_EX) !== strlen($bytes)) {
+            $stream = @fopen($temporary, 'xb');
+            if ($stream === false) {
+                throw new RuntimeException('Der Symcon-Dienst kann die Kochmappe nicht speichern.');
+            }
+            // SelectFile already holds the Base64 string in memory. Keep the
+            // decoded copy on disk and split at complete Base64 quartets.
+            $blockSize = 32 * 1024;
+            for ($offset = 0; $offset < $length; $offset += $blockSize) {
+                $block = substr($encoded, $offset, $blockSize);
+                $bytes = base64_decode($block, true);
+                if ($bytes === false || $bytes === ''
+                    || ($offset + $blockSize < $length && strlen($bytes) !== 3 * intdiv($blockSize, 4))) {
+                    throw new RuntimeException('Die Datei konnte nicht übertragen werden.');
+                }
+                if (@fwrite($stream, $bytes) !== strlen($bytes)) {
+                    throw new RuntimeException('Der Symcon-Dienst kann die Kochmappe nicht speichern.');
+                }
+            }
+            $closed = fclose($stream);
+            $stream = null;
+            unset($encoded, $block, $bytes);
+            if (!$closed) {
                 throw new RuntimeException('Der Symcon-Dienst kann die Kochmappe nicht speichern.');
             }
             $recipes = IAHCookingCatalog::read($temporary, $this->cookingImageDirectory());
@@ -3506,6 +3528,7 @@ PHP;
         } catch (Throwable $error) {
             $result = 'Die Word-Kochmappe konnte nicht verarbeitet werden.';
         } finally {
+            if (is_resource($stream)) fclose($stream);
             if ($temporary !== '' && is_file($temporary)) @unlink($temporary);
         }
         $this->UpdateFormField('CookingDocumentStatus', 'caption', $result);
