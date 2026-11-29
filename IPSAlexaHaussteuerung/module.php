@@ -3434,11 +3434,21 @@ PHP;
         }
     }
 
+    private function cookingActivePathCaption(): string
+    {
+        $path = $this->cookingDocumentPath();
+        if ($path === $this->cookingUploadPath() && !is_file($path)) {
+            return 'Aktive Word-Datei: noch keine Datei ausgewählt.';
+        }
+        return 'Aktive Word-Datei: ' . $path;
+    }
+
     private function buildCookingForm(): array
     {
         return ['type'=>'ExpansionPanel', 'caption'=>'Kochen – Word-Kochmappe',
             'expanded'=>true, 'items'=>[
                 ['type'=>'Label', 'name'=>'CookingDocumentStatus', 'caption'=>$this->cookingDocumentStatus()],
+                ['type'=>'Label', 'name'=>'CookingActivePath', 'caption'=>$this->cookingActivePathCaption()],
                 ['type'=>'PopupButton', 'name'=>'CookingFilePicker', 'caption'=>'Word-Datei auswählen', 'popup'=>[
                     'caption'=>'Word-Kochmappe', 'closeCaption'=>'Abbrechen',
                     'items'=>[
@@ -3449,7 +3459,7 @@ PHP;
                         'onClick'=>'IAH_UploadCookingDocument($id, (string)$CookingUpload);']]
                 ]],
                 ['type'=>'ValidationTextBox', 'name'=>'CookingDocument',
-                    'caption'=>'Serverpfad für automatische Word-Updates (optional)',
+                    'caption'=>'Eigener Serverpfad für automatische Word-Updates (optional)',
                     'onChange'=>'IAH_CheckCookingDocument($id, (string)$CookingDocument);'],
                 ['type'=>'Label', 'caption'=>'Ein eingetragener Serverpfad hat Vorrang. Für die hochgeladene Datei das Pfadfeld leeren und übernehmen.']
             ]];
@@ -3473,6 +3483,7 @@ PHP;
     {
         $temporary = '';
         $stream = null;
+        $saved = false;
         try {
             $length = strlen($encoded);
             if ($length === 0 || $length > 32 * 1024 * 1024) {
@@ -3525,6 +3536,7 @@ PHP;
             if (trim($this->ReadPropertyString('CookingDocument')) !== '') {
                 $result .= ' Der eingetragene Serverpfad ist weiterhin aktiv.';
             }
+            $saved = true;
         } catch (RuntimeException $error) {
             $result = $error->getMessage();
         } catch (Throwable $error) {
@@ -3533,8 +3545,13 @@ PHP;
             if (is_resource($stream)) fclose($stream);
             if ($temporary !== '' && is_file($temporary)) @unlink($temporary);
         }
+        if (!$saved) {
+            echo $result;
+            return;
+        }
+        // Symcon closes a PopupButton when its callback emits no output.
         $this->UpdateFormField('CookingDocumentStatus', 'caption', $result);
-        echo $result;
+        $this->UpdateFormField('CookingActivePath', 'caption', $this->cookingActivePathCaption());
     }
 
     public function GetCookingResponse(string $spoken, string $event, string $value, bool $screen): string

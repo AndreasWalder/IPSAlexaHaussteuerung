@@ -1,6 +1,6 @@
 # Kochmappe auf Alexa
 
-In der Instanz **IPSAlexaHaussteuerung** steht oben **Kochen – Word-Kochmappe**. Mit **Word-Datei auswählen → Prüfen und speichern** die DOCX-Datei hochladen. Symcon prüft beim Speichern, ob sich die Datei öffnen lässt, und zeigt die Anzahl der erkannten Rezepte an. Wenn du die Word-Datei später bearbeitest, kannst du sie erneut hochladen.
+In der Instanz **IPSAlexaHaussteuerung** steht oben **Kochen – Word-Kochmappe**. Mit **Word-Datei auswählen → Prüfen und speichern** die DOCX-Datei hochladen. Nach erfolgreicher Prüfung schließt sich der Dialog. Im Formular stehen die Anzahl der erkannten Rezepte und der aktive Dateipfad. Wenn du die Word-Datei später bearbeitest, kannst du sie erneut hochladen.
 
 Für automatische Updates beim Speichern in Word den vollständigen Pfad zu einer DOCX-Datei auf dem Symcon-Server eintragen. Symcon prüft den Pfad mit den Rechten seines Dienstkontos. **Übernehmen** aktiviert den Pfad. Ein eingetragener Pfad hat Vorrang vor der hochgeladenen Datei.
 
