@@ -3143,7 +3143,7 @@ function Execute($request = null)
         // IAH_VOICE_RULES_V37_END
 
         // IAH_COOKING_BEGIN
-        // IAH_COOKING_DIALOG_V4
+        // IAH_COOKING_DIALOG_V5
         $hasCookingTile = false;
         foreach ((array)($launchCatalog['tiles'] ?? []) as $cookingTileIndex => $cookingTile) {
             if (($cookingTile['id'] ?? '') === 'kochen') {
@@ -3166,8 +3166,7 @@ function Execute($request = null)
         } elseif ($iahVoiceIsAplEvent && ($cookingArgs[0] ?? '') === 'GetHaus'
             && (($cookingArgs[1] ?? '') === 'kochen'
                 || (($cookingArgs[1] ?? '') === 'home' && ($cookingArgs[2] ?? '') === 'kochen'))) {
-            $cookingEvent = 'page';
-            $cookingValue = '0';
+            $cookingEvent = 'open';
         }
         if (function_exists('IAH_GetCookingResponse') && !$IS_LAUNCH && !$IS_BACK && !$wantsExit
             && ($cookingEvent !== '' || (!$iahVoiceIsAplEvent && $cookingArgs === [] && $iahVoiceSpoken !== ''))) {
@@ -3177,13 +3176,14 @@ function Execute($request = null)
                     $iahHouseSessionId !== '' || $iahVoiceDeviceId !== '' ? $iahHouseSessionId . '|' . $iahVoiceDeviceId : ''
                 ), true);
                 if (is_array($cooking) && isset($cooking['speech'])) {
-                    $response = AskResponse::CreatePlainText((string)$cooking['speech']);
+                    $speech = (string)$cooking['speech'];
+                    $response = $speech === '' ? AskResponse::Create() : AskResponse::CreatePlainText($speech);
                     if (!empty($cooking['reprompt'])) {
                         $response->SetRepromptPlainText((string)$cooking['reprompt']);
                     }
                     // Patami serializes the SDK response before forwarding it to Alexa.
                     $applyApl($response, (array)($cooking['apl'] ?? []), 'iah-cooking');
-                    $iahLastOutcome('Kochen', (string)$cooking['speech'], 'Verarbeitet');
+                    $iahLastOutcome('Kochen', $speech, 'Verarbeitet');
                     return $response;
                 }
             } catch (Throwable $error) {

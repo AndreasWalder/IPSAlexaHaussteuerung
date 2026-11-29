@@ -1388,7 +1388,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $end = '        // IAH_COOKING_END';
         $anchor = '        // IAH_VOICE_RULES_V37_END';
         if (!is_string($current) || !is_string($template)
-            || str_contains($current, '// IAH_COOKING_DIALOG_V4')) return;
+            || str_contains($current, '// IAH_COOKING_DIALOG_V5')) return;
         $from = strpos($template, $begin);
         $to = strpos($template, $end);
         if ($from === false || $to === false || $to <= $from) return;
@@ -3528,8 +3528,11 @@ PHP;
     public function GetCookingResponse(string $spoken, string $event, string $value, bool $screen, string $conversation = ''): string
     {
         $path = $this->cookingUploadPath();
-        $selection = $event === 'page' && ctype_digit($value)
-            ? ['page'=>(int)$value] : IAHCookingCatalog::find([], $spoken);
+        $selection = match (true) {
+            $event === 'open' => ['page'=>0],
+            $event === 'page' && ctype_digit($value) => ['page'=>(int)$value],
+            default => IAHCookingCatalog::find([], $spoken)
+        };
         if ($path === '' || !is_file($path) || strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'docx') {
             return ($event !== '' || $selection !== [])
                 ? json_encode(['speech'=>'Die Kochmappe ist noch nicht eingerichtet.'], JSON_THROW_ON_ERROR) : '';
@@ -3588,8 +3591,10 @@ PHP;
             $prompt = 'Welches Rezept möchtest du? ' . implode('. ', $options) . '.';
             $response = ['speech'=>$prompt, 'reprompt'=>$prompt];
         } else {
+            $overviewSpeech = $recipes === [] ? 'Die Kochmappe enthält keine Rezeptüberschriften.'
+                : ($event === 'page' && $screen ? '' : 'Kochen. Braten und Backen.');
             $response = ['speech'=>$selection['recipe']['title']
-                ?? ($recipes === [] ? 'Die Kochmappe enthält keine Rezeptüberschriften.' : 'Kochen. Braten und Backen.')];
+                ?? $overviewSpeech];
         }
         if ($screen && empty($selection['missing'])) {
             $response['apl'] = IAHCookingPresentation::render($recipes, $selection,
