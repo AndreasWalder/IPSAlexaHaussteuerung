@@ -1388,7 +1388,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $end = '        // IAH_COOKING_END';
         $anchor = '        // IAH_VOICE_RULES_V37_END';
         if (!is_string($current) || !is_string($template)
-            || str_contains($current, '// IAH_COOKING_DIALOG_V3')) return;
+            || str_contains($current, '// IAH_COOKING_DIALOG_V4')) return;
         $from = strpos($template, $begin);
         $to = strpos($template, $end);
         if ($from === false || $to === false || $to <= $from) return;
@@ -3588,8 +3588,7 @@ PHP;
             $prompt = 'Welches Rezept möchtest du? ' . implode('. ', $options) . '.';
             $response = ['speech'=>$prompt, 'reprompt'=>$prompt];
         } else {
-            $response = ['passiveDisplay'=>$screen && isset($selection['recipe']),
-                'speech'=>$selection['recipe']['title']
+            $response = ['speech'=>$selection['recipe']['title']
                 ?? ($recipes === [] ? 'Die Kochmappe enthält keine Rezeptüberschriften.' : 'Kochen. Braten und Backen.')];
         }
         if ($screen && empty($selection['missing'])) {

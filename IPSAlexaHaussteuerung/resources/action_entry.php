@@ -3143,7 +3143,7 @@ function Execute($request = null)
         // IAH_VOICE_RULES_V37_END
 
         // IAH_COOKING_BEGIN
-        // IAH_COOKING_DIALOG_V3
+        // IAH_COOKING_DIALOG_V4
         $hasCookingTile = false;
         foreach ((array)($launchCatalog['tiles'] ?? []) as $cookingTileIndex => $cookingTile) {
             if (($cookingTile['id'] ?? '') === 'kochen') {
@@ -3180,23 +3180,10 @@ function Execute($request = null)
                     $response = AskResponse::CreatePlainText((string)$cooking['speech']);
                     if (!empty($cooking['reprompt'])) {
                         $response->SetRepromptPlainText((string)$cooking['reprompt']);
-                    } elseif (!empty($cooking['passiveDisplay']) && !empty($cooking['apl'])
-                        && method_exists(AskResponse::class, 'GetData') && method_exists(AskResponse::class, 'SetPlainText')
-                        && !(new ReflectionClass(AskResponse::class))->isFinal()
-                        && !(new ReflectionMethod(AskResponse::class, 'GetData'))->isFinal()) {
-                        // Patami's GetData supplies the Alexa response envelope.
-                        // Undefined shouldEndSession lets Alexa show APL without prompting for speech.
-                        $response = new class extends AskResponse {
-                            public function GetData(): array
-                            {
-                                $data = parent::GetData();
-                                unset($data['response']['shouldEndSession'], $data['response']['reprompt']);
-                                return $data;
-                            }
-                        };
-                        $response->SetPlainText((string)$cooking['speech']);
                     }
+                    // Patami serializes the SDK response before forwarding it to Alexa.
                     $applyApl($response, (array)($cooking['apl'] ?? []), 'iah-cooking');
+                    $iahLastOutcome('Kochen', (string)$cooking['speech'], 'Verarbeitet');
                     return $response;
                 }
             } catch (Throwable $error) {
