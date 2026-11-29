@@ -2525,7 +2525,9 @@ function Execute($request = null)
                     $dashboardItems[]=['type'=>'Container','height'=>'16dp'];
                     $dashboardItems[]=$row;
                 }
-                $dashboardItems[]=['type'=>'Container','height'=>'22dp'];
+                // Explicit extra breathing room between the metric cards and the report.
+                // APL 1.4 ignores parent Container spacing, so use a spacer item.
+                $dashboardItems[]=['type'=>'Container','height'=>'32dp'];
                 $dashboardItems[]=$report;
                 $body=['type'=>'Container','width'=>'100%','items'=>$dashboardItems];
             }
