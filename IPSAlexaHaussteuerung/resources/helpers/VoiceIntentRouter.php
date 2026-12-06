@@ -6,6 +6,11 @@ if (!class_exists('IAHHomeConnect', false)) {
     require_once __DIR__ . '/HomeConnect.php';
 }
 
+// IAH_UPS_INSERT
+if (!class_exists('IAHUps', false)) {
+    require_once __DIR__ . '/Ups.php';
+}
+
 // IAH_PV_STATUS_QUESTION_INSERT
 if (!class_exists('IAHPvStatusQuestion', false)) {
     require_once __DIR__ . '/PvStatusQuestion.php';
@@ -199,6 +204,8 @@ function iah_vir_classify(array $input,array $saved=[]): array
         return array_replace($result,['category'=>'query','reason'=>'heating_question']);
     if (preg_match('/^(?:laeuft|laufen|wie viele|status|heizstarts)\b.*\b(?:bewaesserung|gartenpumpe|rohrbegleitheizung|kreise|kreis \d+)\b/',$text))
         return array_replace($result,['category'=>'query','reason'=>'irrigation_question']);
+    if (IAHUps::topic($text) !== null)
+        return array_replace($result,['category'=>'query','reason'=>'ups_question']);
     if (IAHPvStatusQuestion::match($text)!=='')
         return array_replace($result,['category'=>'query','reason'=>'energy_question']);
     if(preg_match('/^(?:schalte|schalt|mach|stelle|stell|fahre|fahr|oeffne|schliesse|starte|start|stoppe|stop|dimme|dimm|aktiviere|deaktiviere|setze)\b/u',$text)) {

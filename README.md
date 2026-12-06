@@ -8,6 +8,11 @@ Es übernimmt das Routing, Mapping und die Verarbeitung deiner Alexa-Anfragen �
 
 ## ✨ Features
 
+- **USV über USB – IPSUSV**
+  APC Easy UPS am Windows-Server mit Ladezustand, Restlaufzeit und Auslastung
+  über die Haussteuerung abfragen. Die Verknüpfung erfolgt im RoomsCatalog-
+  Konfigurator über die IPSUSV-Instanz. [Einrichtung und Grenzen](docs/USV_USB_Alexa.md).
+
 - **X-Sense und Sicherheitsbericht**
   Rauchmelder, Wassermelder und Basisstation unter **devices → xsense** in EDIT
   abgleichen und bearbeiten. Alexa-Statusseiten mit passenden Symbolen,

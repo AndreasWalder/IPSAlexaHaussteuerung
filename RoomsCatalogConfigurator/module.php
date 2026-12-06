@@ -24,6 +24,7 @@ require_once __DIR__ . '/libs/HomeConnectEditorTrait.php';
 require_once __DIR__ . '/libs/HouseholdEditorTrait.php';
 require_once __DIR__ . '/libs/WeatherStationEditorTrait.php';
 require_once __DIR__ . '/libs/XSenseEditorTrait.php';
+require_once __DIR__ . '/libs/UpsDataSourceTrait.php';
 require_once dirname(__DIR__) . '/IPSAlexaHaussteuerung/src/VoiceRuleLiteralReader.php';
 require_once __DIR__ . '/../IPSAlexaHaussteuerung/src/VoiceRulePreviewForm.php';
 
@@ -121,6 +122,7 @@ class RoomsCatalogConfigurator extends IPSModule
     use RCCHouseholdEditorTrait;
     use RCCWeatherStationEditorTrait;
     use RCCXSenseEditorTrait;
+    use RCCUpsDataSourceTrait;
     // V3.4.4: Typen, editierbare Eigenschaften und Rollen nur noch zentral
     // in libs/DeviceTypeRegistry.php pflegen, nicht in diesem Formular.
 
@@ -149,6 +151,9 @@ class RoomsCatalogConfigurator extends IPSModule
         $this->RegisterPropertyBoolean('DiscoveryUseAI', false);
         $this->RegisterPropertyInteger('DiscoveryAlexaInstanceId', 0);
         $this->RegisterPropertyInteger('HuaweiDataSourceInstanceId', 0);
+        $this->RegisterPropertyInteger('UpsDataSourceInstanceId', 0);
+        $this->RegisterAttributeString('UpsDataSourcePreview', '{}');
+        $this->RegisterAttributeString('UpsDataSourceNotice', 'Noch keine USV importiert.');
         $this->RegisterPropertyInteger('XSenseRootId', 0);
         $this->RegisterPropertyInteger('SystemTreeRootId', 0);
         $this->RegisterPropertyInteger('HomeConnectRootId', 0);
@@ -6738,6 +6743,7 @@ class RoomsCatalogConfigurator extends IPSModule
         $main[]=$this->buildHouseholdPanel();
         $main[]=$this->buildWeatherStationPanel();
         $main[]=$this->buildXSensePanel();
+        $main[]=$this->buildUpsDataSourcePanel();
         $huaweiId=$this->ReadPropertyInteger('HuaweiDataSourceInstanceId');
         $huaweiKey='huawei_'.$huaweiId;
         $huaweiEdit=$editCatalog['dataSources'][$huaweiKey]??null;

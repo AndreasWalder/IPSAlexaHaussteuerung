@@ -1,0 +1,64 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../RoomsCatalogConfigurator/libs/UpsDataSourceTrait.php';
+require_once __DIR__.'/../RoomsCatalogConfigurator/libs/DeviceTechnicalAudit.php';
+require_once __DIR__.'/../IPSAlexaHaussteuerung/src/SymconScriptSource.php';
+
+function importCheck(bool $ok, string $reason): void { if (!$ok) throw new RuntimeException($reason); }
+function IPS_InstanceExists(int $id): bool { return $id===1234; }
+function IPS_GetInstance(int $id): array { return ['ModuleInfo'=>['ModuleID'=>IAHUps::MODULE_ID]]; }
+function IPS_GetChildrenIDs(int $id): array { return array_keys($GLOBALS['variables']); }
+function IPS_VariableExists(int $id): bool { return isset($GLOBALS['variables'][$id]); }
+function IPS_GetObject(int $id): array { return $GLOBALS['variables'][$id]['object']; }
+function IPS_GetVariable(int $id): array { return ['VariableType'=>$GLOBALS['variables'][$id]['type']]; }
+function IPS_ScriptExists(int $id): bool { return isset($GLOBALS['scripts'][$id]); }
+function IPS_GetScriptContent(int $id): string { return $GLOBALS['scripts'][$id]; }
+function IPS_SetScriptContent(int $id, string $text): void { $GLOBALS['scripts'][$id]=$text; }
+
+class UpsImportHarness
+{
+    use RCCUpsDataSourceTrait;
+    public array $properties=['RoomsCatalogEditScriptID'=>41,'RoomsCatalogScriptID'=>40,'UpsDataSourceInstanceId'=>1234];
+    public array $attributes=[], $backups=[];
+    public function ReadPropertyInteger(string $key): int { return $this->properties[$key]; }
+    public function ReadAttributeString(string $key): string { return $this->attributes[$key] ?? '{}'; }
+    public function WriteAttributeString(string $key, string $text): void { $this->attributes[$key]=$text; }
+    public function UpdateFormField(...$args): void {}
+    private function loadRoomsCatalog(int $id, string $name): array { return eval(substr(IPS_GetScriptContent($id),5)); }
+    private function catalogBackupCurrentEdit(int $id, string $original, string $reason): int { $this->backups[]=$original; return count($this->backups); }
+    private function reloadAllFromCatalog(): void {}
+    private function RefreshVisibleLists(): void {}
+}
+$index=2000;
+foreach (IAHUps::schema() as $ident=>$definition) {
+    $GLOBALS['variables'][++$index]=['object'=>['ParentID'=>1234,'ObjectIdent'=>$ident], 'type'=>$definition[0]];
+}
+$original="<?php\nreturn ['existing_room'=>['display'=>'Büro']];\n";
+$GLOBALS['scripts']=[40=>$original,41=>$original];
+$h=new UpsImportHarness();
+$invoke=static function(string $method)use($h):string { ob_start();$h->$method();return ob_get_clean(); };
+$invoke('ImportUpsDataSourceToEdit');
+importCheck($GLOBALS['scripts'][41]===$original && $h->backups===[], 'Import requires a preview');
+$invoke('PreviewUpsDataSource');
+importCheck($GLOBALS['scripts'][41]===$original, 'Preview is read-only');
+$GLOBALS['scripts'][41]="<?php\nreturn [];\n";
+$invoke('ImportUpsDataSourceToEdit');
+importCheck($h->backups===[], 'Changed EDIT invalidates preview');
+$GLOBALS['scripts'][41]=$original;
+$invoke('PreviewUpsDataSource');
+$message=$invoke('ImportUpsDataSourceToEdit');
+$edit=eval(substr($GLOBALS['scripts'][41],5));
+importCheck(str_contains($message,'gespeichert') && isset($edit['dataSources']['ups_1234']), 'Actual import writes the UPS source');
+importCheck($edit['existing_room']['display']==='Büro' && $GLOBALS['scripts'][40]===$original, 'Existing rooms and PROD preserved');
+importCheck($h->backups===[$original], 'Verified import retains original EDIT in backup');
+importCheck(!RCCDeviceTechnicalAudit::isLiteralArraySource('<?php echo "side effect"; return [];'), 'Executable catalogs are rejected');
+$edit['dataSources']['ups_1234']['metrics']['RuntimeMinutes']['enabled']=false;
+$edit['dataSources']['ups_1234']['kiEnabled']=false;
+$GLOBALS['scripts'][41]="<?php\nreturn ".var_export($edit,true).";\n";
+$invoke('PreviewUpsDataSource');$invoke('ImportUpsDataSourceToEdit');
+$updated=eval(substr($GLOBALS['scripts'][41],5));
+importCheck($updated['dataSources']['ups_1234']['kiEnabled']===false
+    && $updated['dataSources']['ups_1234']['metrics']['RuntimeMinutes']['enabled']===false, 'Reimport preserves revoked grants');
+importCheck($updated['dataSources']['ups_1234']['allowWrites']===false, 'No write capability can be imported');
+echo "USV preview, EDIT import, backup and reimport tests passed.\n";

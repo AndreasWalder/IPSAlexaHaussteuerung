@@ -1,0 +1,28 @@
+name: USV integration
+on:
+  push:
+    paths:
+      - 'IPSAlexaHaussteuerung/resources/helpers/Ups.php'
+      - 'IPSAlexaHaussteuerung/resources/helpers/KIHouseController.php'
+      - 'IPSAlexaHaussteuerung/resources/helpers/VoiceIntentRouter.php'
+      - 'IPSAlexaHaussteuerung/module.php'
+      - 'RoomsCatalogConfigurator/**'
+      - 'tests/test_ups*.php'
+      - '.github/workflows/ups.yml'
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ups:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring
+      - name: USV regressions
+        run: |
+          php tests/test_ups.php
+          php tests/test_ups_embedded.php
+          php tests/test_ups_import.php

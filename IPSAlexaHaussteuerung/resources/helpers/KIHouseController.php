@@ -26,6 +26,11 @@ if (!class_exists('IAHWeatherStation', false)) {
     require_once __DIR__.'/WeatherStation.php';
 }
 
+// IAH_UPS_INSERT
+if (!class_exists('IAHUps', false)) {
+    require_once __DIR__ . '/Ups.php';
+}
+
 // IAH_PV_STATUS_QUESTION_INSERT
 if (!class_exists('IAHPvStatusQuestion', false)) {
     require_once __DIR__ . '/PvStatusQuestion.php';
@@ -1613,6 +1618,8 @@ function iah_rc_voice(
             }
             return $costFinish($home);
         }
+        $ups = $scope === null ? IAHUps::query($catalog, $text) : null;
+        if ($ups !== null) return $costFinish($ups);
         $pvQuestion = $scope === null ? IAHPvStatusQuestion::match($text) : '';
         if ($pvQuestion !== '') {
             $statusSources = iah_energy_catalog_sources($catalog);

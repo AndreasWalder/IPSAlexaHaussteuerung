@@ -2331,7 +2331,7 @@ PHP;
                     $content = str_replace('// IAH_PV_STATUS_QUESTION_INSERT',
                         'if (!class_exists(\'IAHPvStatusQuestion\', false)) {' . "\n" . $recognizer . "\n}", $content);
                 }
-                foreach (['IAH_XSENSE_INSERT'=>['XSense.php','IAHXSense'],'IAH_SECURITY_QUERY_INSERT'=>['SecurityQuery.php','IAHSecurityQuery']] as $marker=>[$file,$class]) {
+                foreach (['IAH_UPS_INSERT'=>['Ups.php','IAHUps'],'IAH_XSENSE_INSERT'=>['XSense.php','IAHXSense'],'IAH_SECURITY_QUERY_INSERT'=>['SecurityQuery.php','IAHSecurityQuery']] as $marker=>[$file,$class]) {
                     if (!str_contains($content,'// '.$marker)) continue;
                     $source=file_get_contents(__DIR__.'/resources/helpers/'.$file);
                     $source=is_string($source)?preg_replace('/^<\?php\s*declare\(strict_types=1\);\s*/','',$source):null;
