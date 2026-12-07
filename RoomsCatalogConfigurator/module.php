@@ -4620,8 +4620,10 @@ class RoomsCatalogConfigurator extends IPSModule
             }
             $editSource=(string)IPS_GetScriptContent($editId);
             $prodSource=(string)IPS_GetScriptContent($prodId);
-            if (!RCCDeviceTechnicalAudit::isLiteralArraySource($editSource)) {
-                throw new \RuntimeException('EDIT muss ein statisches PHP-Array zurueckgeben; keine dynamischen Skriptbefehle.');
+            if (!RCCDeviceTechnicalAudit::isLiteralArraySource($editSource)
+                || !is_array(IAHVoiceRuleLiteralReader::read($editSource))) {
+                throw new \RuntimeException('EDIT ist kein statischer Array-Katalog. '
+                    .'Bitte zuerst EDIT ALS STATISCHES ARRAY REPARIEREN (mit Backup) verwenden.');
             }
             $editCatalog=$this->loadRoomsCatalog($editId,'EDIT');
             if ($editCatalog===[] || $this->extractRoomsFromCatalog($editCatalog)===[]) {
@@ -4676,38 +4678,133 @@ class RoomsCatalogConfigurator extends IPSModule
     }
 
     /**
-     * Verwirft alle Änderungen im RoomsCatalogEdit und setzt ihn auf den Stand von PROD zurück.
+     * Re-encode a fully resolved catalog as a non-executable PHP literal.
+     * Rejects anything the independent literal reader cannot reproduce exactly.
+     */
+    private function encodeVerifiedStaticCatalog(array $catalog): string
+    {
+        if ($catalog===[] || $this->extractRoomsFromCatalog($catalog)===[])
+            throw new \RuntimeException('Katalog ist leer oder enthaelt keine gueltigen Raeume.');
+        $source="<?php\nreturn ".var_export($catalog,true).";\n";
+        if (!RCCDeviceTechnicalAudit::isLiteralArraySource($source)
+            || IAHVoiceRuleLiteralReader::read($source)!==$catalog) {
+            throw new \RuntimeException('Katalog kann nicht verlustfrei als statisches Array gespeichert werden.');
+        }
+        return $source;
+    }
+
+    /**
+     * Back up the EXACT original EDIT bytes before any conversion/discard.
+     * PROD is never written here. A failed write is rolled back when safe.
+     */
+    private function replaceEditWithVerifiedSnapshot(
+        int $editId,int $prodId,string $originalEdit,string $originalProd,
+        string $newSource,array $catalog,string $reason
+    ): int {
+        if ($newSource===$originalEdit)return 0;
+        if (IPS_GetScriptContent($editId)!==$originalEdit
+            || IPS_GetScriptContent($prodId)!==$originalProd)
+            throw new \RuntimeException('EDIT/PROD hat sich geaendert. Bitte Ansicht neu laden.');
+        $backup=RCCBackupRotation::create($editId,$originalEdit,'EDIT',$reason,[$prodId,$editId]);
+        if (IPS_GetScriptContent($editId)!==$originalEdit
+            || IPS_GetScriptContent($prodId)!==$originalProd)
+            throw new \RuntimeException('Katalog nach Backup geaendert. Keine Aenderung vorgenommen.');
+        try {
+            if (IPS_SetScriptContent($editId,$newSource)===false
+                || IPS_GetScriptContent($editId)!==$newSource
+                || IAHVoiceRuleLiteralReader::read((string)IPS_GetScriptContent($editId))!==$catalog)
+                throw new \RuntimeException('Verifikation des neuen EDIT-Skripts fehlgeschlagen.');
+        } catch (\Throwable $error) {
+            $current=(string)IPS_GetScriptContent($editId);
+            $restored=$current===$originalEdit;
+            if ($current===$newSource) {
+                try {
+                    $restored=IPS_SetScriptContent($editId,$originalEdit)!==false
+                        && IPS_GetScriptContent($editId)===$originalEdit;
+                } catch (\Throwable $rollback) {
+                    $restored=false;
+                }
+            }
+            throw new \RuntimeException('EDIT-Schreibfehler: '.$error->getMessage()
+                .($restored?' Original-EDIT wurde wiederhergestellt.'
+                    :' ACHTUNG: EDIT konnte nicht sicher wiederhergestellt werden!')
+                .' Sicherung #'.$backup);
+        }
+        return $backup;
+    }
+
+    /**
+     * Explicit, backed-up migration of an existing dynamic EDIT into a frozen
+     * literal snapshot. Any old PHP expressions are replaced by their currently
+     * resolved values; the caller must explicitly confirm that behavior.
+     * PROD stays unchanged until the usual EDIT -> PROD button is clicked.
+     */
+    public function RepairEditSource(): void
+    {
+        try {
+            $editId=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');
+            $prodId=$this->ReadPropertyInteger('RoomsCatalogScriptID');
+            if ($editId<=0 || $prodId<=0 || $editId===$prodId
+                || !IPS_ScriptExists($editId) || !IPS_ScriptExists($prodId))
+                throw new \RuntimeException('Bitte verschiedene gueltige EDIT-/PROD-Skripte einstellen.');
+            $originalEdit=(string)IPS_GetScriptContent($editId);
+            $originalProd=(string)IPS_GetScriptContent($prodId);
+            $catalog=IAHVoiceRuleLiteralReader::read($originalEdit);
+            if (!is_array($catalog)) {
+                // Older dynamic catalogs already use this existing loader.
+                // This path is ONLY reached via the separately confirmed action.
+                $catalog=$this->loadRoomsCatalog($editId,'EDIT');
+            }
+            $newSource=$this->encodeVerifiedStaticCatalog($catalog);
+            if ($newSource===$originalEdit) {
+                echo 'EDIT ist bereits ein gueltiges statisches PHP-Array. Keine Aenderung.';
+                return;
+            }
+            $backup=$this->replaceEditWithVerifiedSnapshot(
+                $editId,$prodId,$originalEdit,$originalProd,$newSource,$catalog,'StaticRepair');
+            $this->logDebug('RepairEditSource: EDIT zu statischem Literal konvertiert; Backup #'.$backup);
+            $this->ReloadCatalog();
+            echo 'ERFOLG: EDIT in ein statisches Array umgewandelt; alle Katalogdaten erhalten. '
+                .'PROD unveraendert. EDIT-Backup #'.$backup.'. '
+                .'Jetzt entweder EDIT NACH PROD UEBERNEHMEN oder EDIT auf PROD zuruecksetzen.';
+        } catch (\Throwable $error) {
+            $this->logDebug('RepairEditSource: '.$error->getMessage());
+            echo 'EDIT-REPARATUR ABGEBROCHEN: '.$error->getMessage();
+        }
+    }
+
+    /**
+     * Deliberately discard ALL unpublished EDIT changes, with an independent,
+     * verified backup first. PROD is only read, never modified.
      */
     public function DiscardEditChanges(): void
     {
-        $prodId = $this->ReadPropertyInteger('RoomsCatalogScriptID');
-        $editId = $this->ReadPropertyInteger('RoomsCatalogEditScriptID');
-
-        if ($prodId <= 0 || !IPS_ScriptExists($prodId)) {
-            $this->logDebug('DiscardEditChanges: RoomsCatalogScriptID ungültig: ' . $prodId);
-            return;
+        try {
+            $prodId=$this->ReadPropertyInteger('RoomsCatalogScriptID');
+            $editId=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');
+            if ($prodId<=0 || $editId<=0 || $prodId===$editId
+                || !IPS_ScriptExists($prodId) || !IPS_ScriptExists($editId))
+                throw new \RuntimeException('Bitte verschiedene gueltige EDIT-/PROD-Skripte einstellen.');
+            $originalProd=(string)IPS_GetScriptContent($prodId);
+            $originalEdit=(string)IPS_GetScriptContent($editId);
+            $catalog=IAHVoiceRuleLiteralReader::read($originalProd);
+            if (!is_array($catalog))$catalog=$this->loadRoomsCatalog($prodId,'PROD');
+            $newSource=$this->encodeVerifiedStaticCatalog($catalog);
+            if ($newSource===$originalEdit) {
+                echo 'EDIT entspricht bereits PROD. Keine Aenderung notwendig.';
+                return;
+            }
+            $backup=$this->replaceEditWithVerifiedSnapshot(
+                $editId,$prodId,$originalEdit,$originalProd,$newSource,$catalog,'DiscardEdit');
+            $this->logDebug('DiscardEditChanges: EDIT aus aktuellem PROD rekonstruiert; Backup #'.$backup);
+            $this->ReloadCatalog();
+            echo 'ERFOLG: EDIT auf PROD-Daten zurueckgesetzt. Nicht uebernommene '
+                .'EDIT-Aenderungen wurden verworfen. PROD unveraendert. '
+                .'Vorheriger EDIT-Stand gesichert in Backup #'.$backup.'.';
+        } catch (\Throwable $error) {
+            $this->logDebug('DiscardEditChanges: '.$error->getMessage());
+            echo 'EDIT ZURUECKSETZEN ABGEBROCHEN: '.$error->getMessage();
         }
-
-        if ($editId <= 0 || !IPS_ScriptExists($editId)) {
-            $this->logDebug('DiscardEditChanges: RoomsCatalogEditScriptID ungültig: ' . $editId);
-            return;
-        }
-
-        $prodCatalog = $this->loadRoomsCatalog($prodId, 'PROD');
-        if ($prodCatalog === []) {
-            $this->logDebug('DiscardEditChanges: Prod-Katalog leer oder ungültig');
-            return;
-        }
-
-        $php = "<?php\nreturn " . var_export($prodCatalog, true) . ";\n";
-        IPS_SetScriptContent($editId, $php);
-
-        $roomsArray = $this->extractRoomsFromCatalog($prodCatalog);
-        $roomCount  = count($roomsArray);
-
-        $this->logDebug('DiscardEditChanges: Prod → Edit übernommen, rooms=' . $roomCount);
-
-        $this->ReloadCatalog();
     }
 
     /**
