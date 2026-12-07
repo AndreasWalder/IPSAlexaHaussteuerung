@@ -193,6 +193,42 @@ $newWrapped = read31(21);
 ok31($newWrapped['meta'] === 'keep' && isset($newWrapped['rooms']['balkon'])
     && !isset($newWrapped['balkon']) && $newWrapped['rooms']['wohnzimmer']['display'] === 'Stube', 'Wrapped root changed shape');
 
+// Regression: historic dynamic EDIT scripts must be repairable without
+// touching PROD; users can also explicitly discard all EDIT differences.
+$stableProd=$base;
+$changedEdit=$base;
+$changedEdit['kueche']['display']='Kueche EDIT';
+IPS_SetScriptContent(30,"<?php\nreturn ".var_export($stableProd,true).";\n");
+$dynamicEdit="<?php\n\$catalog = ".var_export($base,true).";\n"
+    ."\$catalog['kueche']['display']='Kueche EDIT';\nreturn \$catalog;\n";
+IPS_SetScriptContent(31,$dynamicEdit);
+$mod->properties=['RoomsCatalogScriptID'=>30,'RoomsCatalogEditScriptID'=>31];
+$originalProdSource=IPS_GetScriptContent(30);
+ob_start();$mod->SaveEditToProd();$blocked=ob_get_clean();
+ok31(str_contains($blocked,'EDIT NACH PROD ABGEBROCHEN')
+    && IPS_GetScriptContent(30)===$originalProdSource,
+    'Dynamic legacy EDIT source must be rejected before publishing anything');
+ob_start();$mod->RepairEditSource();$repaired=ob_get_clean();
+$fixedEditSource=IPS_GetScriptContent(31);
+ok31(str_contains($repaired,'ERFOLG')
+    && RCCDeviceTechnicalAudit::isLiteralArraySource($fixedEditSource)
+    && IAHVoiceRuleLiteralReader::read($fixedEditSource)===$changedEdit
+    && IPS_GetScriptContent(30)===$originalProdSource,
+    'Explicit static EDIT repair preserves all data and never changes PROD');
+ob_start();$mod->SaveEditToProd();$published=ob_get_clean();
+ok31(str_contains($published,'ERFOLG') && read31(30)===$changedEdit,
+    'After repairing EDIT, the ordinary full publish works again');
+$previousProd=IPS_GetScriptContent(30);
+$notPublished=$changedEdit;
+$notPublished['kueche']['display']='Kueche NICHT PROD';
+IPS_SetScriptContent(31,"<?php\nreturn ".var_export($notPublished,true).";\n");
+ob_start();$mod->DiscardEditChanges();$discarded=ob_get_clean();
+ok31(str_contains($discarded,'ERFOLG')
+    && read31(31)===$changedEdit
+    && IPS_GetScriptContent(30)===$previousProd
+    && IAHVoiceRuleLiteralReader::read(IPS_GetScriptContent(31))===$changedEdit,
+    'Discard restores exactly the current PROD data into EDIT without writing PROD');
+
 foreach (array_keys($GLOBALS['v31Scripts']) as $scriptId) @unlink($GLOBALS['v31Temp'] . '/scripts/' . $scriptId . '.php');
 @rmdir($GLOBALS['v31Temp'] . '/scripts');
 @rmdir($GLOBALS['v31Temp']);
