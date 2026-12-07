@@ -193,6 +193,20 @@ $newWrapped = read31(21);
 ok31($newWrapped['meta'] === 'keep' && isset($newWrapped['rooms']['balkon'])
     && !isset($newWrapped['balkon']) && $newWrapped['rooms']['wohnzimmer']['display'] === 'Stube', 'Wrapped root changed shape');
 
+// Opening or reloading the configuration must not silently write new discovery
+// entries to EDIT immediately after an explicit publish or discard.
+$moduleCode=file_get_contents(dirname(__DIR__).'/RoomsCatalogConfigurator/module.php');
+preg_match('/public function ReloadCatalog\(\).*?(?=public function SetRoomFilter\()/s',$moduleCode,$reloadBody);
+preg_match('/public function GetConfigurationForm\(\).*?\$this->ensureRuntimeCatalogCurrent\(\);/s',$moduleCode,$formOpening);
+ok31(isset($reloadBody[0],$formOpening[0])
+    && !str_contains($reloadBody[0],'syncHouseholdToEdit()')
+    && !str_contains($reloadBody[0],'syncXSenseToEdit()')
+    && !str_contains($reloadBody[0],'syncWeatherStationsToEdit()')
+    && !str_contains($formOpening[0],'syncHouseholdToEdit()')
+    && !str_contains($formOpening[0],'syncXSenseToEdit()')
+    && !str_contains($formOpening[0],'syncWeatherStationsToEdit()'),
+    'Read-only reload and form open must not reintroduce EDIT differences by auto-sync');
+
 // Regression: historic dynamic EDIT scripts must be repairable without
 // touching PROD; users can also explicitly discard all EDIT differences.
 $stableProd=$base;
