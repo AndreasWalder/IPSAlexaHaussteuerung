@@ -53,6 +53,22 @@ $editor=new HouseholdEditorFixture($catalog);
 $form=json_decode($editor->GetHouseholdEditForm('household_hc_58379'),true,512,JSON_THROW_ON_ERROR);
 $list=array_values(array_filter($form,static fn($e):bool=>($e['name']??'')==='HouseholdVariables'))[0];
 hcAssert(count($list['values'])===28,'Normal gear editor lists all 28 washer/dryer variables');
+$extraPicker=null;
+foreach ($form as $item) {
+    if (($item['type']??'')!=='RowLayout') continue;
+    foreach ((array)($item['items']??[]) as $field) {
+        if (($field['name']??'')==='HouseholdNewVariable') $extraPicker=$field;
+    }
+}
+hcAssert(($extraPicker['type']??'')==='SelectObject'
+    && ($extraPicker['value']??null)===0,
+    'Unselected optional additional variable must not block closing the household edit dialog');
+$beforeOptionalClick=$editor->backups;
+ob_start();$editor->AddHouseholdVariable('household_hc_58379',0);$optionalMessage=ob_get_clean();
+hcAssert(str_contains($optionalMessage,'Bitte zuerst eine gueltige Variable')
+    && $editor->backups===$beforeOptionalClick,
+    'The explicit Add button checks the selected variable and does not change EDIT on 0');
+
 $m=$catalog['dataSources'][IAHHouseholdDevices::KEY]['devices']['hc_58379']['variables']['OptionSpinSpeed'];
 $m['key']='OptionSpinSpeed';$m['enabled']=false;$m['title']='Eigene Drehzahl';$m['writable']=false;
 ob_start();$editor->SaveHouseholdVariable('household_hc_58379',json_encode($m));$notice=ob_get_clean();
