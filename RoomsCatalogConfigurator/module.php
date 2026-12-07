@@ -2283,7 +2283,7 @@ class RoomsCatalogConfigurator extends IPSModule
         $updated=$this->rebuildRoomsCatalogFromEntries($entries,$original);
         $loss=[];$this->findLostCatalogFields($original,$updated,'RoomsCatalogEdit',$loss);
         if($loss!==[]){echo 'Uebernahme abgebrochen: '.implode('; ',array_slice($loss,0,3));return;}
-        $next=IAHSymconScriptSource::normalize("<?php\nreturn ".var_export($updated,true).";\n");
+        $next=$this->encodeVerifiedStaticCatalog($updated);
         if(IPS_GetScriptContent($editId)!==$originalSource){
             echo 'EDIT wurde waehrend der KNX-Uebernahme geaendert.';return;
         }
