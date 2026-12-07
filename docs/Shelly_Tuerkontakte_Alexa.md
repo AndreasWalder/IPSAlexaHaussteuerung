@@ -36,8 +36,10 @@ Der bestehende andere Türkontakt im Wintergarten wird nicht ersetzt.
 - „Wann war die Tür im Wintergarten offen?“
 - „Wann wurde die Haustür zuletzt geöffnet?“
 
-Diese Fragen lesen lokal den letzten protokollierten offenen Zustand des
-ausgewählten Kontakts; dafür ist kein zusätzlicher OpenAI-Aufruf nötig.
+Bei aktivierter Option **Hausfragen zuerst über API beantworten** erhält zuerst
+die API die Frage. Über ein lesendes Werkzeug wird der letzte protokollierte
+offene Zustand des ausgewählten Kontakts ermittelt. Bei API-Fehlern antwortet
+die lokale Auswertung und nennt den API-Fehlergrund.
 Eine spätere Schließmeldung wird nicht als Öffnungszeit ausgegeben.
 Explizite Zustandszuordnungen und bestehende Türkontakte bleiben berücksichtigt.
 Zeitangaben werden mit Datum und Uhrzeit in Europe/Vienna ausgegeben.

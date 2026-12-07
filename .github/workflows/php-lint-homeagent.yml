@@ -33,6 +33,11 @@ jobs:
         run: |
           php tests/test_shelly_door_contacts.php
           php tests/test_shelly_door_embedded.php
+      - name: Test logged Alexa questions and actionable API failures
+        run: |
+          php tests/test_house_query_failures.php
+          php tests/test_house_api_first.php
+          php tests/test_house_visual_answers.php
       - name: Check PHP syntax
         run: |
           php -l IPSAlexaHaussteuerung/module.php

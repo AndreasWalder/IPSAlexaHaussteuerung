@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+// IAH_HOUSE_QUERY_FAILURE_INSERT
+if (!class_exists('IAHHouseQueryFailure',false)) require_once __DIR__.'/HouseQueryFailure.php';
+
 // IAH_HOME_CONNECT_INSERT
 if (!class_exists('IAHHomeConnect', false)) {
     require_once __DIR__ . '/HomeConnect.php';
@@ -753,7 +756,7 @@ function iah_rc_http(array $payload,string $apiKey,float $deadline): array
             throw new RuntimeException($errno===CURLE_OPERATION_TIMEDOUT
                 ? 'API-Zeitlimit erreicht' : 'API-Transportfehler (cURL '.$errno.')');
         }
-        if ($code!==200) throw new RuntimeException('OpenAI-HTTP-Fehler, Status '.$code,$code);
+        if ($code!==200) throw IAHHouseQueryFailure::fromHttp($code,$data);
         return json_decode($data,true,512,JSON_THROW_ON_ERROR);
     } finally {unset($ch);} // CurlHandle is released on PHP 8; no deprecated curl_close call.
 }
@@ -808,7 +811,7 @@ function iah_rc_preview_lights(string $text,array $catalog,?array $scope=null): 
 {
     if(($scope['type']??'')==='multiple')return null;
     $normalized=iah_rc_norm($text);
-    if(!preg_match('/^(welche|wie viele|wieviele) (lichter|lampen|leuchten) sind '
+    if(!preg_match('/^(welche|wie viele|wieviele|wie viel|wieviel) (lichter|lampen|leuchten) sind '
         .'(?:(?:gerade|aktuell|momentan|noch) ){0,2}(an|ein|eingeschaltet|aus|ausgeschaltet)$/D',
         $normalized,$match))return null;
     $answer=iah_rc_light_answer($text,iah_rc_scope_devices(iah_rc_index_catalog($catalog),$scope),$match);
@@ -1445,18 +1448,120 @@ function iah_rc_football_answer(string $text): ?array
         'readOnly'=>true,'contextEligible'=>true];
 }
 
-function iah_rc_voice(
+/** API first for configured Alexa questions; local fallback stays read-only and explains the failure. */
+function iah_rc_voice(string $text,array $cfg,?array $previewCatalog=null,?callable $http=null): array
+{
+    $apiFirst=(bool)($cfg['api_first']??$cfg['tile_display']??false);
+    // Existing command authorization is handled by the original engine; never replay a write.
+    if(!$apiFirst || !empty($cfg['allow_writes']))
+        return iah_rc_present_response(iah_rc_voice_engine($text,$cfg,$previewCatalog,$http),$text);
+    $deadline=microtime(true)+max(2,min(7,(int)($cfg['timeout_seconds']??6)));
+    $apiCfg=$cfg;$apiCfg['_api_first_pass']=true;$apiCfg['_deadline']=$deadline-0.8;
+    $result=iah_rc_voice_engine($text,$apiCfg,$previewCatalog,$http);
+    if(!empty($result['handled']))return iah_rc_present_response($result,$text);
+    $localCfg=$cfg;$localCfg['api_key']='';$localCfg['prefer_ai']=false;
+    $localCfg['_api_first_pass']=false;$localCfg['_local_only']=true;
+    $localCfg['_deadline']=$deadline;$localCfg['allow_writes']=false;
+    $local=iah_rc_voice_engine($text,$localCfg,$previewCatalog,$http);
+    if(!empty($local['handled']))$result=iah_rc_api_fallback($local,$result);
+    else $result['failureAnswer']=($result['failureAnswer']??'Die API-Abfrage konnte nicht abgeschlossen werden.')
+        .' Für diese Frage ist keine lokale Auswertung verfügbar.';
+    return iah_rc_present_response($result,$text);
+}
+
+/** Do not replace verified counts, contact states or archive times with changed model facts. */
+function iah_rc_verified_reply(string $answer,array $verified): bool
+{
+    $numbers=static function(string $value):array{
+        preg_match_all('/-?\d+(?:[,.]\d+)?/u',$value,$m);$n=$m[0];sort($n);return $n;
+    };
+    $plain=(string)$verified['answer'];
+    if($numbers($plain)!==$numbers($answer))return false;
+    $states=static function(string $value):array{
+        preg_match_all('/\b(\d+) (offen|geschlossen|unbekannt)\b/u',iah_rc_norm($value),$m,PREG_SET_ORDER);
+        $facts=array_map(static fn(array $row):string=>$row[2].'='.$row[1],$m);sort($facts);return $facts;
+    };
+    if($states($plain)!==$states($answer))return false;
+    $polarity=static fn(string $value):string=>preg_match('/\b(ja|nein|nicht sicher feststellbar)\b/u',
+        iah_rc_norm($value),$m)?$m[1]:'';
+    if($polarity($plain)!==$polarity($answer))return false;
+    if(($verified['answerSource']??'')==='door_archive' && !empty($verified['historyDiagnostics']['timestamp'])){
+        $at=(new DateTimeImmutable('@'.$verified['historyDiagnostics']['timestamp']))->setTimezone(new DateTimeZone('Europe/Vienna'));
+        if(!str_contains($answer,$at->format('d.m.Y'))||!str_contains($answer,$at->format('H:i:s'))
+            ||!preg_match('/\b(?:offen|geoeffnet)\b/u',iah_rc_norm($answer)))return false;
+    }
+    return true;
+}
+
+function iah_rc_api_fallback(array $local,array $failure): array
+{
+    $reason=(string)($failure['failureAnswer']??'Die API-Antwort konnte nicht abgeschlossen werden.');
+    $plain=(string)$local['answer'];
+    $local['answer']=$reason.' Ich nutze die lokale Auswertung. '.$plain;
+    $local['answerSource']='local_fallback';$local['localHouseQuery']=true;
+    $local['apiFailure']=array_intersect_key($failure,array_flip(['errorKind','httpStatus','apiErrorCode','apiErrorType']));
+    $local['displayRows']=(array)($local['displayRows']??[]);
+    if($local['displayRows']===[])$local['displayRows'][]=['label'=>'Lokale Auswertung','value'=>$plain];
+    array_unshift($local['displayRows'],['label'=>'API','value'=>$reason]);
+    return $local;
+}
+
+/** Every answer has a title and an allowlisted category symbol, including failures. */
+function iah_rc_present_response(array $result,string $question): array
+{
+    $q=iah_rc_norm($question);
+    $icon=match(true){
+        (bool)preg_match('/\b(?:licht|lichter|lampe|lampen|leuchte|leuchten)\b/u',$q)=>'light',
+        str_contains($q,'tuer')=>'door',str_contains($q,'fenster')=>'window',
+        str_contains($q,'jalous')=>'blind',str_contains($q,'bewegung')=>'motion',
+        str_contains($q,'rauch')=>'smoke',str_contains($q,'bewaesser')=>'water',
+        str_contains($q,'heiz')||str_contains($q,'temperatur')=>'temperature',
+        str_contains($q,'wetter')=>'weather',str_contains($q,'energie')||str_contains($q,'pv')=>'energy',
+        default=>'device',
+    };
+    if(empty($result['displayIcon']))$result['displayIcon']=$icon;
+    if(empty($result['displayTitle']))$result['displayTitle']=empty($result['handled'])?'Abfrage nicht verfügbar':'Hausabfrage';
+    if(empty($result['displayRows']))$result['displayRows']=[['label'=>empty($result['handled'])?'API / Diagnose':'Antwort',
+        'value'=>(string)($result['answer']??$result['failureAnswer']??'Keine Antwort verfügbar.')]];
+    return $result;
+}
+
+/** Small live API probe using the configured model; never exposes the key or raw API body. */
+function iah_rc_api_diagnostic(array $cfg,?callable $http=null): array
+{
+    $model=(string)($cfg['model']??'gpt-6-luna');
+    try{
+        $key=trim((string)($cfg['api_key']??''));
+        if($key==='')throw new RuntimeException('api_key_missing');
+        $request=['model'=>$model,'messages'=>[['role'=>'user','content'=>'Antworte nur mit OK.']],
+            'max_completion_tokens'=>32];
+        if($model==='gpt-6-luna')$request['reasoning_effort']='none';
+        $response=($http??'iah_rc_http')($request,$key,microtime(true)+5);
+        if(trim((string)($response['choices'][0]['message']['content']??''))==='')
+            throw new RuntimeException('Keine Sprachantwort');
+        return ['ok'=>true,'httpStatus'=>200,'model'=>$model,
+            'message'=>'API erreichbar. Der kleine Testaufruf war erfolgreich. Bei Fehlern großer Hausabfragen bitte deren API-Fehlercode prüfen.',
+            'usage'=>is_array($response['usage']??null)?$response['usage']:null];
+    }catch(Throwable $error){
+        $failure=IAHHouseQueryFailure::result($error);
+        return ['ok'=>false,'model'=>$model,'message'=>$failure['failureAnswer']]
+            +array_intersect_key($failure,array_flip(['httpStatus','errorKind','apiErrorCode','apiErrorType']));
+    }
+}
+
+function iah_rc_voice_engine(
     string $text,array $cfg,?array $previewCatalog=null,?callable $http=null
 ): array
 {
     $preview=$previewCatalog!==null;
+    $apiFirst=!empty($cfg['_api_first_pass']);
     $key=trim((string)($cfg['api_key']??''));$catalogId=(int)($cfg['catalog_script_id']??0);
     // Sillian weather is a public, read-only forecast and can be resolved
     // even when the RoomsCatalog script is unavailable.
     // Any KI tile question is valid, independent of RoomsCatalog.
     if(trim($text)==='')
         return ['handled'=>false,'error'=>'question_empty'];
-    if (!$preview) {
+    if (!$preview && !$apiFirst) {
         $football = iah_rc_football_answer($text);
         if ($football !== null) return $football;
     }
@@ -1497,6 +1602,7 @@ function iah_rc_voice(
         return $result;
     };
     $started=microtime(true);$deadline=$started+max(2,min(7,(int)($cfg['timeout_seconds']??6)));
+    if(isset($cfg['_deadline']))$deadline=min($deadline,(float)$cfg['_deadline']);
     $archiveId=(int)($cfg['archive_control_id']??0);
     $wantsArchive=$archiveId>0 && (bool)preg_match(
         '/\b(wann|zuletzt|letzte[rsn]?|wie oft|wie haeufig|wie häufig|verlauf|historie|ereignisse|gestern|pro tag|in den letzten|vorletzte)\b/ui',$text);
@@ -1510,7 +1616,7 @@ function iah_rc_voice(
     try{
         $forecastProvider=$costInstanceId>0&&function_exists('IAH_GetWeatherForecastData')
             ?static fn():array=>json_decode(IAH_GetWeatherForecastData($costInstanceId),true,512,JSON_THROW_ON_ERROR):null;
-        $forecast=IAHTauernwetterForecast::query($text,$forecastProvider);
+        $forecast=$apiFirst?null:IAHTauernwetterForecast::query($text,$forecastProvider);
         if ($forecast!==null) {
             $readSucceeded=true; $readDetails=[['tool'=>'weather_forecast','result'=>$forecast['displayRows']]];
             return $costFinish($forecast);
@@ -1518,7 +1624,7 @@ function iah_rc_voice(
         // Generic read-only KI fallback when there is no RoomsCatalog. The
         // model cannot use external services or pretend to know live values.
         if (!$preview && $catalogId<=0 && !empty($cfg['tile_display'])) {
-            if ($key==='') return $costFinish(['handled'=>false,'error'=>'api_key_missing']);
+            if ($key==='') return $costFinish(IAHHouseQueryFailure::result(new RuntimeException('api_key_missing')));
             $model=(string)($cfg['model']??'gpt-6-luna');
             $request=['model'=>$model,'max_completion_tokens'=>260,
                 'messages'=>[
@@ -1543,7 +1649,7 @@ function iah_rc_voice(
             $display['handled']=true;
             return $costFinish($display);
         }
-        $catalog=$previewCatalog??iah_rc_load_catalog($catalogId);
+        $catalog=$previewCatalog??($cfg['_catalog_snapshot']??iah_rc_load_catalog($catalogId));
         if ($costInstanceId > 0 && function_exists('IAH_GetHomeConnectCatalog')) {
             try {
                 $homeCatalog = json_decode(IAH_GetHomeConnectCatalog($costInstanceId), true, 512, JSON_THROW_ON_ERROR);
@@ -1552,6 +1658,11 @@ function iah_rc_voice(
                 }
             } catch (Throwable $ignored) {}
         }
+        if($apiFirst && $scope===null && IAHHouseQuestionContext::isNewQuestion($text))
+            $scope=IAHHouseQuestionContext::initialScope($text,$catalog);
+        $allowWrites=!$preview&&$scope===null&&(bool)($cfg['allow_writes']??false);
+        $localText=$scope===null?$text:IAHHouseQuestionContext::withoutLocation($text,$catalog);
+        if(!$apiFirst){
         $archiveChoices=IAHHouseQuestionContext::archiveChoices($catalog);
         if (count($archiveChoices)>1) $locationPrompt=array_replace(IAHHomeConnect::clarification($archiveChoices,'Welche Anlage oder welchen Bereich meinst du?'),[
             'handled'=>true,'awaitingLocation'=>true,'answerSource'=>'archive_clarification','displayTitle'=>'Archiv – Bereich auswählen',
@@ -1786,7 +1897,9 @@ function iah_rc_voice(
             }
             return $costFinish($local);
         }
-        if($key==='')return $costFinish(['handled'=>false,'error'=>'KI-Konfiguration unvollständig']);
+        }
+        if(!empty($cfg['_local_only']))return $costFinish(['handled'=>false,'error'=>'local_query_not_supported']);
+        if($key==='')return $costFinish(IAHHouseQueryFailure::result(new RuntimeException('KI-Konfiguration unvollständig')));
         $costStarted=true;
         $costReport('start',['model'=>(string)($cfg['model']??'gpt-4.1-mini')]);
         $historyDevices=$wantsArchive?IAHSystemHistory::devices($catalog):[];
@@ -1814,7 +1927,7 @@ function iah_rc_voice(
             'deviceDiagnostics'=>$enableDeviceDiagnostics,
             'types'=>$typeCounts,'temperatureReadable'=>$temperatureMapped,
             'energySources'=>count($energySources)]);
-        if(!$devices && $energySources===[])
+        if(!$apiFirst && !$devices && $energySources===[])
             return $costFinish(['handled'=>true,'answer'=>'Im RoomsCatalog sind keine KI-Geräte oder Energiequellen freigegeben.']);
         // Frage-Requests bekommen gar keine Schreib-Werkzeuge angeboten.
         // Lesende Analysen duerfen durch eine zusaetzliche KI-Runde niemals
@@ -1852,6 +1965,12 @@ function iah_rc_voice(
             $make('get_devices','Inventar fuer eindeutige deviceKeys und kontrollierte Schreibfreigaben (keine Livewerte).',$props)
         ];
         $tools[0]['function']['parameters']['required']=['property'];
+        if($apiFirst)$tools[]=$make('read_house_answer',
+            'Liest die ursprüngliche Hausfrage lokal anhand der freigegebenen Geräte, Livewerte, Archive und Fachauswertungen. '
+            .'Für Tür-/Fensterhistorie, Geräteübersichten, Wetter, Heizung, Bewässerung und Sicherheitsfragen zuerst verwenden. '
+            .'Kein freier Code und keine Schreibaktionen. Falls nicht unterstützt, query_house oder query_archive nutzen.',
+            ['readOnly'=>['type'=>'boolean','enum'=>[true]]]);
+        $verifiedHouseAnswer=null;
         if($energySources!==[]) {
             $energyIds=[];$energyMetricOverview=[];
             foreach($energySources as $src) {
@@ -1973,7 +2092,7 @@ function iah_rc_voice(
             .'VariableUpdated ist kein Wertwechsel. Eine gesendete Schaltaktion ist keine bestaetigte '
             .'physische Rueckmeldung. Antworte mit maximal '.$maxWords.' Woertern in natuerlichem Deutsch.'
             .$uiHint;
-        $tileDisplay = !empty($cfg['tile_display']);
+        $tileDisplay = !empty($cfg['tile_display']) || $apiFirst;
         if ($tileDisplay) {
             $planningRules .= ' Wenn die Antwort fertig ist, gib AUSSCHLIESSLICH ein JSON-Objekt '
                 .'mit den Schlüsseln answer, title, icon und status aus. '
@@ -2010,15 +2129,17 @@ function iah_rc_voice(
                     iah_rc_log('answer.fallback',[
                         'reason'=>'time_budget','round'=>$round+1,
                         'durationMs'=>round((microtime(true)-$started)*1000)]);
-                    return $costFinish(['handled'=>true,'answer'=>$safe]);
+                    return $costFinish($apiFirst?iah_rc_api_fallback(['handled'=>true,'answer'=>$safe],
+                        IAHHouseQueryFailure::result(new RuntimeException('Zeitbudget ausgeschöpft')))
+                        :['handled'=>true,'answer'=>$safe]);
                 }
             }
             iah_rc_log('openai.start',['round'=>$round+1]);
             $model=(string)($cfg['model']??'gpt-6-luna');
             $request=iah_rc_chat_payload($model,$messages,$tools,
-                $tileDisplay && $round===0 ? 1 : $round,
-                $preferRead && !$tileDisplay,$round>=2,$wantsEnergy?'query_energy':
-                    ($wantsArchive?'query_archive':'query_house'));
+                $tileDisplay && !$apiFirst && $round===0 ? 1 : $round,
+                $preferRead && (!$tileDisplay || $apiFirst),$round>=2,$apiFirst?'read_house_answer':($wantsEnergy?'query_energy':
+                    ($wantsArchive?'query_archive':'query_house')));
             $msg=iah_rc_model_message($request,$key,$deadline,$http??'iah_rc_http',
                 static function (array $response,string $callId) use ($costReport,$model): void {
                     $costReport('api',['callId'=>$callId,'response'=>[
@@ -2028,6 +2149,8 @@ function iah_rc_voice(
                 },$round,$retryAvailable);
             $calls=$msg['tool_calls']??[];
             if(!$calls){
+                if($apiFirst && $preferRead && $round===0)
+                    throw new RuntimeException('KI-Antwort widerspricht geprüften Daten');
                 if ($archiveNeedsLocation && !$archiveReadSucceeded && !$wrote) return $costFinish($locationPrompt);
                 $rawAnswer=trim((string)($msg['content']??''));
                 if($rawAnswer==='')throw new RuntimeException('Keine Sprachantwort');
@@ -2035,10 +2158,12 @@ function iah_rc_voice(
                 $answer=iah_rc_limit_voice_answer($tileDisplay
                     ? (string)($tileMeta['answer']??'') : strip_tags($rawAnswer),$maxWords);
                 if($answer==='')throw new RuntimeException('Keine verwertbare Sprachantwort');
+                if(is_array($verifiedHouseAnswer) && !iah_rc_verified_reply($answer,$verifiedHouseAnswer))
+                    throw new RuntimeException('KI-Antwort widerspricht geprüften Daten');
                 if(!$preview)iah_rc_log('answer',['durationMs'=>round((microtime(true)-$started)*1000),'text'=>$answer]);
                 $clarification=preg_match('/(?:meinst du|welche[rsnm]?|moechtest du|möchtest du|kannst du).*\?\s*$/iu',$answer)===1;
-                return $costFinish(array_merge(['handled'=>true,'answer'=>$answer,
-                    'awaitingLocation'=>$clarification],$tileMeta));
+                return $costFinish(array_merge($verifiedHouseAnswer??[],['handled'=>true,'answer'=>$answer,
+                    'localHouseQuery'=>false,'answerSource'=>'ai','awaitingLocation'=>$clarification],$tileMeta));
             }
             if($round>=2)throw new RuntimeException('Zu viele Tool-Runden');
             $messages[]=$msg;
@@ -2051,6 +2176,22 @@ function iah_rc_voice(
                 if($scope!==null&&($scope['type']??'')!=='multiple'){
                     unset($args['room'],$args['rooms'],$args['floor']);
                     $toolText=$localText;
+                }
+                if($name==='read_house_answer'){
+                    $localCfg=$cfg;
+                    $localCfg['api_key']='';$localCfg['prefer_ai']=false;
+                    $localCfg['_api_first_pass']=false;$localCfg['_local_only']=true;$localCfg['allow_writes']=false;
+                    $localCfg['_catalog_snapshot']=$catalog;
+                    $localAnswer=iah_rc_voice_engine($text,$localCfg,$previewCatalog,$http);
+                    if(!empty($localAnswer['handled']))$verifiedHouseAnswer=$localAnswer;
+                    $result=array_intersect_key($localAnswer,array_flip(['handled','answer','displayRows','displayTitle','displayIcon','error']));
+                    $result['ok']=!empty($localAnswer['handled']);
+                    $readDetails[]=['tool'=>'read_house_answer','result'=>$result];
+                    $readSucceeded=$readSucceeded||$result['ok'];
+                    iah_rc_log('tool',['name'=>$name,'ok'=>$result['ok']]);
+                    $messages[]=['role'=>'tool','tool_call_id'=>(string)$call['id'],
+                        'content'=>json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE)];
+                    continue;
                 }
                 $result=$name==='query_house'
                     ? iah_ai_query_house($devices,$args,$text)
@@ -2092,20 +2233,28 @@ function iah_rc_voice(
             }
         }
     }catch(Throwable $e){
-        iah_rc_log('error',['reason'=>$e->getMessage(),'durationMs'=>round((microtime(true)-$started)*1000)]);
+        $failure=IAHHouseQueryFailure::result($e);
+        iah_rc_log('error',array_intersect_key($failure,array_flip(['errorKind','httpStatus','apiErrorCode','apiErrorType']))
+            +['reason'=>$failure['error'],'durationMs'=>round((microtime(true)-$started)*1000)]);
+        if(!empty($verifiedHouseAnswer['handled'])&&!$wrote){
+            return $costFinish(iah_rc_api_fallback($verifiedHouseAnswer,$failure));
+        }
         if ($archiveNeedsLocation && !$archiveReadSucceeded && !$wrote) return $costFinish($locationPrompt);
         if ($pvOverview!==null && !$wrote) {
             iah_rc_log('answer.fallback',['reason'=>'api_after_energy_overview']);
-            return $costFinish(['handled'=>true,'answer'=>$pvOverview['answer']]);
+            return $costFinish($apiFirst?iah_rc_api_fallback(['handled'=>true,'answer'=>$pvOverview['answer']],$failure)
+                :['handled'=>true,'answer'=>$pvOverview['answer']]);
         }
         if(is_array($lastReadResult)){
             $safe=iah_ai_safe_voice_answer($lastReadResult,$maxWords);
             if($safe!==null){
                 iah_rc_log('answer.fallback',['reason'=>'api_after_read_failure']);
-                return $costFinish(['handled'=>true,'answer'=>$safe]);
+                return $costFinish($apiFirst?iah_rc_api_fallback(['handled'=>true,'answer'=>$safe]
+                    +iah_rc_house_status_display($lastReadResult,$lastReadArgs),$failure)
+                    :['handled'=>true,'answer'=>$safe]);
             }
         }
-        return $costFinish(['handled'=>false,'error'=>$e->getMessage()]);
+        return $costFinish($failure);
     }
     return $costFinish(['handled'=>false,'error'=>'Keine Antwort']);
 }

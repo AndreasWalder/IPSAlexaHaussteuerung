@@ -1,0 +1,105 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/test_ai_house_query_v345.php';
+
+$cfg=['api_key'=>'mock','api_first'=>true,'prefer_ai'=>true,'timeout_seconds'=>6];
+$calls=0;
+$tool=static fn(string $name,array $args=[]):array=>['choices'=>[['message'=>['tool_calls'=>[
+    ['id'=>'read','function'=>['name'=>$name,'arguments'=>json_encode($args,JSON_THROW_ON_ERROR)]]
+]]]]];
+$success=static function(array $request)use(&$calls,$tool):array{
+    if(++$calls===1){
+        ck345($request['tool_choice']['function']['name']==='read_house_answer','API receives the question before a local response is selected');
+        return $tool('read_house_answer',['readOnly'=>true]);
+    }
+    $result=json_decode(end($request['messages'])['content'],true,512,JSON_THROW_ON_ERROR);
+    ck345($result['handled'] && str_contains($result['answer'],'2 Lichter'),'API receives real approved feedback');
+    return ['choices'=>[['message'=>['content'=>'{"answer":"2 Lichter sind eingeschaltet.","title":"Lichter","icon":"light","status":"info"}']]]];
+};
+$r=iah_rc_voice('wie viel lichter sind eingeschaltet',$cfg,$catalog,$success);
+ck345($calls===2 && $r['answer']==='2 Lichter sind eingeschaltet.' && $r['answerSource']==='ai'
+    && $r['displayIcon']==='light' && !isset($r['apiFailure']),'API answer wins and includes category visualization');
+
+$calls=0;$GLOBALS['v345Values'][501]=false;
+$quota=static function()use(&$calls):never{
+    $calls++;$GLOBALS['v345Values'][501]=true;
+    throw IAHHouseQueryFailure::fromHttp(429,'{"error":{"code":"insufficient_quota"}}');
+};
+$r=iah_rc_voice('wie viel lichter sind eingeschaltet',$cfg,$catalog,$quota);
+ck345($calls===1 && $r['handled'] && $r['answerSource']==='local_fallback'
+    && str_contains($r['answer'],'Guthaben') && str_contains($r['answer'],'lokale Auswertung')
+    && str_contains($r['answer'],'2 Lichter') && $r['apiFailure']['errorKind']==='api_quota'
+    && $r['displayIcon']==='light' && $r['displayRows'][0]['label']==='API',
+    'API is attempted once before fallback reads current feedback and speaks why');
+
+$calls=0;
+$afterRead=static function()use(&$calls,$tool):array{
+    if(++$calls===1)return $tool('read_house_answer',['readOnly'=>true]);
+    throw IAHHouseQueryFailure::fromHttp(429,'{"error":{"code":"slow_down"}}');
+};
+$r=iah_rc_voice('wie viel lichter sind eingeschaltet',$cfg,$catalog,$afterRead);
+ck345($calls===2 && $r['handled'] && str_contains($r['answer'],'zu vieler Anfragen')
+    && str_contains($r['answer'],'2 Lichter'),'Failure after a read preserves facts and announces API rate limit');
+
+$calls=0;
+$r=iah_rc_voice('Warum mag ich Musik?',$cfg,$catalog,$quota);
+ck345(!$r['handled'] && $calls===1 && str_contains($r['failureAnswer'],'Guthaben')
+    && str_contains($r['failureAnswer'],'keine lokale Auswertung') && $r['displayRows']!==[],
+    'No fabricated offline answer for questions without a local reader');
+$r=iah_rc_voice('wie viel lichter sind eingeschaltet',array_replace($cfg,['api_key'=>'']),$catalog);
+ck345($r['handled'] && str_contains($r['answer'],'KI-Konfiguration') && str_contains($r['answer'],'2 Lichter'),
+    'Missing key is announced while local answer remains available');
+ck345($GLOBALS['v345Writes']===[],'API-first house questions and fallbacks never write');
+echo "PASS: API first, verified read tool, API success, quota/rate fallback with spoken cause, fresh feedback, visualization and no writes.\n";
+
+$probe=iah_rc_api_diagnostic($cfg,static function(array $request,string $key):array{
+    ck345($key==='mock' && $request['model']==='gpt-6-luna' && !isset($request['tools']),
+        'API diagnostic uses saved model and key without loading house data');
+    return ['choices'=>[['message'=>['content'=>'OK']]],'usage'=>['prompt_tokens'=>10,'completion_tokens'=>1]];
+});
+ck345($probe['ok'] && $probe['httpStatus']===200 && isset($probe['usage']),
+    'Successful API probe provides usage for cost accounting');
+$probe=iah_rc_api_diagnostic($cfg,$quota);
+ck345(!$probe['ok'] && $probe['apiErrorCode']==='insufficient_quota'
+    && !str_contains(json_encode($probe),'mock') && !str_contains(json_encode($probe),'Authorization'),
+    'Live diagnostic classifies the actual response while never exposing the key');
+echo "PASS: configured API diagnostic, safe error details and accountable probe usage.\n";
+
+$calls=0;
+$changedFacts=static function()use(&$calls,$tool):array{
+    if(++$calls===1)return $tool('read_house_answer',['readOnly'=>true]);
+    return ['choices'=>[['message'=>['content'=>'{"answer":"99 Lichter sind eingeschaltet.","title":"Lichter","icon":"light","status":"info"}']]]];
+};
+$r=iah_rc_voice('wie viel lichter sind eingeschaltet',$cfg,$catalog,$changedFacts);
+ck345($r['handled'] && !str_contains($r['answer'],'99') && str_contains($r['answer'],'2 Lichter')
+    && $r['apiFailure']['errorKind']==='api_invalid_answer','Changed model facts cannot replace actual sensor readings');
+echo "PASS: API wording that changes verified facts is rejected with a spoken explanation and true local values.\n";
+
+// Exercise the real production path (not a preview) with the same static catalog.
+$prodCatalog=tempnam(sys_get_temp_dir(),'iah_api_first_');
+$GLOBALS['v345CatalogFile']=$prodCatalog;
+file_put_contents($prodCatalog,'<?php return '.var_export($catalog,true).';');
+try{
+    $calls=0;
+    $live=iah_rc_voice('wie viel lichter sind eingeschaltet',$cfg+['catalog_script_id'=>345],null,$success);
+    ck345($live['handled'] && $calls===2 && $live['answerSource']==='ai',
+        'Production snapshot reads preserve runtime mode and use API first');
+}finally{unlink($prodCatalog);}
+
+$round=0;
+$planner=static function(array $request)use(&$round,$tool):array{
+    $round++;
+    if($round===1)return $tool('read_house_answer',['readOnly'=>true]);
+    if($round===2){
+        $local=json_decode(end($request['messages'])['content'],true);
+        ck345(!$local['ok'],'No canned local answer for the arbitrary property query');
+        return $tool('query_house',['property'=>'temperature','operation'=>'max','group_by'=>'room','indoor_only'=>true]);
+    }
+    $facts=json_decode(end($request['messages'])['content'],true);
+    ck345($facts['ok'] && $facts['best']['name']==='Schlafzimmer','Generic API tool can still plan unsupported local phrases');
+    return ['choices'=>[['message'=>['content'=>'{"answer":"Im Schlafzimmer ist es am wärmsten.","title":"Temperatur","icon":"temperature","status":"info"}']]]];
+};
+$r=iah_rc_voice('Welcher Raum ist am wärmsten?',$cfg,$catalog,$planner);
+ck345($r['handled'] && $round===3 && !isset($r['apiFailure']),
+    'API planning stays available for open-ended questions beyond local rules: '.json_encode([$round,$r]));
+echo "PASS: production snapshot mode and generic API query planning beyond local wording.\n";

@@ -42,6 +42,7 @@ function AC_GetLoggedValues(int $archive,int $id,int $from,int $to,int $limit): 
     return array_slice($rows,0,$limit);
 }
 function GetValue(int $id): bool { return false; }
+function IPS_LogMessage(string $channel,string $message): void { $GLOBALS['doorLogs'][]=$message; }
 
 class DoorImportHarness
 {
@@ -105,11 +106,23 @@ $GLOBALS['doorHistory']=[
     10096=>[['TimeStamp'=>$now-1,'Value'=>true]],
 ];
 $ask=static fn(string $q,array $c):array=>iah_rc_voice($q,['archive_control_id'=>90],$c);
-foreach(['Wann war die Haustür offen?','Wann war die Haustuer offen?','Wann wurde die Haustür zuletzt geöffnet?'] as $question){
+foreach(['Wann war die Haustür offen?','Wann war die Haustuer offen?','Wann wurde die Haustür zuletzt geöffnet?',
+    'wann war zum schluss die haus tür auf','wann war zum schluss die haus tür offen',
+    'Wann war die Haus Tür zum Schluss offen?','Wann war die Haustür das letzte Mal auf?',
+    'Wann war zuletzt die Haustür geöffnet?'] as $question){
     $answer=$ask($question,$catalog);
     doorCheck(($answer['answerSource']??'')==='door_archive'&&$answer['historyDiagnostics']['timestamp']===$frontAt,
         $question.' must use the last actual open record: '.json_encode($answer));
 }
+$apiCalls=0;
+$quota=static function()use(&$apiCalls):never{
+    $apiCalls++;throw IAHHouseQueryFailure::fromHttp(429,'{"error":{"code":"insufficient_quota"}}');
+};
+$apiFallback=iah_rc_voice('wann war zum schluss die haus tür auf',
+    ['archive_control_id'=>90,'api_key'=>'mock','api_first'=>true],$catalog,$quota);
+doorCheck($apiCalls===1 && $apiFallback['handled'] && $apiFallback['historyDiagnostics']['timestamp']===$frontAt
+    && str_contains($apiFallback['answer'],'Guthaben') && str_contains($apiFallback['answer'],'lokale Auswertung')
+    && $apiFallback['displayIcon']==='door','Reported door wording tries API first, then announces quota error and reads actual open record');
 foreach(['Wann war die Wintergartentür offen?','Wann war die Tür im Wintergarten offen?','Wann war die Wintergarten Tür offen?'] as $question){
     $answer=$ask($question,$catalog);
     doorCheck(($answer['historyDiagnostics']['timestamp']??0)===$winterAt,$question.' must not use the other Wintergarten door');
@@ -132,6 +145,14 @@ $GLOBALS['doorHistory'][47964]=[['TimeStamp'=>$now-20,'Value'=>true],['TimeStamp
 doorCheck($ask('Wann war die Haustür offen?',$inverted)['historyDiagnostics']['timestamp']===$frontAt,'Explicit inverted contact mapping is respected');
 $GLOBALS['doorHistory'][47964]=[['TimeStamp'=>$now-20,'Value'=>'invalid'],['TimeStamp'=>$frontAt,'Value'=>true]];
 doorCheck($ask('Wann war die Haustür offen?',$catalog)['historyDiagnostics']['partial'],'Unknown recent feedback prevents a definite latest claim');
+$today=(int)strtotime('today 00:00');$yesterday=$today-1;
+$GLOBALS['doorHistory'][47964]=[['TimeStamp'=>$today,'Value'=>true],['TimeStamp'=>$yesterday,'Value'=>true]];
+doorCheck($ask('Wann war die Haustür offen gestern?',$catalog)['historyDiagnostics']['timestamp']===$yesterday,
+    'Yesterday is constrained to its archive period, never the newer opening today');
+$GLOBALS['doorHistory'][47964]=[['TimeStamp'=>$yesterday,'Value'=>true]];
+$todayResult=$ask('Wann war die Haustür offen heute?',$catalog);
+doorCheck($todayResult['historyDiagnostics']['timestamp']===null && str_contains($todayResult['answer'],'für heute'),
+    'Today never reports an older opening');
 doorCheck(IAHDoorContactQuery::query($catalog,'Öffne die Haustür',90,microtime(true)+2)===null,'No door control path');
 doorCheck(IAHDoorContactQuery::query($catalog,'Wann war die Kühlschranktür offen?',90,microtime(true)+2)===null,'Appliance door questions keep their existing answer path');
 echo "PASS: verified door import, static EDIT, idempotency, backup, archive setup, aliases, last-open pagination, privacy and state mapping.\n";

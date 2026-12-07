@@ -7,10 +7,11 @@ final class IAHDoorContactQuery
     public static function query(array $catalog,string $text,int $archive,float $deadline,?array $scope=null): ?array
     {
         $q=IAHHouseQuestionContext::normalize($text);
-        if(!preg_match('/^wann (?:war|waren|ist|sind|wurde|wurden) (?:(?:die|der|das) )?(.+?) '
-            .'(?:(?:zuletzt|das letzte mal|zum letzten mal) )?(?:offen|geoeffnet)(?: (heute|gestern))?$/D',$q,$m)
+        $q=preg_replace('/\b(?:zum schluss|zu schluss|zu letzt|das letzte mal|zum letzten mal)\b/u','zuletzt',$q)??$q;
+        if(!preg_match('/^wann (?:war|waren|ist|sind|wurde|wurden) (?:zuletzt )?(?:(?:die|der|das) )?(.+?) '
+            .'(?:zuletzt )?(?:offen|auf|geoeffnet)(?: zuletzt)?(?: (heute|gestern))?$/D',$q,$m)
             || !str_contains($m[1],'tuer'))return null;
-        $target=$m[1];$period=$m[2]??'all';
+        $target=$m[1];$period=match($m[2]??''){'heute'=>'today','gestern'=>'yesterday',default=>'all'};
         $scope=$scope??IAHHouseQuestionContext::initialScope($text,$catalog);
         $devices=iah_rc_scope_devices(iah_rc_index_catalog($catalog),$scope);
         $doors=array_filter($devices,static fn(array $d):bool=>($d['type']??'')==='door');
