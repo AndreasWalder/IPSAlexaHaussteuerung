@@ -7003,6 +7003,36 @@ class RoomsCatalogConfigurator extends IPSModule
             ]
         ];
         $main[]=[
+            'type'=>'ExpansionPanel',
+            'caption'=>'EDIT/PROD PROBLEME BEHEBEN – mit Backup',
+            'expanded'=>false,
+            'items'=>[
+                ['type'=>'Label','caption'=>'Wenn EDIT NACH PROD einen dynamischen PHP-Katalog ablehnt: '
+                    .'Zuerst EDIT in ein statisches PHP-Array umwandeln. '
+                    .'Dazu wird der derzeit lesbare EDIT-Katalog als unveraenderter Daten-Snapshot '
+                    .'gespeichert; dynamische Berechnungen laufen danach nicht weiter. '
+                    .'Vorher wird der vollstaendige alte EDIT-Quelltext gesichert. '
+                    .'PROD bleibt bis zur normalen Uebernahme unveraendert.'],
+                ['type'=>'Button',
+                    'caption'=>'EDIT ALS STATISCHES ARRAY REPARIEREN (BACKUP)',
+                    'confirm'=>'Dynamische Ausdruecke in RoomsCatalogEdit durch ihre aktuell ausgelesenen '
+                        .'Werte ersetzen? Alle aktuellen Raum-, Geraete-, Quellen- und KI-Daten '
+                        .'bleiben erhalten; das bisherige EDIT-Skript wird zuvor gesichert. '
+                        .'Keine Aenderung an PROD.',
+                    'onClick'=>'RCC_RepairEditSource($id);'],
+                ['type'=>'Label','caption'=>'Wenn du alle noch nicht uebernommenen Aenderungen '
+                    .'verwerfen willst, kannst du EDIT stattdessen auf den aktuellen Stand '
+                    .'von PROD zuruecksetzen. Auch dabei wird EDIT vorher gesichert.'],
+                ['type'=>'Button',
+                    'caption'=>'ALLE EDIT-AENDERUNGEN VERWERFEN / EDIT = PROD (BACKUP)',
+                    'confirm'=>'ACHTUNG: Alle noch nicht nach PROD uebernommenen EDIT-Aenderungen '
+                        .'(auch Hausgeraete, Variablen und KI-Freigaben) verwerfen und EDIT '
+                        .'auf den aktuellen PROD-Stand zuruecksetzen? '
+                        .'Vorher wird ein EDIT-Backup erstellt. PROD bleibt unveraendert.',
+                    'onClick'=>'RCC_DiscardEditChanges($id);']
+            ]
+        ];
+        $main[]=[
             'type'=>'RowLayout',
             'items'=>[
                 ['type'=>'Button',
