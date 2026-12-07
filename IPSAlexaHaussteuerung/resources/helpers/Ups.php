@@ -103,7 +103,7 @@ final class IAHUps
         if (count($sources) > 1) return $result + ['answer'=>'Es sind mehrere USV-Anlagen freigegeben. Bitte zunächst eine USV als Datenquelle auswählen.'];
         $source = $sources[0]; $id = (int)$source['sourceInstanceId'];
         $result['displayTitle'] = (string)($source['title'] ?? 'USV');
-        $result['displayIcon'] = 'energy';
+        $result['displayIcon'] = 'battery';
         try {
             if (!function_exists('USV_GetSnapshot')) throw new RuntimeException('Modul fehlt');
             $snapshot = json_decode(USV_GetSnapshot($id), true, 32, JSON_THROW_ON_ERROR);
