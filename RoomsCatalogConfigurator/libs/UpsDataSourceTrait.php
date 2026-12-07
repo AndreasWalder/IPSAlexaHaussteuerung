@@ -11,9 +11,9 @@ trait RCCUpsDataSourceTrait
         if ($edit <= 0 || $edit === $this->ReadPropertyInteger('RoomsCatalogScriptID') || !IPS_ScriptExists($edit)) {
             throw new RuntimeException('EDIT und PROD müssen unterschiedliche Katalogskripte sein.');
         }
-        // The publish action reads the same data with the non-executing literal reader.
-        // Checking tokens alone is insufficient: arithmetic expressions such as
-        // "(12 * 1000 + 365)" pass the token whitelist but cannot be published.
+        // Use the same non-executing literal reader as EDIT NACH PROD.
+        // Numeric ID expressions such as "(12 * 1000 + 365)" are not literal data
+        // and must be repaired from a verified catalog snapshot before saving.
         $source=(string)IPS_GetScriptContent($edit);
         if (!RCCDeviceTechnicalAudit::isLiteralArraySource($source)
             || !is_array(IAHVoiceRuleLiteralReader::read($source))) {
