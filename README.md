@@ -8,6 +8,12 @@ Es übernimmt das Routing, Mapping und die Verarbeitung deiner Alexa-Anfragen �
 
 ## ✨ Features
 
+- **Von OpenAI gemeldete Kosten im Objektbaum**
+  Unter „KI-Kosten gesamt“ erscheinen mit separatem Admin-Schlüssel offizielle
+  USD-Verbrauchskosten der Organisation, Zeitraum, Abrufstatus und der letzte
+  Modell-API-Zustand. Die lokale EUR-Schätzung bleibt getrennt erkennbar.
+  [Einrichtung und Grenzen](docs/OpenAI_Offizielle_Kosten.md).
+
 - **Hausfragen: API zuerst, erklärter lokaler Rückfall und Symbole**
   API-Fehler werden nach Rate-/Guthabenlimit und Zugriff unterschieden. Auch
   Archiv-, lokale und Fehlerantworten erhalten eine Visualisierung. Der neue

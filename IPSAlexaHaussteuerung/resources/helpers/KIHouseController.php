@@ -2234,6 +2234,10 @@ function iah_rc_voice_engine(
         }
     }catch(Throwable $e){
         $failure=IAHHouseQueryFailure::result($e);
+        if($costInstanceId>0&&function_exists('IAH_RecordOpenAIAccessStatus')){
+            try{IAH_RecordOpenAIAccessStatus($costInstanceId,json_encode($failure,JSON_THROW_ON_ERROR));}
+            catch(Throwable $ignored){}
+        }
         iah_rc_log('error',array_intersect_key($failure,array_flip(['errorKind','httpStatus','apiErrorCode','apiErrorType']))
             +['reason'=>$failure['error'],'durationMs'=>round((microtime(true)-$started)*1000)]);
         if(!empty($verifiedHouseAnswer['handled'])&&!$wrote){
