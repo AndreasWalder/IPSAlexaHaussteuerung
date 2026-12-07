@@ -6072,6 +6072,9 @@ class RoomsCatalogConfigurator extends IPSModule
             .'if (isset($Entries["SystemReadEnabled"])) { RCC_ReloadCatalog($id); } '
             .'else { RCC_SaveSystemTreeOverview($id, (string)$Entries["key"], (string)($Entries["title"] ?? ""), '
             .'(bool)($Entries["kiEnabled"] ?? false)); } '
+            .'} elseif (!empty($Entries["isDataSource"]) && str_starts_with((string)($Entries["key"] ?? ""), "ups_")) { '
+            .'RCC_SaveUpsDataSourceOverview($id, (string)($Entries["key"] ?? ""), '
+            .'(string)($Entries["title"] ?? ""), (bool)($Entries["kiEnabled"] ?? false)); '
             .'} elseif (!empty($Entries["isDataSource"])) { '
             .'RCC_SaveHuaweiDataSourceOverview($id, (string)($Entries["key"] ?? ""), '
             .'(string)($Entries["title"] ?? ""), (bool)($Entries["kiEnabled"] ?? false)); '
@@ -6356,7 +6359,9 @@ class RoomsCatalogConfigurator extends IPSModule
                                 .'? RCC_GetHouseholdEditForm($id, (string)$Entries["key"]) : (str_starts_with((string)($Entries["key"] ?? ""), "irrigation_") && !empty($Entries["isDataSource"]) '
                                 .'? RCC_GetSystemTreeEditForm($id, (string)($Entries["key"] ?? "")) '
                                 .': (!empty($Entries["isDataSource"]) '
-                                .'? RCC_GetHuaweiDataSourceEditForm($id, (string)($Entries["key"] ?? "")) '
+                                .'? (str_starts_with((string)($Entries["key"] ?? ""), "ups_") '
+                                .'? RCC_GetUpsDataSourceEditForm($id, (string)($Entries["key"] ?? "")) '
+                                .': RCC_GetHuaweiDataSourceEditForm($id, (string)($Entries["key"] ?? ""))) '
                                 .': RCC_GetEntryEditForm($id, (string)($Entries["roomKey"] ?? ""), '
                                 .'(string)($Entries["domain"] ?? ""), (string)($Entries["group"] ?? ""), '
                                 .'(string)($Entries["key"] ?? "")))))), true);',
@@ -6940,14 +6945,15 @@ class RoomsCatalogConfigurator extends IPSModule
                     'rowCount'=>12,'loadValuesFromConfiguration'=>false,
                     'add'=>false,'delete'=>false,'rowColor'=>'rowColor',
                     'sort'=>['column'=>'roomLabel','direction'=>'ascending'],
-                    'form'=>'return json_decode(str_starts_with((string)($PendingChanges["key"] ?? ""), "xsense_") '
+                    'form'=>'return json_decode(str_starts_with((string)($PendingChanges["key"] ?? ""), "ups_") '
+                        .'? RCC_GetUpsDataSourceEditForm($id, (string)$PendingChanges["key"]) : (str_starts_with((string)($PendingChanges["key"] ?? ""), "xsense_") '
                         .'? RCC_GetXSenseEditForm($id, (string)$PendingChanges["key"]) : (($PendingChanges["domain"] ?? "") === "wetterstation" '
                         .'? RCC_GetWeatherStationEditForm($id, (string)$PendingChanges["key"]) : (($PendingChanges["domain"] ?? "") === "hausgeraete" '
                         .'? RCC_GetHouseholdEditForm($id, (string)$PendingChanges["key"]) : RCC_GetEntryEditForm($id, '
                         .'(string)($PendingChanges["roomKey"] ?? ""), '
                         .'(string)($PendingChanges["domain"] ?? ""), '
                         .'(string)($PendingChanges["group"] ?? ""), '
-                        .'(string)($PendingChanges["key"] ?? "")))), true);',
+                        .'(string)($PendingChanges["key"] ?? ""))))), true);',
                     'columns'=>[
                         ['caption'=>'Raum','name'=>'roomLabel','width'=>'145px','save'=>false,'quickFilter'=>true,'add'=>''],
                         ['caption'=>'Bereich','name'=>'domain','width'=>'100px','save'=>false,'quickFilter'=>true,'add'=>''],
@@ -7545,7 +7551,7 @@ class RoomsCatalogConfigurator extends IPSModule
             $row['rowColor']=$removed?'#FFCCCC':($new?'#DDFFDD':'#FFF1C4');
             $rows[]=$this->decorateIpsIds($row);
         }
-        return array_merge($rows,RCCHouseholdCatalog::pendingRows($editCatalog,$prodCatalog),RCCWeatherStationCatalog::pendingRows($editCatalog,$prodCatalog),RCCXSenseCatalog::pendingRows($editCatalog,$prodCatalog));
+        return array_merge($rows,RCCHouseholdCatalog::pendingRows($editCatalog,$prodCatalog),RCCWeatherStationCatalog::pendingRows($editCatalog,$prodCatalog),RCCXSenseCatalog::pendingRows($editCatalog,$prodCatalog),RCCDataSourceEditor::pendingUpsRows($editCatalog,$prodCatalog));
     }
 
     private function buildDiffEntries(array $prodEntries, array $editEntries): array
