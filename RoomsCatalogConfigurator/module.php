@@ -645,10 +645,9 @@ class RoomsCatalogConfigurator extends IPSModule
 
     public function ReloadCatalog()
     {
-        $this->logDebug('ReloadCatalog: Button gedrückt');
-        $this->syncHouseholdToEdit();
-        $this->syncWeatherStationsToEdit();
-        $this->syncXSenseToEdit();
+        // Read-only reload: never recreate an EDIT/PROD diff after a publish or discard.
+        // HomeConnect, Wetterstation and X-Sense each provide an explicit sync button.
+        $this->logDebug('ReloadCatalog: Katalog nur lesend neu laden');
         $this->reloadAllFromCatalog();
         $this->clearSuggestionPreview();
         $this->RefreshVisibleLists();
@@ -5981,9 +5980,9 @@ class RoomsCatalogConfigurator extends IPSModule
     public function GetConfigurationForm()
     {
         $formStartedAt=microtime(true);
-        $this->syncHouseholdToEdit();
-        $this->syncWeatherStationsToEdit();
-        $this->syncXSenseToEdit();
+        // Rendering the configuration must not write EDIT. Otherwise auto-discovery
+        // immediately reintroduces changes that were just published or discarded.
+        // Each data source can still be synchronized using its dedicated panel.
         $this->ensureRuntimeCatalogCurrent();
         $entriesProd  = $this->getProdEntries();
         $entriesEdit  = $this->getRuntimeEntries();
