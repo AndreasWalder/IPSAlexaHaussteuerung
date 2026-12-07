@@ -77,6 +77,19 @@ $mod->WriteAttributeString('RuntimeEntries', json_encode(priv31($mod, 'buildFlat
     priv31($mod, 'extractRoomsFromCatalog', [$base])
 ]), JSON_THROW_ON_ERROR));
 $mod->WriteAttributeString('FilterAI', 'all');
+$prodWithSources=$base;
+$prodWithSources['dataSources']=['household_devices'=>[
+    'provider'=>'HomeConnect','schemaVersion'=>1,'devices'=>['coffee'=>['title'=>'Kaffeevollautomat']]
+]];
+$editWithSources=$prodWithSources;
+$editWithSources['dataSources']['household_devices']['devices']['coffee']['kiEnabled']=true;
+$falseRoomDiff=priv31($mod,'buildRoomDiffEntries',[$prodWithSources,$editWithSources]);
+ok31($falseRoomDiff===[], 'dataSources device changes must not appear as room metadata changes');
+$editWithSources['wohnzimmer']['display']='Stube Neu';
+$realRoomDiff=priv31($mod,'buildRoomDiffEntries',[$prodWithSources,$editWithSources]);
+ok31(count($realRoomDiff)===1 && $realRoomDiff[0]['roomKey']==='wohnzimmer',
+    'Real room changes must remain visible alongside dataSources changes');
+
 
 function RCC_SaveRoomToEdit(int $id, string $json): void
 {
