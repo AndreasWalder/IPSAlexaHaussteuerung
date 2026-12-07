@@ -261,6 +261,18 @@
           "caption": "Preiswerte = USD pro 1.000.000 Tokens (Eingabe / gecachte Eingabe / Ausgabe). Weitere Modelle hier bei Bedarf ergänzen. Unbekannte Modelle werden NICHT als kostenlos gerechnet, sondern gesondert gemeldet."
         },
         {
+          "type": "ExpansionPanel",
+          "caption": "Von OpenAI gemeldete Kosten – gesamte Organisation",
+          "items": [
+            {"type": "CheckBox", "name": "OpenAICostSyncEnabled", "caption": "Offizielle Kosten alle 15 Minuten abrufen", "value": false},
+            {"type": "PasswordTextBox", "name": "OpenAICostAdminKey", "caption": "Separater OpenAI-Admin-Schlüssel für Organisationskosten"},
+            {"type": "ValidationTextBox", "name": "OpenAICostSince", "caption": "Auswertungsbeginn YYYY-MM-DD (leer = Monatsbeginn UTC)"},
+            {"type": "Label", "caption": "Ein normaler Modell-API-Schlüssel genügt hierfür nicht. Verwende einen Admin-Schlüssel der gleichen Organisation mit Berechtigung für Kostenabfragen. Er wird ausschließlich für den lesenden Kostenabruf verwendet und nie an ein Sprachmodell übermittelt."},
+            {"type": "Button", "caption": "OFFIZIELLE OPENAI-KOSTEN JETZT ABRUFEN", "onClick": "IAH_RefreshOpenAICosts($id);"},
+            {"type": "Label", "name": "OpenAICostStatus", "caption": "Ergebnisse: KI-Kosten → KI-Kosten gesamt. OpenAI meldet Verbrauchskosten in USD; die Daten können nachlaufen. Das verbleibende Prepaid-Guthaben ist über die dokumentierte öffentliche API nicht abrufbar."}
+          ]
+        },
+        {
           "name": "KICostPriceTableJson",
           "type": "ValidationTextBox",
           "caption": "Modellpreisliste (JSON, USD/1 Mio. Tokens)",
@@ -269,7 +281,7 @@
         {
           "type": "NumberSpinner",
           "name": "KICostMonthlyWarningEUR",
-          "caption": "Warnung ab Monatskosten (EUR; 0 = aus)",
+          "caption": "Warnung ab lokalen Monatskosten (EUR; 0 = aus)",
           "value": 5,
           "minimum": 0,
           "digits": 2

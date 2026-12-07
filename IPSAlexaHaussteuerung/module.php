@@ -147,6 +147,11 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterAttributeString('KICostFxData', '');
         $this->RegisterAttributeInteger('KICostNextRateUpdate', 0);
         $this->RegisterPropertyString('KICostPriceTableJson', json_encode(iah_ki_price_table()));
+        $this->RegisterPropertyBoolean('OpenAICostSyncEnabled', false);
+        $this->RegisterPropertyString('OpenAICostAdminKey', '');
+        $this->RegisterPropertyString('OpenAICostSince', '');
+        $this->RegisterAttributeString('OpenAICostSnapshot', '');
+        $this->RegisterAttributeString('OpenAIAccessSnapshot', '');
         $this->RegisterPropertyBoolean('VoiceRouterStoreTranscript', true);
         $this->RegisterAttributeString('DelayedPageSwitchPayload', '');
         $this->RegisterAttributeString('SystemNavigationEditorNotice', '');
@@ -173,6 +178,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterTimer('DelayedPageSwitch', 0, self::timerScript('IAH_HandleDelayedPageSwitch($_IPS["TARGET"]);'));
         $this->RegisterTimer('KICostRefresh', 0, self::timerScript(
             'IAH_UpdateKICostExchangeRate($_IPS["TARGET"]); IAH_RefreshKICostDisplay($_IPS["TARGET"]);'));
+        $this->RegisterTimer('OpenAICostRefresh', 0, self::timerScript('IAH_RefreshOpenAICosts($_IPS["TARGET"]);'));
         $this->RegisterTimer('AlexaLogRefresh', 0, self::timerScript('IAH_RefreshAlexaLogBuffer($_IPS["TARGET"]);'));
 
         // Pages
@@ -253,6 +259,11 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->SetTimerInterval('WeatherForecastRefresh', $running && $this->ReadPropertyBoolean('TauernwetterForecastEnabled') ? 1000 : 0);
         $this->SetTimerInterval('AnnouncementRefresh', $running ? 60 * 1000 : 0);
         $this->SetTimerInterval('KICostRefresh', $running ? 60 * 1000 : 0);
+        $official=$running&&$this->ReadPropertyBoolean('OpenAICostSyncEnabled')
+            &&trim($this->ReadPropertyString('OpenAICostAdminKey'))!=='';
+        $snapshot=json_decode($this->ReadAttributeString('OpenAICostSnapshot'),true);
+        $initial=!is_array($snapshot)||($snapshot['signature']??'')!==$this->officialCostSignature();
+        $this->SetTimerInterval('OpenAICostRefresh',$official?($initial?5*1000:15*60*1000):0);
         $this->SetTimerInterval('AlexaLogRefresh', $running ? 15 * 1000 : 0);
     }
 

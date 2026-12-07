@@ -3,8 +3,12 @@ declare(strict_types=1);
 
 namespace IAHKICost;
 
+require_once __DIR__.'/OpenAICosts.php';
+require_once __DIR__.'/OpenAICostsTrait.php';
+
 trait KICostTrait
 {
+    use OpenAICostsTrait;
     private function EnsureKICostInfrastructure(): void
     {
         $root=$this->ensureCategory($this->InstanceID,'KI-Kosten','iahKICost');
@@ -32,8 +36,13 @@ trait KICostTrait
             'IntentParser'=>'KI – Intent-Parser'
         ] as $ident=>$label) {
             $category=$this->ensureCategory($root,$label,'iahKICost'.$ident);
-            foreach ($this->KICostVariableDefinitions() as $key=>[$caption,$type,$profile])
-                $this->ensureVar($category,$caption,$key,$type,$profile,null);
+            foreach ($this->KICostVariableDefinitions() as $key=>[$caption,$type,$profile]) {
+                $variable=$this->ensureVar($category,$caption,$key,$type,$profile,null);
+                // Clarify only known old captions; keep IDs, values and user-defined names.
+                if(in_array($key,['costTodayEUR','costMonthEUR','costTotalEUR'],true)
+                    && \IPS_GetName($variable)===str_replace(', lokale Schätzung','',$caption))
+                    \IPS_SetName($variable,$caption);
+            }
             // Frühere USD-Variablen nicht löschen (Referenzen behalten ihre
             // eindeutige Bedeutung), aber in der Oberfläche ausblenden.
             foreach (['costTodayUSD','costMonthUSD','costTotalUSD',
@@ -50,6 +59,7 @@ trait KICostTrait
             && \IPS_ObjectExists($legacy)) {
             \IPS_SetHidden($legacy,true);
         }
+        $this->EnsureOfficialOpenAICostVariables();
         $this->UpdateKICostExchangeRate();
         $this->RefreshKICostDisplay();
     }
@@ -72,9 +82,9 @@ trait KICostTrait
             'allTokensTotal'=>['Tokens insgesamt',$i,''],
             'inputTokensMonth'=>['Eingabe-Tokens diesen Monat',$i,''],
             'outputTokensMonth'=>['Ausgabe-Tokens diesen Monat',$i,''],
-            'costTodayEUR'=>['KI-Kosten heute (EUR)',$f,$eur],
-            'costMonthEUR'=>['KI-Kosten diesen Monat (EUR)',$f,$eur],
-            'costTotalEUR'=>['KI-Kosten gesamt (EUR)',$f,$eur],
+            'costTodayEUR'=>['KI-Kosten heute (EUR, lokale Schätzung)',$f,$eur],
+            'costMonthEUR'=>['KI-Kosten diesen Monat (EUR, lokale Schätzung)',$f,$eur],
+            'costTotalEUR'=>['KI-Kosten gesamt (EUR, lokale Schätzung)',$f,$eur],
             'costMonthForecastEUR'=>['Hochrechnung Monatsende (EUR)',$f,$eur],
             'averageCostPerQuestionEUR'=>['Durchschnitt pro Frage (EUR)',$f,$eur],
             'lastCostEUR'=>['Letzte Frage – Kosten (EUR)',$f,$eur],
@@ -173,6 +183,7 @@ trait KICostTrait
             $prices=array_replace(\iah_ki_price_table(),is_array($configuredPrices)?$configuredPrices:[]);
             $now=new \DateTimeImmutable('now',new \DateTimeZone('Europe/Vienna'));
             if (!\iah_ki_apply_event($store,$event,$prices,$now)) return false;
+            if(($event['type']??'')==='api')$this->RecordOpenAIAccessStatus('{"ok":true}');
             \SetValueString($id,json_encode($store,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR));
             $snap=\iah_ki_section_snapshot($store,'Alle',$now);
             $limit=$this->ReadPropertyFloat('KICostMonthlyWarningEUR');
@@ -267,6 +278,7 @@ trait KICostTrait
                 else \SetValueString($var,$value);
             }
         }
+        $this->PublishOfficialOpenAICosts();
         $overview=(int)@\IPS_GetObjectIDByIdent('kiCostOverview',$root);
         if ($overview>0 && \IPS_VariableExists($overview))
             \SetValueString($overview,$this->RenderKICostOverview($store,$now));
@@ -305,8 +317,9 @@ trait KICostTrait
         $html='<div style="font-family:Arial,sans-serif;font-size:13px;line-height:1.45;'
             .'color:#242424"><h3 style="margin:0 0 4px">KI-Kostenübersicht</h3>'
             .'<div style="color:#666;margin-bottom:14px">Gesamt · RoomsCatalog · Intent-Parser'
-            .' — alles in EUR. USD→EUR: '.number_format($rate,6,',','.')
+            .' — lokale Schätzungen in EUR. USD→EUR: '.number_format($rate,6,',','.')
             .' ('.$esc($fx['date']).'; '.$esc($fx['source']).')</div>'
+            .$this->RenderOfficialOpenAICosts()
             .'<div style="display:flex;flex-wrap:wrap;gap:9px;margin-bottom:18px">';
         foreach($cards as [$label,$value]) {
             $html.='<div style="flex:1 1 155px;border:1px solid #dedede;'

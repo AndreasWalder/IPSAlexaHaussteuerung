@@ -1252,6 +1252,7 @@ trait IAHVoiceRuleEditorTrait
             'response'=>['model'=>$result['model'],'usage'=>$result['usage']]],JSON_THROW_ON_ERROR));
         $this->RecordKICostEvent(json_encode($event+['type'=>'finish','success'=>(bool)$result['ok']],JSON_THROW_ON_ERROR));
         unset($result['usage']);
+        $this->RecordOpenAIAccessStatus(json_encode($result,JSON_THROW_ON_ERROR));
         IPS_LogMessage('Alexa','KIRoomsCatalog.api.diagnostic '.json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
         return json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
     }
