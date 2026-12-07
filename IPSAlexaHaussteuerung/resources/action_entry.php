@@ -2194,7 +2194,7 @@ function Execute($request = null)
                 default => '',
             };
             $homeKind = str_starts_with($answerSource, 'home_connect_') ? substr($answerSource, strlen('home_connect_')) : '';
-            $houseStatus = in_array($answerSource, ['house_status', 'shelly_status', 'device_status'], true) || $tileResult;
+            $houseStatus = in_array($answerSource, ['house_status', 'shelly_status', 'device_status', 'ups'], true) || $tileResult;
             if ($tileResult && !$tileShowStatus) $displayStatus='unknown';
             $hasFactRows=$readings !== [];
             if ($tileResult && $tileShowStatus && $tileLayout !== 'text'
@@ -2349,7 +2349,7 @@ function Execute($request = null)
             // read-only status rows; APL is generated on each response, not in the portal.
             // Selection dialogs and legacy irrigation/PV keep their old layouts.
             $deviceCards = !$isDialog && $readings !== [] && (
-                in_array($answerSource, ['shelly_status','device_status','house_status'], true)
+                in_array($answerSource, ['shelly_status','device_status','house_status','ups'], true)
                 || ($homeKind !== '' && $homeKind !== 'all'));
             $deviceRoom = '';
             $deviceBadge = '';
