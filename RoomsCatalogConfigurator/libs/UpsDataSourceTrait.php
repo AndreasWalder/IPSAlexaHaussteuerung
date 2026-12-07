@@ -11,8 +11,14 @@ trait RCCUpsDataSourceTrait
         if ($edit <= 0 || $edit === $this->ReadPropertyInteger('RoomsCatalogScriptID') || !IPS_ScriptExists($edit)) {
             throw new RuntimeException('EDIT und PROD müssen unterschiedliche Katalogskripte sein.');
         }
-        if (!RCCDeviceTechnicalAudit::isLiteralArraySource((string)IPS_GetScriptContent($edit))) {
-            throw new RuntimeException('Der EDIT-Katalog muss ein statisches PHP-Array sein.');
+        // The publish action reads the same data with the non-executing literal reader.
+        // Checking tokens alone is insufficient: arithmetic expressions such as
+        // "(12 * 1000 + 365)" pass the token whitelist but cannot be published.
+        $source=(string)IPS_GetScriptContent($edit);
+        if (!RCCDeviceTechnicalAudit::isLiteralArraySource($source)
+            || !is_array(IAHVoiceRuleLiteralReader::read($source))) {
+            throw new RuntimeException('EDIT ist kein statischer Array-Katalog. '
+                .'Bitte zuerst EDIT ALS STATISCHES ARRAY REPARIEREN (mit Backup).');
         }
         return $edit;
     }
@@ -69,12 +75,20 @@ trait RCCUpsDataSourceTrait
                 if (is_string($old['title'] ?? null)) $source['title'] = $old['title'];
             }
             $catalog['dataSources'][$key] = $source;
-            $next = IAHSymconScriptSource::normalize("<?php\nreturn " . var_export($catalog, true) . ";\n");
+            // Keep this a genuine literal PHP array. The general SymconScriptSource
+            // normalizer rewrites five-digit IPS IDs into arithmetic expressions,
+            // which the safe EDIT->PROD literal reader correctly rejects.
+            $next = "<?php\nreturn " . var_export($catalog, true) . ";\n";
+            if (!RCCDeviceTechnicalAudit::isLiteralArraySource($next)
+                || IAHVoiceRuleLiteralReader::read($next)!==$catalog)
+                throw new RuntimeException('USV-Import erzeugte keinen gueltigen statischen Katalog.');
             if ((string)IPS_GetScriptContent($edit) !== $original) throw new RuntimeException('EDIT wurde verändert. Bitte neu scannen.');
             $backup = $this->catalogBackupCurrentEdit($edit, $original, 'before_usv_import');
             try {
                 IPS_SetScriptContent($edit, $next);
-                if ((string)IPS_GetScriptContent($edit) !== $next) throw new RuntimeException('Speicherprüfung fehlgeschlagen.');
+                if ((string)IPS_GetScriptContent($edit) !== $next
+                    || IAHVoiceRuleLiteralReader::read((string)IPS_GetScriptContent($edit))!==$catalog)
+                    throw new RuntimeException('Statische EDIT-Speicherpruefung fehlgeschlagen.');
             } catch (Throwable $e) {
                 IPS_SetScriptContent($edit, $original);
                 if ((string)IPS_GetScriptContent($edit) !== $original) throw new RuntimeException('Rücknahme unklar. Sicherung #' . $backup . ' prüfen.');
@@ -183,15 +197,19 @@ trait RCCUpsDataSourceTrait
         }
         unset($metric);
         $catalog['dataSources'][$key]=$source;
-        $next=IAHSymconScriptSource::normalize("<?php\nreturn ".var_export($catalog,true).";\n");
+        $next="<?php\nreturn ".var_export($catalog,true).";\n";
+        if (!RCCDeviceTechnicalAudit::isLiteralArraySource($next)
+            || IAHVoiceRuleLiteralReader::read($next)!==$catalog)
+            throw new RuntimeException('USV-Editor erzeugte keinen gueltigen statischen Katalog.');
         if($next===$original)return 'Keine Änderung erforderlich.';
         if(IPS_GetScriptContent($edit)!==$original)
             throw new RuntimeException('EDIT wurde zwischenzeitlich verändert.');
         $backup=$this->catalogBackupCurrentEdit($edit,$original,'before_ups_editor');
         try{
             IPS_SetScriptContent($edit,$next);
-            if(IPS_GetScriptContent($edit)!==$next)
-                throw new RuntimeException('USV-Änderung nicht verifiziert.');
+            if(IPS_GetScriptContent($edit)!==$next
+                || IAHVoiceRuleLiteralReader::read((string)IPS_GetScriptContent($edit))!==$catalog)
+                throw new RuntimeException('USV-Änderung nicht als statisches Array verifiziert.');
         }catch(Throwable $error){
             if(IPS_GetScriptContent($edit)===$next) IPS_SetScriptContent($edit,$original);
             if(IPS_GetScriptContent($edit)!==$original)
