@@ -5,6 +5,7 @@ require_once __DIR__.'/../RoomsCatalogConfigurator/libs/UpsDataSourceTrait.php';
 require_once __DIR__.'/../RoomsCatalogConfigurator/libs/DataSourceEditor.php';
 require_once __DIR__.'/../RoomsCatalogConfigurator/libs/DeviceTechnicalAudit.php';
 require_once __DIR__.'/../IPSAlexaHaussteuerung/src/SymconScriptSource.php';
+require_once __DIR__.'/../IPSAlexaHaussteuerung/src/VoiceRuleLiteralReader.php';
 
 function importCheck(bool $ok, string $reason): void { if (!$ok) throw new RuntimeException($reason); }
 function IPS_InstanceExists(int $id): bool { return $id===1234; }
@@ -32,7 +33,8 @@ class UpsImportHarness
     private function reloadAllFromCatalog(): void {}
     private function RefreshVisibleLists(): void {}
 }
-$index=2000;
+// Match a real UPS installation: object IDs are commonly five digits.
+$index=12000;
 foreach (IAHUps::schema() as $ident=>$definition) {
     $GLOBALS['variables'][++$index]=['object'=>['ParentID'=>1234,'ObjectIdent'=>$ident], 'type'=>$definition[0]];
 }
@@ -51,6 +53,9 @@ $GLOBALS['scripts'][41]=$original;
 $invoke('PreviewUpsDataSource');
 $message=$invoke('ImportUpsDataSourceToEdit');
 $edit=eval(substr($GLOBALS['scripts'][41],5));
+importCheck(RCCDeviceTechnicalAudit::isLiteralArraySource($GLOBALS['scripts'][41])
+    && IAHVoiceRuleLiteralReader::read($GLOBALS['scripts'][41])===$edit,
+    'USV import must produce the exact safe literal format accepted by EDIT NACH PROD');
 importCheck(str_contains($message,'gespeichert') && isset($edit['dataSources']['ups_1234']), 'Actual import writes the UPS source');
 importCheck($edit['existing_room']['display']==='Büro' && $GLOBALS['scripts'][40]===$original, 'Existing rooms and PROD preserved');
 importCheck($h->backups===[$original], 'Verified import retains original EDIT in backup');
@@ -60,6 +65,8 @@ $edit['dataSources']['ups_1234']['kiEnabled']=false;
 $GLOBALS['scripts'][41]="<?php\nreturn ".var_export($edit,true).";\n";
 $invoke('PreviewUpsDataSource');$invoke('ImportUpsDataSourceToEdit');
 $updated=eval(substr($GLOBALS['scripts'][41],5));
+importCheck(IAHVoiceRuleLiteralReader::read($GLOBALS['scripts'][41])===$updated,
+    'Reimport with five-digit variable IDs remains a publishable literal array');
 importCheck($updated['dataSources']['ups_1234']['kiEnabled']===false
     && $updated['dataSources']['ups_1234']['metrics']['RuntimeMinutes']['enabled']===false, 'Reimport preserves revoked grants');
 importCheck($updated['dataSources']['ups_1234']['allowWrites']===false, 'No write capability can be imported');
@@ -89,6 +96,8 @@ importCheck(str_contains($edited,'EDIT') && $renamed['dataSources']['ups_1234'][
     && $GLOBALS['scripts'][40]===$original, 'USV name can be changed in EDIT without modifying PROD');
 $disabled=$invokeUps('SetUpsMetricEnabled',['ups_1234','LoadPercent',false]);
 $changed=eval(substr($GLOBALS['scripts'][41],5));
+importCheck(IAHVoiceRuleLiteralReader::read($GLOBALS['scripts'][41])===$changed,
+    'Editing USV measurements does not reintroduce dynamic ID arithmetic');
 importCheck(str_contains($disabled,'EDIT') && $changed['dataSources']['ups_1234']['metrics']['LoadPercent']['enabled']===false
     && $changed['dataSources']['ups_1234']['allowWrites']===false
     && $changed['dataSources']['ups_1234']['readOnly']===true
@@ -97,5 +106,20 @@ importCheck(str_contains($disabled,'EDIT') && $changed['dataSources']['ups_1234'
 importCheck(count(RCCDataSourceEditor::pendingUpsRows($changed,$updated))===1
     && RCCDataSourceEditor::pendingUpsRows($changed,$updated)[0]['changeKind']==='Geaendert',
     'UPS changed title and permissions appear in pending changes');
+
+// Previously, SymconScriptSource::normalize() transformed 5-digit IDs
+// into arithmetic expressions. They are executable PHP but not literal data.
+$legacy=IAHSymconScriptSource::normalize("<?php\nreturn ".var_export($changed,true).";\n");
+importCheck($legacy!==$GLOBALS['scripts'][41]
+    && RCCDeviceTechnicalAudit::isLiteralArraySource($legacy)
+    && IAHVoiceRuleLiteralReader::read($legacy)===null,
+    'Regression fixture reproduces the old arithmetic-ID catalog defect');
+$literalSource=$GLOBALS['scripts'][41];
+$GLOBALS['scripts'][41]=$legacy;
+$legacyPreview=$invoke('PreviewUpsDataSource');
+importCheck(str_contains($legacyPreview,'EDIT ALS STATISCHES ARRAY REPARIEREN')
+    && $GLOBALS['scripts'][41]===$legacy,
+    'Legacy dynamic EDIT is safely refused and refers to backed-up repair');
+$GLOBALS['scripts'][41]=$literalSource;
 
 echo "USV preview, EDIT import, backup and reimport tests passed.\n";
