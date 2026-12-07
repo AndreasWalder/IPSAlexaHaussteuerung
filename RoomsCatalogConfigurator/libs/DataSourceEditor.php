@@ -50,6 +50,31 @@ final class RCCDataSourceEditor
                     'rowColor'=>$valid?'#E2F2FF':'#FFCCCC','sourceKey'=>$key,'metricCount'=>$all];
                 continue;
             }
+            if (($source['provider']??'')==='IPSUSV') {
+                $id=(int)($source['sourceInstanceId']??0);
+                if ($key!==('ups_'.$id) || $id<=0)continue;
+                $metrics=(array)($source['metrics']??[]);
+                $all=count($metrics);
+                $enabled=count(array_filter($metrics,
+                    static fn($m):bool=>is_array($m)&&!empty($m['enabled'])));
+                $readAllowed=!empty($source['kiEnabled']);
+                $valid=function_exists('IPS_InstanceExists') && IPS_InstanceExists($id);
+                $rows[]=[
+                    'selected'=>false,'isDataSource'=>true,
+                    'roomKey'=>'__energy_source__','roomLabel'=>'Haus','floor'=>'—',
+                    'domain'=>'energie','group'=>'usv','key'=>$key,
+                    'title'=>(string)($source['title']??'USV'),
+                    'kiEnabled'=>$readAllowed,'kiReadOnly'=>true,
+                    'kiStatus'=>$readAllowed?'Nur lesen':'Ohne KI',
+                    'ipsObjectIds'=>(string)$id,'ipsInstanceIds'=>(string)$id,
+                    'checkStatus'=>$valid?'Datenquelle':'Quelle fehlt',
+                    'checkDetails'=>$enabled.'/'.$all.' USV-Werte fuer KI freigegeben'
+                        .($valid?'':' – IPSUSV-Instanz nicht vorhanden'),
+                    'rowColor'=>!$valid?'#FFCCCC':($readAllowed?'#E2F2FF':'#EEEEEE'),
+                    'sourceKey'=>$key,'sourceInstanceId'=>$id,'metricCount'=>$all
+                ];
+                continue;
+            }
             if (($source['provider']??'')!=='HuaweiPV')continue;
             $metrics=(array)($source['metrics']??[]);
             $enabled=count(array_filter($metrics,
@@ -81,6 +106,52 @@ final class RCCDataSourceEditor
                 'sourceKey'=>$key,
                 'sourceInstanceId'=>$id,
                 'metricCount'=>$all
+            ];
+        }
+        return $rows;
+    }
+
+    /** Separate pending rows for virtual IPSUSV sources, not for room devices. */
+    public static function pendingUpsRows(array $edit,array $prod): array
+    {
+        $editSources=(array)($edit['dataSources']??[]);
+        $prodSources=(array)($prod['dataSources']??[]);
+        $keys=[];
+        foreach([$editSources,$prodSources] as $sources) {
+            foreach($sources as $key=>$source) {
+                if(!is_string($key)||!str_starts_with($key,'ups_')||!is_array($source)
+                    ||($source['provider']??'')!=='IPSUSV')continue;
+                $keys[$key]=true;
+            }
+        }
+        $rows=[];
+        foreach(array_keys($keys) as $key){
+            $old=$prodSources[$key]??null;
+            $new=$editSources[$key]??null;
+            if($old===$new)continue;
+            $removed=!is_array($new)||($new['provider']??'')!=='IPSUSV';
+            $source=$removed?$old:$new;
+            if(!is_array($source))continue;
+            $id=(int)($source['sourceInstanceId']??0);
+            if($key!==('ups_'.$id)||$id<=0)continue;
+            $kind=$removed?'Entfernt':(!is_array($old)?'Neu':'Geaendert');
+            $enabled=count(array_filter((array)($source['metrics']??[]),
+                static fn($m):bool=>is_array($m)&&!empty($m['enabled'])));
+            $total=count((array)($source['metrics']??[]));
+            $rows[]=[
+                'selected'=>false,'isDataSource'=>true,
+                'roomKey'=>'__energy_source__','roomLabel'=>'Haus','floor'=>'—',
+                'domain'=>'energie','group'=>'usv','key'=>$key,
+                'title'=>(string)($source['title']??'USV'),
+                'kiEnabled'=>!empty($source['kiEnabled']),'kiReadOnly'=>true,
+                'changeKind'=>$kind,
+                'changeDetails'=>$kind==='Neu'
+                    ?'Neue USV-Datenquelle · '.$enabled.'/'.$total.' Messwerte'
+                    :($removed?'USV-Datenquelle aus EDIT entfernt'
+                        :'USV-Datenquelle: Name, Messwerte oder KI-Freigaben'),
+                'editable'=>!$removed,
+                'rowColor'=>$removed?'#FFCCCC':($kind==='Neu'?'#DDFFDD':'#FFF1C4'),
+                'sourceInstanceId'=>$id,'metricCount'=>$total
             ];
         }
         return $rows;
