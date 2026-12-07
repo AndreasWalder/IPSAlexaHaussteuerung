@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/../RoomsCatalogConfigurator/libs/UpsDataSourceTrait.php';
+require_once __DIR__.'/../RoomsCatalogConfigurator/libs/DataSourceEditor.php';
 require_once __DIR__.'/../RoomsCatalogConfigurator/libs/DeviceTechnicalAudit.php';
 require_once __DIR__.'/../IPSAlexaHaussteuerung/src/SymconScriptSource.php';
 
@@ -26,6 +27,7 @@ class UpsImportHarness
     public function WriteAttributeString(string $key, string $text): void { $this->attributes[$key]=$text; }
     public function UpdateFormField(...$args): void {}
     private function loadRoomsCatalog(int $id, string $name): array { return eval(substr(IPS_GetScriptContent($id),5)); }
+    private function loadConfiguredCatalog(string $property, string $mode): array { return $this->loadRoomsCatalog($this->ReadPropertyInteger($property),$mode); }
     private function catalogBackupCurrentEdit(int $id, string $original, string $reason): int { $this->backups[]=$original; return count($this->backups); }
     private function reloadAllFromCatalog(): void {}
     private function RefreshVisibleLists(): void {}
@@ -61,4 +63,39 @@ $updated=eval(substr($GLOBALS['scripts'][41],5));
 importCheck($updated['dataSources']['ups_1234']['kiEnabled']===false
     && $updated['dataSources']['ups_1234']['metrics']['RuntimeMinutes']['enabled']===false, 'Reimport preserves revoked grants');
 importCheck($updated['dataSources']['ups_1234']['allowWrites']===false, 'No write capability can be imported');
+
+$virtual=RCCDataSourceEditor::sourceRows($updated);
+$upsRows=array_values(array_filter($virtual,static fn(array $row):bool=>($row['key']??'')==='ups_1234'));
+importCheck(count($upsRows)===1 && $upsRows[0]['domain']==='energie'
+    && $upsRows[0]['group']==='usv' && $upsRows[0]['roomLabel']==='Haus'
+    && $upsRows[0]['kiReadOnly']===true,
+    'IPSUSV is visible in the RoomsCatalog device table as a read-only energy source');
+$pending=RCCDataSourceEditor::pendingUpsRows($updated,$original===null?[]:eval(substr($original,5)));
+importCheck(count($pending)===1 && $pending[0]['changeKind']==='Neu'
+    && $pending[0]['key']==='ups_1234',
+    'New IPSUSV source is displayed in the EDIT versus PROD pending list');
+importCheck(RCCDataSourceEditor::pendingUpsRows($updated,$updated)===[],
+    'UPS pending row disappears after full EDIT to PROD publication');
+$editForm=json_decode($h->GetUpsDataSourceEditForm('ups_1234'),true,512,JSON_THROW_ON_ERROR);
+$list=array_values(array_filter($editForm,static fn(array $x):bool=>($x['name']??'')==='UpsMetrics'));
+importCheck(count($list)===1 && count($list[0]['values'])===count(IAHUps::schema()),
+    'UPS gear editor exposes all available device metrics');
+$invokeUps=static function(string $method,array $args)use($h):string {
+    ob_start();$h->$method(...$args);return ob_get_clean();
+};
+$edited=$invokeUps('SaveUpsDataSourceOverview',['ups_1234','USV Server',true]);
+$renamed=eval(substr($GLOBALS['scripts'][41],5));
+importCheck(str_contains($edited,'EDIT') && $renamed['dataSources']['ups_1234']['title']==='USV Server'
+    && $GLOBALS['scripts'][40]===$original, 'USV name can be changed in EDIT without modifying PROD');
+$disabled=$invokeUps('SetUpsMetricEnabled',['ups_1234','LoadPercent',false]);
+$changed=eval(substr($GLOBALS['scripts'][41],5));
+importCheck(str_contains($disabled,'EDIT') && $changed['dataSources']['ups_1234']['metrics']['LoadPercent']['enabled']===false
+    && $changed['dataSources']['ups_1234']['allowWrites']===false
+    && $changed['dataSources']['ups_1234']['readOnly']===true
+    && $GLOBALS['scripts'][40]===$original,
+    'UPS metric permissions are editable only for read access and never affect PROD');
+importCheck(count(RCCDataSourceEditor::pendingUpsRows($changed,$updated))===1
+    && RCCDataSourceEditor::pendingUpsRows($changed,$updated)[0]['changeKind']==='Geaendert',
+    'UPS changed title and permissions appear in pending changes');
+
 echo "USV preview, EDIT import, backup and reimport tests passed.\n";
