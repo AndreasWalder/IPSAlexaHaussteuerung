@@ -10,6 +10,21 @@ Das separate Modul [IPSUSV](https://github.com/AndreasWalder/IPSUSV) liest eine 
 4. **USV scannen** und **USV nach EDIT übernehmen**. Der Import verwendet die gemeinsame Backup-Rotation mit maximal fünf Sicherungen.
 5. Über die globale Funktion **EDIT NACH PROD ÜBERNEHMEN** veröffentlichen.
 
+Die USV erscheint zusätzlich als **virtueller, nur lesbarer Geräte-Eintrag** unter
+**Haus → energie → usv → USV**. Der zugehörige technische Schlüssel bleibt
+`dataSources.ups_<InstanzID>` (kein zweites, unabhängiges Gerät).
+Im normalen Geräteeditor öffnet das Zahnrad den USV-Dialog. Dort lassen
+sich der angezeigte Name, die KI-Gesamtfreigabe und einzelne **KI-Lesefreigaben**
+ändern; eine USV-Schaltfreigabe gibt es bewusst nicht.
+
+**EDIT-/PROD-Übernahme:** Nach dem Import erscheint die Quelle auch in
+„Änderungen in EDIT vor PROD“ als „Neu“ oder „Geändert“, sofern sie noch
+nicht im PROD-Katalog identisch vorhanden ist. Die globale
+**EDIT NACH PROD ÜBERNEHMEN**-Funktion kopiert neben den normalen Geräten
+auch die vollständigen `dataSources`. Bei bereits identischen Quellen
+ist die Änderungsübersicht leer. Die Scan-Vorschau allein veröffentlicht
+noch keine Daten.
+
 Die USV wird als `dataSources.ups_<InstanzID>` im bestehenden Katalog gespeichert. Es werden ausschließlich bekannte Variablen direkt unter der ausgewählten IPSUSV-Instanz übernommen. Erneute Importe erhalten deaktivierte Messwerte und eine deaktivierte KI-Freigabe.
 
 ## Abfragen im Haussteuerung-Skill
