@@ -111,7 +111,7 @@ importCheck(count(RCCDataSourceEditor::pendingUpsRows($changed,$updated))===1
 // into arithmetic expressions. They are executable PHP but not literal data.
 $legacy=IAHSymconScriptSource::normalize("<?php\nreturn ".var_export($changed,true).";\n");
 importCheck($legacy!==$GLOBALS['scripts'][41]
-    && RCCDeviceTechnicalAudit::isLiteralArraySource($legacy)
+    && !RCCDeviceTechnicalAudit::isLiteralArraySource($legacy)
     && IAHVoiceRuleLiteralReader::read($legacy)===null,
     'Regression fixture reproduces the old arithmetic-ID catalog defect');
 $literalSource=$GLOBALS['scripts'][41];
