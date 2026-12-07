@@ -15,6 +15,8 @@ if (!class_exists('IAHHouseholdDevices', false)) {
 if (!class_exists('IAHXSense',false)) require_once __DIR__.'/XSense.php';
 // IAH_SECURITY_QUERY_INSERT
 if (!class_exists('IAHSecurityQuery',false)) require_once __DIR__.'/SecurityQuery.php';
+// IAH_DOOR_CONTACT_QUERY_INSERT
+if (!class_exists('IAHDoorContactQuery',false)) require_once __DIR__.'/DoorContactQuery.php';
 
 // IAH_TAUERNWETTER_FORECAST_INSERT
 if (!class_exists('IAHTauernwetterForecast', false)) {
@@ -1556,6 +1558,11 @@ function iah_rc_voice(
             'choiceQuestion'=>'Welche Anlage oder welchen Bereich meinst du?']);
         $homeAllowed=!$preview && $scope===null && (bool)($cfg['allow_writes']??false);
         $selectedHouseholdId=($scope['type']??'')==='household_device' ? (int)($scope['deviceId']??0) : 0;
+        $doorHistory=IAHDoorContactQuery::query($catalog,$text,$archiveId,min($deadline,microtime(true)+2),$scope);
+        if($doorHistory!==null){
+            $readSucceeded=true;$readDetails=[['tool'=>'door_archive','result'=>$doorHistory['historyDiagnostics']??[]]];
+            return $costFinish($doorHistory);
+        }
         $security=IAHSecurityQuery::query($catalog,$text,$archiveId,min($deadline,microtime(true)+3.5),$scope);
         if($security!==null){
             $readSucceeded=true;$readDetails=[['tool'=>'security_status','result'=>$security['securityDiagnostics']??[]]];
