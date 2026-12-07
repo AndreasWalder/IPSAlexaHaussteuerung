@@ -141,7 +141,7 @@ trait RCCHouseholdEditorTrait
                     ],'values'=>$this->householdMetricRows($d),
                     'onEdit'=>'RCC_SaveHouseholdVariable($id, '.$q.', json_encode(['.implode(',',$fields).']));'],
                 ['type'=>'RowLayout','items'=>[
-                    ['type'=>'SelectVariable','name'=>'HouseholdNewVariable','caption'=>'Weitere Variable verknüpfen','value'=>0],
+                    ['type'=>'SelectObject','name'=>'HouseholdNewVariable','caption'=>'Weitere Variable verknüpfen (optional)','value'=>0],
                     ['type'=>'Button','caption'=>'Variable hinzufügen','onClick'=>'RCC_AddHouseholdVariable($id, '.$q.', (int)$HouseholdNewVariable);'],
                 ]],
                 ['type'=>'Label','caption'=>'KI-Freigaben beziehen sich auf diese Zuordnungen. Nicht freigegebene Werte werden nicht an die KI übermittelt. Eine vorhandene IPS-Aktion allein gibt keine Sprachsteuerung frei.'],
@@ -179,6 +179,10 @@ trait RCCHouseholdEditorTrait
     public function AddHouseholdVariable(string $rowKey,int $variableId): void
     {
         try {
+            // Optional object picker: validate only when the explicit Add button is clicked.
+            if ($variableId<=0 || !IPS_VariableExists($variableId)) {
+                throw new RuntimeException('Bitte zuerst eine gueltige Variable auswaehlen.');
+            }
             $m=IAHHouseholdDevices::metric($variableId);
             $this->mutateHousehold($rowKey,static function(array &$d)use($m):void {
                 if (in_array($m['id'],array_column($d['variables'],'id'),true)) throw new RuntimeException('Variable ist bereits verknüpft.');
