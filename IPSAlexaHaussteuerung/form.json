@@ -118,8 +118,18 @@
         {
           "name": "KIHousePreferAI",
           "type": "CheckBox",
-          "caption": "Hausfragen bevorzugt mit KI beantworten (lokale Istwerte als Rückfall)",
+          "caption": "Hausfragen zuerst über API beantworten (bei API-Fehler lokal auswerten und Ursache ansagen)",
           "value": true
+        },
+        {
+          "type": "Button",
+          "caption": "API-ZUGRIFF JETZT PRÜFEN",
+          "onClick": "IAH_ShowHouseApiDiagnostic($id);"
+        },
+        {
+          "type": "Label",
+          "name": "HouseApiDiagnostic",
+          "caption": "Testet den gespeicherten API-Schlüssel mit dem ausgewählten Modell. HTTP 429 wird nach Guthaben-/Nutzungslimit und vorübergehendem Anfragelimit unterschieden."
         },
         {
           "name": "HomeAgentVoiceRouteCommands",

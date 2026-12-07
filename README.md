@@ -8,6 +8,12 @@ Es übernimmt das Routing, Mapping und die Verarbeitung deiner Alexa-Anfragen �
 
 ## ✨ Features
 
+- **Hausfragen: API zuerst, erklärter lokaler Rückfall und Symbole**
+  API-Fehler werden nach Rate-/Guthabenlimit und Zugriff unterschieden. Auch
+  Archiv-, lokale und Fehlerantworten erhalten eine Visualisierung. Der neue
+  API-Diagnoseknopf testet das konfigurierte Modell mit dem gespeicherten Schlüssel.
+  [Diagnose und Einrichtung](docs/Alexa_API_Fehlerdiagnose.md).
+
 - **Haustür und Wintergartentür über Shelly BLU**
   Geprüfter Import nach EDIT für EG Garderobe und EG Wintergarten, Kontaktaufzeichnung
   und lokale Archivfragen wie „Wann war die Tür im Wintergarten offen?“.

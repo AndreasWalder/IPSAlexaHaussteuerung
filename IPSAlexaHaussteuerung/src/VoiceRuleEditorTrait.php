@@ -1239,6 +1239,31 @@ trait IAHVoiceRuleEditorTrait
         return $result;
     }
 
+    /** Uses this instance's saved API key; only fixed diagnostic fields leave the request. */
+    public function GetHouseApiDiagnostic(): string
+    {
+        if(!function_exists('iah_rc_api_diagnostic'))require_once __DIR__.'/../resources/helpers/KIHouseController.php';
+        $config=$this->alexaReadOnlyHouseQueryConfig(null);
+        $questionId=bin2hex(random_bytes(12));
+        $event=['backend'=>'RoomsCatalog','questionId'=>$questionId];
+        $this->RecordKICostEvent(json_encode($event+['type'=>'start','model'=>$config['model']],JSON_THROW_ON_ERROR));
+        $result=iah_rc_api_diagnostic($config);
+        if(!empty($result['usage']))$this->RecordKICostEvent(json_encode($event+['type'=>'api','callId'=>'diagnostic',
+            'response'=>['model'=>$result['model'],'usage'=>$result['usage']]],JSON_THROW_ON_ERROR));
+        $this->RecordKICostEvent(json_encode($event+['type'=>'finish','success'=>(bool)$result['ok']],JSON_THROW_ON_ERROR));
+        unset($result['usage']);
+        IPS_LogMessage('Alexa','KIRoomsCatalog.api.diagnostic '.json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+        return json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    }
+
+    public function ShowHouseApiDiagnostic(): void
+    {
+        $result=json_decode($this->GetHouseApiDiagnostic(),true,512,JSON_THROW_ON_ERROR);
+        $message=$result['message'].' · HTTP '.(int)$result['httpStatus'].' · Modell '.$result['model'];
+        if(!empty($result['apiErrorCode']))$message.=' · Code '.$result['apiErrorCode'];
+        $this->UpdateFormField('HouseApiDiagnostic','caption',$message);
+    }
+
     private function alexaReadOnlyHouseQueryConfig(?array $scope): array
     {
         return [
@@ -1251,6 +1276,7 @@ trait IAHVoiceRuleEditorTrait
             'device_diagnostics'=>$this->ReadPropertyBoolean('KIFullDeviceDiagnosticsEnabled')
                 && strtolower($this->ReadPropertyString('LOG_LEVEL'))==='debug',
             'prefer_ai'=>$this->ReadPropertyBoolean('KIHousePreferAI'),
+            'api_first'=>$this->ReadPropertyBoolean('KIHousePreferAI'),
             'question_scope'=>$scope,
             'allow_writes'=>false,
         ];

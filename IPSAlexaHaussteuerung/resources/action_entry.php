@@ -2194,7 +2194,8 @@ function Execute($request = null)
                 default => '',
             };
             $homeKind = str_starts_with($answerSource, 'home_connect_') ? substr($answerSource, strlen('home_connect_')) : '';
-            $houseStatus = in_array($answerSource, ['house_status', 'shelly_status', 'device_status', 'ups'], true) || $tileResult;
+            $houseStatus = in_array($answerSource, ['house_status', 'shelly_status', 'device_status', 'ups'], true)
+                || $tileResult || ($displayTitle !== '' && $displayIcon !== '');
             if ($tileResult && !$tileShowStatus) $displayStatus='unknown';
             $hasFactRows=$readings !== [];
             if ($tileResult && $tileShowStatus && $tileLayout !== 'text'
@@ -2231,7 +2232,19 @@ function Execute($request = null)
                 default => '',
             };
             if ($title === '') {
-                return $response;
+                $title=$displayTitle!==''?$displayTitle:($status==='Fehler'?'Abfrage nicht verfügbar':'Hausabfrage');
+                $houseStatus=true;
+            }
+            if ($houseStatus && $displayIcon==='') {
+                $q=mb_strtolower($question,'UTF-8');
+                $displayIcon=match(true){
+                    str_contains($q,'tür')||str_contains($q,'tuer')=>'door',
+                    str_contains($q,'fenster')=>'window',
+                    str_contains($q,'licht')||str_contains($q,'lampe')=>'light',
+                    str_contains($q,'heiz')||str_contains($q,'temperatur')=>'temperature',
+                    str_contains($q,'energie')||str_contains($q,'photovoltaik')=>'energy',
+                    str_contains($q,'wetter')=>'weather',default=>'device',
+                };
             }
 
             $solar = $title === 'PV-Anlage';
@@ -3533,6 +3546,7 @@ function Execute($request = null)
                         'mode'=>'RoomsCatalog','helper'=>$iahUseModuleQuery
                             ? 'module_read_only' : 'kiHouseControllerScript'
                     ]);
+                    $homeAgentFailureAnswer='Die Hausabfrage konnte technisch nicht abgeschlossen werden. Bitte prüfe die Alexa-Diagnose in IP-Symcon.';
                     if ($iahUseModuleQuery || ($homeAgentBridge > 0 && function_exists('IPS_RunScriptWaitEx'))) {
                         try {
                             // Use the actual Alexa session envelope, not a shared
@@ -3599,6 +3613,7 @@ function Execute($request = null)
                                     'timeout_seconds' => (int) ($propsEarly['HomeAgentVoiceTimeoutSeconds'] ?? 6),
                                     'device_diagnostics' => (bool) ($propsEarly['KIFullDeviceDiagnosticsEnabled'] ?? false)
                                         && strtolower((string)($propsEarly['LOG_LEVEL'] ?? 'info')) === 'debug',
+                                    'api_first' => $iahReadOnlyQuery,
                                     'allow_writes' => !$iahReadOnlyQuery && empty($housePlan['scope']) && !$iahPossibleFollowup
                                         && strcasecmp((string)$intentName, 'HausUndIntent') !== 0
                                         && $homeAgentAllowCommands,
@@ -3669,8 +3684,16 @@ function Execute($request = null)
                                     (string)($homeAgentData['displayIcon'] ?? ''),
                                     (int)($homeAgentData['displayDeviceId'] ?? 0));
                             }
+                            // IAH_HOUSE_FAILURE_V1: speak the technical cause instead of blaming the wording.
+                            $failureKind=is_array($homeAgentData)?(string)($homeAgentData['errorKind']??''):'';
+                            $failureAnswer=is_array($homeAgentData)?($homeAgentData['failureAnswer']??null):null;
+                            if(in_array($failureKind,['api_quota','api_rate_limit','api_rate_or_quota','api_auth',
+                                'api_configuration','api_timeout','api_unavailable','api_model','api_invalid_answer','api_invalid_response','api_transport','backend_error'],true)
+                                && is_string($failureAnswer) && trim($failureAnswer)!=='' && mb_strlen($failureAnswer,'UTF-8')<=300)
+                                $homeAgentFailureAnswer=trim(strip_tags($failureAnswer));
                             if (isset($iahLastInteraction))
-                                $iahLastInteraction['detail']=is_array($homeAgentData) ? 'backend_unhandled' : 'invalid_backend_reply';
+                                $iahLastInteraction['detail']=$failureKind!==''?$failureKind
+                                    :(is_array($homeAgentData) ? 'backend_unhandled' : 'invalid_backend_reply');
                             $log('warn', 'KIVoice.fallback', [
                                 'durationSeconds' => $homeAgentElapsed,
                                 'reason' => (string) ($homeAgentData['error'] ?? 'Keine verwertbare Antwort')
@@ -3692,8 +3715,10 @@ function Execute($request = null)
                         'model'=>(string)($propsEarly['KIModelSelection']??'gpt-6-luna')]);
                     if ($homeAgentDedicatedIntent || $iahVoiceCategory === 'query') {
                         // Erkannte Fragen duerfen beim KI-Fehler keine Kachel ausloesen.
-                        return $kiAlexaKeepOpen('Bitte anders formulieren.', 'Fehler',
-                            $homeAgentSpokenQuestion, $iahVoiceHasScreen);
+                        return $kiAlexaKeepOpen($homeAgentFailureAnswer, 'Fehler',
+                            $homeAgentSpokenQuestion, $iahVoiceHasScreen, 'api_error',
+                            (array)($homeAgentData['displayRows']??[]),
+                            (string)($homeAgentData['displayTitle']??''),(string)($homeAgentData['displayIcon']??''));
                     }
                 }
             } elseif ($homeAgentDedicatedIntent || $iahVoiceCategory === 'query') {
@@ -3706,7 +3731,7 @@ function Execute($request = null)
         } elseif ($iahVoiceCategory === 'query') {
             // Statt still auf main_launch zurueckzufallen den Grund nennen.
             $log('warn', 'KIVoice.query_blocked', ['reason'=>(string)$iahKiGate['reason']]);
-            return $kiAlexaKeepOpen('Bitte anders formulieren.');
+            return $kiAlexaKeepOpen('Die Hausabfrage ist für diese Anfrage nicht verfügbar. Bitte prüfe die Alexa-Diagnose in IP-Symcon.', 'Fehler');
         }
         // Alexa/GetHaus kann einen IntentRequest mit komplett leeren Slots
         // liefern. Alexa hat dann keinen Wortlaut uebermittelt: weder die
