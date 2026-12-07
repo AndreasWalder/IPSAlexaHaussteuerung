@@ -3188,8 +3188,13 @@ class RoomsCatalogConfigurator extends IPSModule
         foreach (array_unique(array_merge(array_keys($prodRooms), array_keys($editRooms))) as $key) {
             $before = $prodRooms[$key] ?? null;
             $after = $editRooms[$key] ?? null;
-            if ($key === 'global' || ($before === null && !isset($after['domains']))
-                || ($after === null && !isset($before['domains']))) continue;
+            // Legacy catalogs may hold root dataSources alongside rooms.
+            // Technical sources are not room metadata and must never appear in the room diff.
+            $beforeIsRoom=is_array($before) && is_array($before['domains']??null);
+            $afterIsRoom=is_array($after) && is_array($after['domains']??null);
+            if ($key === 'global' || (!$beforeIsRoom && !$afterIsRoom)) continue;
+            if (!$beforeIsRoom) $before=null;
+            if (!$afterIsRoom) $after=null;
             $oldMeta = is_array($before) ? $before : [];
             $newMeta = is_array($after) ? $after : [];
             unset($oldMeta['domains'], $newMeta['domains']);
