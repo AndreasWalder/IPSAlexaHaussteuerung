@@ -8,6 +8,11 @@ Es übernimmt das Routing, Mapping und die Verarbeitung deiner Alexa-Anfragen �
 
 ## ✨ Features
 
+- **Haustür und Wintergartentür über Shelly BLU**
+  Geprüfter Import nach EDIT für EG Garderobe und EG Wintergarten, Kontaktaufzeichnung
+  und lokale Archivfragen wie „Wann war die Tür im Wintergarten offen?“.
+  [Einrichtung](docs/Shelly_Tuerkontakte_Alexa.md).
+
 - **USV über USB – IPSUSV**
   APC Easy UPS am Windows-Server mit Ladezustand, Restlaufzeit und Auslastung
   über die Haussteuerung abfragen. Die Verknüpfung erfolgt im RoomsCatalog-

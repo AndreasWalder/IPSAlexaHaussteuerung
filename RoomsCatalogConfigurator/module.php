@@ -25,6 +25,7 @@ require_once __DIR__ . '/libs/HouseholdEditorTrait.php';
 require_once __DIR__ . '/libs/WeatherStationEditorTrait.php';
 require_once __DIR__ . '/libs/XSenseEditorTrait.php';
 require_once __DIR__ . '/libs/UpsDataSourceTrait.php';
+require_once __DIR__ . '/libs/ShellyDoorContactsTrait.php';
 require_once dirname(__DIR__) . '/IPSAlexaHaussteuerung/src/VoiceRuleLiteralReader.php';
 require_once __DIR__ . '/../IPSAlexaHaussteuerung/src/VoiceRulePreviewForm.php';
 
@@ -123,6 +124,7 @@ class RoomsCatalogConfigurator extends IPSModule
     use RCCWeatherStationEditorTrait;
     use RCCXSenseEditorTrait;
     use RCCUpsDataSourceTrait;
+    use RCCShellyDoorContactsTrait;
     // V3.4.4: Typen, editierbare Eigenschaften und Rollen nur noch zentral
     // in libs/DeviceTypeRegistry.php pflegen, nicht in diesem Formular.
 
@@ -6579,6 +6581,10 @@ class RoomsCatalogConfigurator extends IPSModule
                         ]],
                         ['type'=>'Button','caption'=>'KNOTENPUNKT DURCHSUCHEN UND GERAETE VORSCHLAGEN',
                             'onClick'=>'RCC_ScanNewDevices($id);'],
+                        ['type'=>'Button','caption'=>'HAUSTÜR + WINTERGARTENTÜR NACH EDIT',
+                            'onClick'=>'RCC_ImportShellyDoorContactsToEdit($id);'],
+                        ['type'=>'Label','caption'=>'Haustür in EG Garderobe und Wintergartentür in EG Wintergarten hinzufügen. '
+                            .'Die beiden Kontaktvariablen werden im konfigurierten Archiv aufgezeichnet.'],
                         ['type'=>'Button','caption'=>'ALLE SHELLY-GERAETE + TEMPERATUREN NACH EDIT ANLEGEN',
                             'onClick'=>'RCC_AddShellyDevicesToEdit($id);'],
                         ['type'=>'Label','name'=>'DiscoveryAIReport',
