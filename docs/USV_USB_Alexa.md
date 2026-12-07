@@ -27,6 +27,23 @@ noch keine Daten.
 
 Die USV wird als `dataSources.ups_<InstanzID>` im bestehenden Katalog gespeichert. Es werden ausschließlich bekannte Variablen direkt unter der ausgewählten IPSUSV-Instanz übernommen. Erneute Importe erhalten deaktivierte Messwerte und eine deaktivierte KI-Freigabe.
 
+## Fehler „EDIT ist kein statischer Array-Katalog“
+
+In älteren Modulversionen wurden fünfstellige IP-Symcon-IDs beim USV-Import
+und bei der Bearbeitung im USV-Zahnrad-Dialog in PHP-Rechenausdrücke umgewandelt.
+Damit war der Katalog zwar weiterhin als PHP ausführbar, wurde jedoch
+aus Sicherheitsgründen von **EDIT NACH PROD ÜBERNEHMEN** abgelehnt.
+
+Die USV-Import- und Editor-Funktionen speichern den Katalog jetzt als
+**verifiziertes, statisches PHP-Array**. Bereits betroffene EDIT-Skripte
+müssen nach der Modulaktualisierung **einmalig** über
+**EDIT/PROD PROBLEME BEHEBEN → EDIT ALS STATISCHES ARRAY REPARIEREN (BACKUP)**
+bereinigt werden. Dabei bleibt PROD unverändert und der alte EDIT-Quelltext
+wird vorher gesichert. Anschließend wie gewohnt
+**EDIT NACH PROD ÜBERNEHMEN** verwenden. **Die USV nicht vorher neu
+scannen oder neu importieren**, sofern die 20 Messwerte bereits im EDIT
+angezeigt werden.
+
 ## Abfragen im Haussteuerung-Skill
 
 | Frage | Ausgabe |
