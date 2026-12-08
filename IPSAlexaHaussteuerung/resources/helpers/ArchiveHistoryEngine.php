@@ -149,13 +149,31 @@ function iah_archive_safe_latest_answer(array $result): ?array
     $partial=!empty($result['partial']);
     $at=(new DateTimeImmutable('@'.(int)$event['timestamp']))->setTimezone(new DateTimeZone('Europe/Vienna'));
     $name=(string)($event['name']??'Gerät');
-    $answer=($partial?'Im bisher ausgewerteten Archiv':'Im Archiv').' wurde für '.$name
-        .' am '.$at->format('d.m.Y').' um '.$at->format('H:i:s').' Uhr '
-        .(($result['operation']??'')==='last_change'?'die letzte Wertänderung':'der letzte aktive Zustand').' gefunden.';
+    $property=(string)($result['property']??'');
+    $when='am '.$at->format('d.m.Y').' um '.$at->format('H:i:s').' Uhr';
+    if(($result['operation']??'')==='last_change'){
+        $answer='Die letzte protokollierte Wertänderung bei '.$name.' war '.$when.'.';
+    }else{
+        $answer=match($property){
+            'open'=>$name.' wurde zuletzt '.$when.' als offen protokolliert.',
+            'motion'=>'Bei '.$name.' wurde zuletzt '.$when.' Bewegung erkannt.',
+            'power'=>$name.' wurde zuletzt '.$when.' als eingeschaltet protokolliert.',
+            default=>'Der letzte protokollierte aktive Zustand bei '.$name.' war '.$when.'.'
+        };
+    }
+    $rows=[];
+    foreach((array)($result['devices']??[]) as $device){
+        if(!is_array($device))continue;
+        $eventAt=(int)($device['events'][0]['timestamp']??0);
+        if($eventAt<=0)continue;
+        $date=(new DateTimeImmutable('@'.$eventAt))->setTimezone(new DateTimeZone('Europe/Vienna'));
+        $rows[]=['label'=>(string)($device['name']??'Gerät'),'value'=>$date->format('d.m.Y H:i:s')];
+    }
+    if(count($rows)>1)$answer='Unter den ausgewerteten Geräten: '.$answer;
     if($partial)$answer.=' Die Auswertung ist unvollständig.';
     return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data',
         'dataStatus'=>$partial?'partial':'read_completed',
-        'displayTitle'=>'Archiv','displayRows'=>[['label'=>$name,'value'=>$at->format('d.m.Y H:i:s')]],
+        'displayTitle'=>'Archiv','displayRows'=>$rows?:[['label'=>$name,'value'=>$at->format('d.m.Y H:i:s')]],
         'historyDiagnostics'=>['timestamp'=>(int)$event['timestamp'],'partial'=>$partial]];
 }
 

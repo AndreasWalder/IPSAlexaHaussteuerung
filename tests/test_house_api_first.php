@@ -112,4 +112,9 @@ ck345($count==='19 von 26 Jalousien sind offen. Bei 1 ist der Zustand unbekannt.
 $archive=iah_archive_safe_latest_answer(['ok'=>true,'operation'=>'last_active','partial'=>true,
     'mostRecent'=>['name'=>'Testkontakt','timestamp'=>1700*1000*1000]]);
 ck345($archive['dataStatus']==='partial' && str_contains($archive['answer'],'unvollständig'),'Partial archive is never presented as complete');
-echo "PASS: verified count wording and partial archive fallback.\n";
+$report=['handled'=>true,'answerSource'=>'ups','answer'=>'Netzbetrieb. Akku 100 Prozent.',
+    'displayRows'=>[['label'=>'Akku','value'=>'100 %']],'dataStatus'=>'read_completed'];
+$silent=iah_rc_api_fallback($report,['errorKind'=>'api_timeout','failureAnswer'=>'Die KI-Abfrage hat zu lange gedauert.']);
+ck345($silent['answer']===$report['answer'] && $silent['displayRows']===$report['displayRows']
+    && $silent['apiFailure']['errorKind']==='api_timeout','Completed reports keep technical diagnostics out of speech and visual facts');
+echo "PASS: verified count wording, partial archive fallback and silent complete reports.\n";

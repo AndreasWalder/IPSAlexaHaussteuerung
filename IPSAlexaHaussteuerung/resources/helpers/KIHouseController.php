@@ -1194,6 +1194,20 @@ function iah_rc_generic_device_status(array $catalog,string $spoken,int $archive
             if($len===$best)$matches[(string)$dev['id']]=$dev;
         }
     }
+    if($matches===[]){
+        // Use the existing household name recognizer only for read-only status reports.
+        // Never reuse an approximate match as an actuator selection.
+        $candidates=[];
+        foreach(iah_rc_scope_devices(iah_rc_index_catalog($catalog),$scope) as $candidate){
+            if(empty($candidate['typed'])||empty($candidate['reads']))continue;
+            $candidate['aliases']=$candidate['synonyms']??[];
+            $candidates[]=$candidate;
+        }
+        foreach(IAHHomeConnect::select($candidates,$q) as $candidate)
+            $matches[(string)$candidate['id']]=$candidate;
+        if($matches!==[])iah_rc_log('device.name_match',['source'=>'read_only_status','count'=>count($matches),
+            'approximate'=>!empty(reset($matches)['approximate'])]);
+    }
     if(count($matches)!==1)return null;
     $dev=reset($matches);$props=(array)(iah_rc_state($dev)['properties']??[]);
     $facts=[];$rows=[];
@@ -2270,11 +2284,17 @@ function iah_rc_voice_engine(
                     $result=array_intersect_key($localAnswer,array_flip(['handled','answer','displayRows','displayTitle','displayIcon','error']));
                     $result['ok']=!empty($localAnswer['handled']);
                     $readDetails[]=['tool'=>'read_house_answer','result'=>$result];
-                    $readSucceeded=$readSucceeded||$result['ok'];
+                    $readSucceeded=$readSucceeded||($result['ok'] && !in_array($localAnswer['dataStatus']??'',['no_data','unverified','failed','clarification'],true));
                     iah_rc_log('tool',['name'=>$name,'ok'=>$result['ok'],
                         'reason'=>$result['error']??null,'source'=>$localAnswer['answerSource']??null,
                         'historyDiagnostics'=>$localAnswer['historyDiagnostics']??null,
                         'remainingMs'=>(int)max(0,($deadline-microtime(true))*1000)]);
+                    if($apiFirst && count($calls)===1 && $result['ok']
+                        && ($localAnswer['answerSource']??'')==='ups' && empty($localAnswer['displayRows'])){
+                        // An explicit provider error is more accurate than a new model guess.
+                        $localAnswer['dataStatus']='no_data';
+                        return $costFinish($localAnswer);
+                    }
                     if($apiFirst && count($calls)===1 && iah_rc_status_report($localAnswer)){
                         iah_rc_log('report.complete',['source'=>$localAnswer['answerSource'],'rows'=>count($localAnswer['displayRows'])]);
                         return $costFinish($localAnswer);

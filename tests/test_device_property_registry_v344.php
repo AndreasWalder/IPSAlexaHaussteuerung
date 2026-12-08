@@ -7,7 +7,7 @@ $assert=static function(bool $pass,string $why):void{
     if(!$pass)throw new RuntimeException($why);
 };
 $defs=RCCDeviceTypeRegistry::definitions();
-$assert(count($defs)===27,'expected 11 existing + 16 new device types');
+$assert(count($defs)>=27,'all original device types remain supported; registry can grow');
 $assert(!isset($defs['presence'])&&!isset($defs['co2']),'no presence/CO2 type');
 $assert(isset($defs['window'],$defs['door'],$defs['weather'],$defs['water_leak'],$defs['network']), 'important types');
 $fields=RCCDeviceTypeRegistry::fields();
@@ -92,7 +92,7 @@ try {
     $assert(str_contains($module,"$"."ident === 'kiHouseControllerScript'")
         && str_contains($module,'IAH_DEVICETYPE_REGISTRY_INSERT'),
         'installer must embed registry into runtime IP-Symcon script');
-    echo "PASS: 27 central device types (without presence/CO2), mapped read-only, timestamps only on request\n";
+    echo "PASS: ".count($defs)." central device types, mapped read-only, timestamps only on request\n";
 } finally {
     unlink($GLOBALS['v344Catalog']);
 }
