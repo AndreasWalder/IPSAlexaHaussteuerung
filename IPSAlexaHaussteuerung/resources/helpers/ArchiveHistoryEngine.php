@@ -115,6 +115,11 @@ function iah_archive_safe_value(mixed $value): mixed
 
 function iah_archive_activity_state(mixed $value,array $dev,string $property): ?bool
 {
+    if(in_array($dev['type']??'',['door','window'],true) && in_array($property,['open','status'],true)
+        && class_exists('IAHSecurityQuery')){
+        $id=(int)($dev['reads'][$property]??0);
+        if($id>0)return IAHSecurityQuery::windowState($value,$dev,$id,$property);
+    }
     if ($property!=='motion' && !in_array($property,['power','open','online','alarm','waterLeak','armed'],true))
         return null;
     if (is_bool($value))return $value;
@@ -133,6 +138,25 @@ function iah_archive_activity_state(mixed $value,array $dev,string $property): ?
 function iah_archive_matches_active(mixed $value,array $dev,string $property): bool
 {
     return iah_archive_activity_state($value,$dev,$property)===true;
+}
+
+/** Render only recorded archive facts after an API wording failure. */
+function iah_archive_safe_latest_answer(array $result): ?array
+{
+    if(empty($result['ok']) || !in_array($result['operation']??'',['last_active','last_change'],true))return null;
+    $event=$result['mostRecent']??null;
+    if(!is_array($event)||empty($event['timestamp']))return null;
+    $partial=!empty($result['partial']);
+    $at=(new DateTimeImmutable('@'.(int)$event['timestamp']))->setTimezone(new DateTimeZone('Europe/Vienna'));
+    $name=(string)($event['name']??'Gerät');
+    $answer=($partial?'Im bisher ausgewerteten Archiv':'Im Archiv').' wurde für '.$name
+        .' am '.$at->format('d.m.Y').' um '.$at->format('H:i:s').' Uhr '
+        .(($result['operation']??'')==='last_change'?'die letzte Wertänderung':'der letzte aktive Zustand').' gefunden.';
+    if($partial)$answer.=' Die Auswertung ist unvollständig.';
+    return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data',
+        'dataStatus'=>$partial?'partial':'read_completed',
+        'displayTitle'=>'Archiv','displayRows'=>[['label'=>$name,'value'=>$at->format('d.m.Y H:i:s')]],
+        'historyDiagnostics'=>['timestamp'=>(int)$event['timestamp'],'partial'=>$partial]];
 }
 
 /** Find the latest logged ON feedback across all eligible lights, not just the first 30. */
@@ -274,19 +298,36 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
     if ($property==='') {
         if (preg_match('/temperatur|frost|kalt|warm/ui',$spoken))$property='temperature';
         elseif (preg_match('/licht|lampe|beleuchtung/ui',$spoken))$property='power';
-        elseif (preg_match('/fenster/ui',$spoken))$property='open';
+        elseif (preg_match('/fenster|tür|tuer/ui',$spoken))$property='open';
     }
     $found=iah_rc_find($devices,$filters);
+    $candidateCount=count($found);
+    $resolveRole=static function(array $device)use($property):string{
+        if($property==='activity')return ($device['type']??'')==='motion'?'motion':'power';
+        if($property==='open' && in_array($device['type']??'',['door','window'],true)
+            && empty($device['reads']['open']) && !empty($device['reads']['status']))return 'status';
+        if($property!=='')return $property;
+        if(($device['type']??'')==='motion')return 'motion';
+        $roles=array_diff(array_keys((array)($device['reads']??[])),['action','control','commandValue','targetPosition','targetTemperature']);
+        return count($roles)===1?(string)reset($roles):'';
+    };
     // Filter actual archived read roles BEFORE deciding whether a question is too broad.
     $roles=[];$notArchived=[];
     foreach ($found as $key=>$device) {
-        $role=$property==='activity'?(($device['type']??'')==='motion'?'motion':'power'):$property;
-        if ($role==='') continue;
+        $role=$resolveRole($device);
+        if ($role==='') {
+            $notArchived[]=['name'=>$device['name'],'reason'=>'property_ambiguous_or_command'];
+            unset($found[$key]);continue;
+        }
         $id=(int)($device['reads'][$role]??0);
         if ($id<=0&&$role==='motion') $id=iah_archive_discover_source((int)($device['archiveSourceId']??0),$role,$inventory);
         if ($id<=0&&$role==='state')$id=(int)($device['read']??0);
         if ($id<=0&&$role==='status'&&($device['type']??'')==='motion')$id=(int)($device['reads']['motion']??0);
-        if ($id<=0||isset($roles[$id])) {unset($found[$key]);continue;}
+        if ($id<=0) {
+            $notArchived[]=['name'=>$device['name'],'reason'=>'feedback_role_missing'];
+            unset($found[$key]);continue;
+        }
+        if(isset($roles[$id])){unset($found[$key]);continue;}
         $roles[$id]=true;
         if (!isset($inventory[$id])) {
             $notArchived[]=['name'=>$device['name'],'reason'=>'no_archived_feedback'];
@@ -294,7 +335,7 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
         }
     }
     if ($found===[] && $filters!==[])
-        return ['ok'=>true,'matchedDevices'=>0,'foundHistory'=>0,
+        return ['ok'=>true,'candidateDevices'=>$candidateCount,'matchedDevices'=>0,'foundHistory'=>0,
             'missing'=>$notArchived,'partial'=>$notArchived!==[],
             'message'=>$notArchived!==[]?'Für passende freigegebene Geräte fehlt die Archivaufzeichnung.':'Kein entsprechend für KI-Lesezugriff freigegebenes Gerät im RoomsCatalog gefunden.'];
     if (count($found)>30 && $property==='' && empty($filters['name']) && empty($filters['deviceKey'])
@@ -309,12 +350,7 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
         if (microtime(true)-$started>2.0) {
             $partial=true;break;
         }
-        $role=$property==='activity'?(($dev['type']??'')==='motion'?'motion':'power'):$property;
-        if ($role==='') {
-            if (($dev['type']??'')==='motion')$role='motion';
-            elseif (count((array)($dev['reads']??[]))===1)
-                $role=(string)array_key_first($dev['reads']);
-        }
+        $role=$resolveRole($dev);
         if ($role==='' || in_array($role,['action','control','commandValue'],true)) {
             $missing[]=['name'=>$dev['name'],'reason'=>'property_ambiguous_or_command'];
             continue;
@@ -416,20 +452,20 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
             }
             $rows[]=$entry;
         } catch(Throwable $err) {
-            $missing[]=['name'=>$dev['name'],'reason'=>'archive_read_failed'];
+            $partial=true;$missing[]=['name'=>$dev['name'],'reason'=>'archive_read_failed','errorType'=>get_class($err)];
         }
     }
     // No IPS IDs or raw token-like strings are transmitted to OpenAI.
     return ['ok'=>true,'archiveConfigured'=>true,'operation'=>$op,
         'property'=>$property,'period'=>$period,
-        'matchedDevices'=>count($found),'queriedVariables'=>$searched,
+        'candidateDevices'=>$candidateCount,'matchedDevices'=>count($found),'queriedVariables'=>$searched,
         'shown'=>count($rows),'foundHistory'=>count(array_filter($rows,
             static fn(array $r):bool=>!empty($r['events']) || !empty($r['dailyAggregates'])
                 || array_key_exists('count',$r))),
         'mostRecent'=>$mostRecent,
-        'partial'=>$partial || count($found)>$maxDevices,
+        'partial'=>$partial || $searched<count($found) || $missing!==[],
         'devices'=>array_slice($rows,0,$maxDevices),
-        'missing'=>array_slice($missing,0,15),
+        'missingCount'=>count($missing),'missing'=>array_slice($missing,0,15),
         'note'=>'Archiv protokolliert WERTAENDERUNGEN, nicht jede Bewegungsaktualisierung. '
             .'Bewegung erkannt nur aus explizitem aktivem Ereignis, nicht aus letzter Aenderung.'];
 }

@@ -65,4 +65,7 @@ t(str_contains($module,'resources/helpers/VoiceIntentRouter.php'),'router instal
 $entry=file_get_contents(dirname(__DIR__).'/IPSAlexaHaussteuerung/resources/action_entry.php');
 t(str_contains($entry,'$iahVoiceDecision')&&str_contains($entry,'$iahVoiceNavKey'),'classification used before existing UI');
 t(str_contains($entry,"'ui_context_domain' => " . '$iahVoiceContextDomain'),'context passed to KI');
+iah_vir_execute(['op'=>'classify','deviceId'=>'example-echo-device-A','requestType'=>'Alexa.Presentation.APL.UserEvent',
+    'aplArgs'=>['GetHaus','licht'],'text'=>'alter Sprachtext','storeTranscript'=>true],$data,$now);
+t($data['last']['transcript']==='' && $data['last']['chars']===0,'APL cannot inherit a voice transcript');
 echo "PASS: classic tiles, APL navigation, query/action separation, safe transcript, screen context, expiry and isolation\n";

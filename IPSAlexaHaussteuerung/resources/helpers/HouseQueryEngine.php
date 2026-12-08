@@ -472,12 +472,34 @@ function iah_ai_safe_voice_answer(array $result, int $maxWords = 20): ?string
     $labels=RCCDeviceTypeRegistry::propertyCaptions();
     $label=(string)($labels[$property]??($property==='activity'?'Schaltstatus':
         ($property==='closure'?'Offen-/Geschlossenstatus':'Istwert')));
+    $operation=(string)($result['operation']??'list');
+    $filters=(array)($result['filtersUsed']??[]);
+    $coverage=(array)($result['closureCoverage']??$result['statusCoverage']??[]);
+    if ($operation==='count' && ($result['groupBy']??'device')==='device'
+        && in_array($property,['closure','open','activity'],true) && $coverage!==[]) {
+        $unknown=(int)($coverage['unknown']??0);
+        $total=(int)($coverage['devices']??$result['matchedDevices']??0);
+        $state=(string)($filters['value']??'');
+        if($property==='activity')$state=match($filters['condition']??''){
+            'active'=>'eingeschaltet','inactive'=>'ausgeschaltet',default=>match($state){'an'=>'eingeschaltet','aus'=>'ausgeschaltet',default=>''}};
+        $noun=match($filters['type']??''){
+            'blind'=>'Jalousien','window'=>'Fenster','door'=>'Türen','light','dimmer'=>'Lichter',
+            'switch'=>'Schalter','fan'=>'Lüfter',default=>'Geräte'};
+        if(($filters['domain']??'')==='licht'&&$noun==='Geräte')$noun='Lichter';
+        if($total===0)return 'Ich finde dazu keine freigegebenen Geräte.';
+        if($withProperty===0)return 'Für die '.$total.' passenden '.$noun.' fehlt eine lesbare Statusrückmeldung.';
+        if(in_array($state,['offen','geschlossen','eingeschaltet','ausgeschaltet'],true)
+            && in_array($filters['condition']??'',['eq','active','inactive'],true)){
+            $answer=$found.' von '.$total.' '.$noun.' sind '.$state.'.';
+            if($unknown>0)$answer.=' Bei '.$unknown.' ist der Zustand unbekannt.';
+            return $answer;
+        }
+    }
     if ($found===0) {
         return $withProperty===0
             ? 'Ich finde dazu im RoomsCatalog derzeit keine lesbaren Istwerte.'
             : 'Ich finde mit diesen Bedingungen keinen passenden bestätigten Istzustand.';
     }
-    $operation=(string)($result['operation']??'list');
     $value=(float)($result['best']['value']??0.0);
     $valueText=rtrim(rtrim(number_format($value,2,',',''),'0'),',');
     $unit=match($property) {

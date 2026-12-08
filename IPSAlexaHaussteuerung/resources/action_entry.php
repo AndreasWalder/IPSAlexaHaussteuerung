@@ -2972,10 +2972,13 @@ function Execute($request = null)
         // empty while the action ID still contains the spoken command.
         // Include this already parsed ID only as a matching candidate;
         // no script/variable IDs are ever taken from an Alexa slot.
-        if (!$iahDedicatedSearchIntent && $iahVoiceSpoken==='' && !empty($rawSlots)
+        if (!$iahVoiceIsAplEvent && !$iahDedicatedSearchIntent && $iahVoiceSpoken==='' && !empty($rawSlots)
             && is_array($rawSlots) && isset($rawSlotsToText)
             && is_callable($rawSlotsToText)) {
             $iahVoiceSpoken=trim((string)$rawSlotsToText($rawSlots));
+        }
+        if($iahVoiceIsAplEvent || !empty($APL['args'])) {
+            $iahVoiceSpoken='';
         }
         if (!$IS_LAUNCH && in_array($iahVoiceRequestType, ['IntentRequest', 'Alexa.Presentation.APL.UserEvent'], true)) {
             $iahLastInteraction = [
@@ -3669,13 +3672,18 @@ function Execute($request = null)
                                 // IAH_LAST_ALEXA_ANSWER_SOURCE_END
                                 $log('info', 'KIVoice.answer', ['durationSeconds' => $homeAgentElapsed,
                                     'source' => $homeAgentData['answerSource'] ?? (!empty($homeAgentData['localHouseQuery']) ? 'local' : 'ai'),
+                                    'dataStatus'=>$homeAgentData['dataStatus']??'unknown',
+                                    'apiFailure'=>$homeAgentData['apiFailure']??null,
+                                    'contextEligible'=>!empty($homeAgentData['contextEligible']),
                                     'words' => count(preg_split('/\s+/u', $homeAgentAnswer, -1, PREG_SPLIT_NO_EMPTY) ?: [])]);
                                 $iahVoiceRouter(['op'=>'outcome','deviceId'=>$iahVoiceDeviceId,
-                                    'backend'=>$kiVoiceMode,'success'=>true,
+                                    'backend'=>$kiVoiceMode,'success'=>!in_array($homeAgentData['dataStatus']??'',['unverified','failed','partial','clarification'],true)
+                                        && !$iahAwaitingLocation && !$iahAwaitingDevice,
                                     'durationMs'=>(int)round($homeAgentElapsed*1000),
                                     'model'=>(string)($propsEarly['KIModelSelection']??'gpt-6-luna')]);
                                 return $kiAlexaKeepOpen($homeAgentAnswer,
-                                    $iahAwaitingLocation || $iahAwaitingDevice ? 'Rückfrage' : 'Beantwortet',
+                                    $iahAwaitingLocation || $iahAwaitingDevice ? 'Rückfrage' :
+                                        (in_array($homeAgentData['dataStatus']??'',['partial','unverified','failed'],true)?'Hinweis':'Beantwortet'),
                                     $houseQuestion,
                                     $iahVoiceHasScreen,
                                     (string)($homeAgentData['answerSource'] ?? ''),
@@ -3758,6 +3766,13 @@ function Execute($request = null)
             && gr_norm_text($iahVoiceSpoken) === 'frage') {
             $log('info', 'KIVoice.prompt_question', ['reason'=>'question_carrier_without_text']);
             return $kiAlexaKeepOpen('Welche Hausfrage möchtest du stellen?');
+        }
+        // Ambiguous single-word inputs may not silently become actuator commands.
+        if (strcasecmp((string)$intentName,'GetHaus')===0 && !$IS_LAUNCH && !$IS_BACK && !$wantsExit
+            && empty($APL['args']) && !$iahVoiceIsAplEvent && $iahVoiceCategory==='passthrough'
+            && preg_match('/^(?:komplett|zu|auf|an|aus|ein|schliessen|oeffnen|dimmen)$/D',gr_norm_text($iahVoiceSpoken))) {
+            $log('warn','KIVoice.ambiguous_single_word',['reason'=>'target_missing']);
+            return $kiAlexaKeepOpen('Welches Gerät meinst du?');
         }
         // HOME_AGENT_VOICE_HOOK_END
 

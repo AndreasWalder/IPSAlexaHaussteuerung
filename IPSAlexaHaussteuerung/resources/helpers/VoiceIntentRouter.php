@@ -237,14 +237,15 @@ function iah_vir_execute(array $input,array &$data,int $now): array
             $safeAplArgs[]=$value!=='' && preg_match('/^[a-z0-9_-]{1,50}$/D',$value)===1
                 ? $value : 'other';
         }
+        $isApl=!empty($decision['apl']);
         $diagnostic=[
             'at'=>date('c',$now),'deviceHash'=>$deviceHash,
             'category'=>$kind,'reason'=>(string)$decision['reason'],
             'route'=>(string)$decision['route'],
             'intent'=>substr(preg_replace('/[^a-zA-Z0-9_-]/','',(string)($input['intent']??''))??'',0,70),
             'requestType'=>substr(preg_replace('/[^a-zA-Z0-9_.-]/','',(string)($input['requestType']??''))??'',0,80),
-            'chars'=>mb_strlen((string)($input['text']??''),'UTF-8'),
-            'transcript'=>!empty($input['storeTranscript']) ? iah_vir_transcript((string)($input['text']??'')) : '',
+            'chars'=>$isApl?0:mb_strlen((string)($input['text']??''),'UTF-8'),
+            'transcript'=>!$isApl&&!empty($input['storeTranscript']) ? iah_vir_transcript((string)($input['text']??'')) : '',
             'screen'=>(bool)($input['screen']??false),
             'viewportMode'=>substr(preg_replace('/[^a-zA-Z]/','',(string)($input['viewportMode']??''))??'',0,16),
             'viewportShape'=>substr(preg_replace('/[^a-zA-Z]/','',(string)($input['viewportShape']??''))??'',0,16),

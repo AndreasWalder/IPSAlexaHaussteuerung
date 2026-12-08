@@ -765,7 +765,7 @@ function iah_rc_chat_payload(string $model,array $messages,array $tools,int $rou
     bool $preferRead=false, bool $finalAnswer=false, string $preferredReadTool='get_states'): array
 {
     $toolChoice=$round===0
-        ? ($preferRead ? ['type'=>'function','function'=>['name'=>$preferredReadTool]] : 'required')
+        ? ($preferRead && $preferredReadTool!=='dynamic_read' ? ['type'=>'function','function'=>['name'=>$preferredReadTool]] : 'required')
         : ($finalAnswer ? 'none' : 'auto');
     $payload=['model'=>$model,'messages'=>$messages,'tools'=>$tools,
         'tool_choice'=>$toolChoice,'max_completion_tokens'=>200];
@@ -1451,6 +1451,11 @@ function iah_rc_football_answer(string $text): ?array
 /** API first for configured Alexa questions; local fallback stays read-only and explains the failure. */
 function iah_rc_voice(string $text,array $cfg,?array $previewCatalog=null,?callable $http=null): array
 {
+    // Conservative correction for an unambiguous read-only ASR prefix collision.
+    if (empty($cfg['allow_writes']) && preg_match('/^wer\s+(?:war|waren)\s+.*\b(?:zuletzt|zum schluss)\b.*\b(?:offen|geöffnet|auf)\b/iu',$text)) {
+        $text=preg_replace('/^wer\b/iu','wann',$text,1)??$text;
+        iah_rc_log('speech.normalized',['reason'=>'who_when_open_state','readOnly'=>true]);
+    }
     $apiFirst=(bool)($cfg['api_first']??$cfg['tile_display']??false);
     // Existing command authorization is handled by the original engine; never replay a write.
     if(!$apiFirst || !empty($cfg['allow_writes']))
@@ -1585,10 +1590,23 @@ function iah_rc_voice_engine(
             iah_rc_log('cost.warning',['stage'=>$type,'reason'=>'Statistikfehler']);
         }
     };
-    $readDetails=[];$readSucceeded=false;$wrote=false;$pvOverview=null;$lastReadResult=null;$lastReadArgs=[];
-    $costFinish=static function (array $result) use($costReport,$preview,&$readDetails,&$readSucceeded,&$wrote,&$costStarted,&$pvOverview,&$lastReadResult,&$lastReadArgs):array {
+    $readDetails=[];$readSucceeded=false;$wrote=false;$pvOverview=null;$lastReadResult=null;$lastReadArgs=[];$lastArchiveResult=null;$apiRounds=0;
+    $costFinish=static function (array $result) use($costReport,$preview,&$readDetails,&$readSucceeded,&$wrote,&$costStarted,&$pvOverview,&$lastReadResult,&$lastReadArgs,&$lastArchiveResult,&$apiRounds):array {
         if($costStarted)$costReport('finish',['success'=>(bool)($result['handled']??false)]);
         if($preview)$result['readQueries']=$readDetails;
+        if(!isset($result['dataStatus'])) {
+            $result['dataStatus']=!empty($result['awaitingLocation'])||!empty($result['awaitingDevice'])?'clarification':
+                (empty($result['handled'])?'failed':
+                    (!empty($lastArchiveResult['partial'])||!empty($result['historyDiagnostics']['partial'])?'partial':
+                        ($readSucceeded||$readDetails!==[]?'read_completed':'unverified')));
+        }
+        if(!$preview)iah_rc_log('outcome',[
+            'handled'=>(bool)($result['handled']??false),'dataStatus'=>$result['dataStatus'],
+            'answerSource'=>$result['answerSource']??'unknown','apiRounds'=>$apiRounds,
+            'readSucceeded'=>$readSucceeded,'contextEligible'=>!empty($result['contextEligible']),
+            'apiFailure'=>$result['apiFailure']??null,'historyDiagnostics'=>$result['historyDiagnostics']??null,
+            'displayRows'=>count((array)($result['displayRows']??[]))
+        ]);
         if($readSucceeded&&!$wrote&&!empty($result['handled']))$result['contextEligible']=true;
         if ($pvOverview!==null && !$wrote && !empty($result['handled']) && empty($result['awaitingLocation'])) {
             $result['energyOverview']=$pvOverview['energyOverview'];
@@ -1605,7 +1623,7 @@ function iah_rc_voice_engine(
     if(isset($cfg['_deadline']))$deadline=min($deadline,(float)$cfg['_deadline']);
     $archiveId=(int)($cfg['archive_control_id']??0);
     $wantsArchive=$archiveId>0 && (bool)preg_match(
-        '/\b(wann|zuletzt|letzte[rsn]?|wie oft|wie haeufig|wie häufig|verlauf|historie|ereignisse|gestern|pro tag|in den letzten|vorletzte)\b/ui',$text);
+        '/\b(wann|zuletzt|letzte[rsn]?|wie oft|wie haeufig|wie häufig|wie lange|seit wann|verlauf|historie|ereignisse|gestern|vorgestern|pro tag|in den letzten|vorletzte)\b/ui',$text);
     $scope=is_array($cfg['question_scope']??null)?$cfg['question_scope']:null;
     // Keep Alexa summaries long enough to finish a sentence and include their key values.
     $maxWords=max(28,min(45,(int)($cfg['max_words']??32)));
@@ -1902,8 +1920,15 @@ function iah_rc_voice_engine(
         if($key==='')return $costFinish(IAHHouseQueryFailure::result(new RuntimeException('KI-Konfiguration unvollständig')));
         $costStarted=true;
         $costReport('start',['model'=>(string)($cfg['model']??'gpt-4.1-mini')]);
-        $historyDevices=$wantsArchive?IAHSystemHistory::devices($catalog):[];
-        $devices=iah_rc_scope_devices(array_replace(iah_rc_index_catalog($catalog,$wantsArchive),$historyDevices),$scope);
+        // Stable live inventory; keep archive-only sources separate from live feedback.
+        $liveIndex=iah_rc_index_catalog($catalog);
+        $historyIndex=$archiveId>0?array_replace(iah_rc_index_catalog($catalog,true),IAHSystemHistory::devices($catalog)):$liveIndex;
+        $devices=iah_rc_scope_devices($liveIndex,$scope);
+        $archiveDevices=iah_rc_scope_devices($historyIndex,$scope);
+        iah_rc_log('catalog.coverage',['liveTotal'=>count($liveIndex),'archiveTotal'=>count($historyIndex),
+            'liveScoped'=>count($devices),'archiveScoped'=>count($archiveDevices),
+            'archiveConfigured'=>$archiveId>0,'archiveRequested'=>$wantsArchive,
+            'scopeType'=>$scope['type']??'all']);
         $energySources=$scope===null?iah_energy_catalog_sources($catalog):[];
         if($preview){
             foreach($devices as &$device){
@@ -1927,7 +1952,7 @@ function iah_rc_voice_engine(
             'deviceDiagnostics'=>$enableDeviceDiagnostics,
             'types'=>$typeCounts,'temperatureReadable'=>$temperatureMapped,
             'energySources'=>count($energySources)]);
-        if(!$apiFirst && !$devices && $energySources===[])
+        if(!$apiFirst && !$devices && !$archiveDevices && $energySources===[])
             return $costFinish(['handled'=>true,'answer'=>'Im RoomsCatalog sind keine KI-Geräte oder Energiequellen freigegeben.']);
         // Frage-Requests bekommen gar keine Schreib-Werkzeuge angeboten.
         // Lesende Analysen duerfen durch eine zusaetzliche KI-Runde niemals
@@ -2032,7 +2057,8 @@ function iah_rc_voice_engine(
         $schemaHint=json_encode([
             'deviceTypes'=>$catalogSchema['types'],
             'availableLiveProperties'=>$catalogSchema['properties'],
-            'rooms'=>$catalogSchema['rooms']
+            'rooms'=>$catalogSchema['rooms'],
+            'archiveCapabilities'=>$archiveId>0?iah_ai_schema($archiveDevices):[]
         ],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
         $energyContext=$wantsEnergy ? json_encode(iah_energy_schema($energySources),
             JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE) : '';
@@ -2059,6 +2085,12 @@ function iah_rc_voice_engine(
                 .'dies klar sagen, nie einen Zeitpunkt erfinden. '
                 .'Archivsuche nur fuer freigegebene RoomsCatalog-Geraete. ' : '')
             .'Verstehe die NATUERLICHE FRAGE und waehle frei aus kombinierbaren Read-Only-Datenoperationen: '
+            .'Wähle bereits beim ersten Werkzeugaufruf das passende Werkzeug. '
+            .'Für generische Zählungen und Messwertvergleiche direkt query_house; für Zeitpunkte und Verläufe direkt query_archive. '
+            .'read_house_answer nur für vorhandene Fachauswertungen oder benannte Geräteberichte. '
+            .'Wenn eine Tür oder ein Fenster zuletzt offen war, query_archive mit property=open, operation=last_active verwenden. '
+            .'Wenn eine Namenssuche leer ist, suche einmal ohne den Namen, aber mit Raum und Gerätetyp. '
+            .'Niemals den letzten Wertwechsel aus get_devices als Öffnungsereignis ausgeben. '
             .'geraetespezifische Istwerte, Statuslisten, Filter, Zaehlen, hoechste/niedrigste Werte, '
             .'Summen, Durchschnitt, Raumvergleich und mehrere Raeume. Verwende dazu bevorzugt query_house. '
             .'Alexa kann Geraetenamen leicht falsch transkribieren. Suche bei einer Lesefrage mit unklarem Namen '
@@ -2134,11 +2166,13 @@ function iah_rc_voice_engine(
                         :['handled'=>true,'answer'=>$safe]);
                 }
             }
-            iah_rc_log('openai.start',['round'=>$round+1]);
+            $apiRounds++;
+            iah_rc_log('openai.start',['round'=>$round+1,'remainingMs'=>(int)max(0,($deadline-microtime(true))*1000),
+                'preferredTool'=>$apiFirst?'dynamic_read':($wantsArchive?'query_archive':'query_house')]);
             $model=(string)($cfg['model']??'gpt-6-luna');
             $request=iah_rc_chat_payload($model,$messages,$tools,
                 $tileDisplay && !$apiFirst && $round===0 ? 1 : $round,
-                $preferRead && (!$tileDisplay || $apiFirst),$round>=2,$apiFirst?'read_house_answer':($wantsEnergy?'query_energy':
+                $preferRead && (!$tileDisplay || $apiFirst),$round>=2,$apiFirst?'dynamic_read':($wantsEnergy?'query_energy':
                     ($wantsArchive?'query_archive':'query_house')));
             $msg=iah_rc_model_message($request,$key,$deadline,$http??'iah_rc_http',
                 static function (array $response,string $callId) use ($costReport,$model): void {
@@ -2182,13 +2216,17 @@ function iah_rc_voice_engine(
                     $localCfg['api_key']='';$localCfg['prefer_ai']=false;
                     $localCfg['_api_first_pass']=false;$localCfg['_local_only']=true;$localCfg['allow_writes']=false;
                     $localCfg['_catalog_snapshot']=$catalog;
+                    if($scope!==null)$localCfg['question_scope']=$scope;
                     $localAnswer=iah_rc_voice_engine($text,$localCfg,$previewCatalog,$http);
                     if(!empty($localAnswer['handled']))$verifiedHouseAnswer=$localAnswer;
                     $result=array_intersect_key($localAnswer,array_flip(['handled','answer','displayRows','displayTitle','displayIcon','error']));
                     $result['ok']=!empty($localAnswer['handled']);
                     $readDetails[]=['tool'=>'read_house_answer','result'=>$result];
                     $readSucceeded=$readSucceeded||$result['ok'];
-                    iah_rc_log('tool',['name'=>$name,'ok'=>$result['ok']]);
+                    iah_rc_log('tool',['name'=>$name,'ok'=>$result['ok'],
+                        'reason'=>$result['error']??null,'source'=>$localAnswer['answerSource']??null,
+                        'historyDiagnostics'=>$localAnswer['historyDiagnostics']??null,
+                        'remainingMs'=>(int)max(0,($deadline-microtime(true))*1000)]);
                     $messages[]=['role'=>'tool','tool_call_id'=>(string)$call['id'],
                         'content'=>json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE)];
                     continue;
@@ -2196,11 +2234,12 @@ function iah_rc_voice_engine(
                 $result=$name==='query_house'
                     ? iah_ai_query_house($devices,$args,$text)
                     : ($name==='query_archive'
-                        ? iah_archive_query($devices,$args,$text,$archiveId)
+                        ? iah_archive_query($archiveDevices,$args,$text,$archiveId)
                         : ($name==='query_energy'
                             ? iah_energy_query($energySources,$args,$archiveId)
-                            : iah_rc_tool($devices,$name,$args,$allowWrites,$toolText,$recordAction)));
+                            : iah_rc_tool($name==='get_devices' && $wantsArchive?$archiveDevices:$devices,$name,$args,$allowWrites,$toolText,$recordAction)));
                 if ($name==='query_archive') {
+                    if(!empty($result['ok']))$lastArchiveResult=$result;
                     if (($result['error']??'')==='too_many_devices' && $scope===null && $preferRead)
                         $archiveNeedsLocation=true;
                     if (!empty($result['ok']) && (int)($result['foundHistory']??0)>0)
@@ -2212,7 +2251,10 @@ function iah_rc_voice_engine(
                     && ($result['ok']??true)===true)$readSucceeded=true;
                 // Diagnose ist ein separater lokaler Logger. Keine
                 // Variablen-IDs, Profile oder unformatierten Istwerte an OpenAI.
-                if ($enableDeviceDiagnostics && in_array($name,['query_house','get_states'],true))
+                if (($enableDeviceDiagnostics || empty($result['ok']??true)
+                    || (int)($result['withProperty']??$result['matched']??1)===0
+                    || !empty($result['closureCoverage']['unknown']) || !empty($result['statusCoverage']['unknown']))
+                    && in_array($name,['query_house','get_states'],true))
                     iah_ai_log_device_diagnostics($devices,$name,$args,$result);
                 // Nur lesende, erfolgreich ausgefuehrte Resultate fuer die
                 // ausfallsichere Alexa-Antwort verwenden.
@@ -2222,12 +2264,25 @@ function iah_rc_voice_engine(
                 }
                 if ($name==='query_energy' && ($result['ok']??false)===true && ($result['operation']??'')==='overview')
                     $pvOverview=iah_energy_overview_answer($result);
-                $diagnostic=['name'=>$name,'ok'=>$result['ok']??true];
+                $diagnostic=['name'=>$name,'ok'=>$result['ok']??true,
+                    'round'=>$round+1,'remainingMs'=>(int)max(0,($deadline-microtime(true))*1000),
+                    'parameters'=>array_intersect_key($args,array_flip(['type','property','operation','group_by','condition','period','limit','indoor_only']))];
+                if($name==='query_archive')$diagnostic+=array_intersect_key($result,array_flip([
+                    'candidateDevices','queriedVariables','foundHistory','partial','missingCount','missing','mostRecent','period','warning']));
+                if($name==='get_devices')$diagnostic['nameFilterPresent']=!empty($args['name']);
                 foreach (['matched','shown','truncated','temperatureAvailable','statusSummary','statusCoverage',
                     'matchedDevices','withProperty','filtersUsed','count','operation','property',
-                    'metric','source','groupBy','matchedReadings','groups','totalCount','error'] as $field)
+                    'metric','source','groupBy','matchedReadings','groups','totalCount','error','warning','closureCoverage'] as $field)
                     if (array_key_exists($field,$result)) $diagnostic[$field]=$result[$field];
                 iah_rc_log('tool',$diagnostic);
+                // Confirmed status counts need no extra model wording round.
+                if($apiFirst && !$wrote && $name==='query_house' && ($result['operation']??'')==='count'
+                    && ($result['groupBy']??'')==='device' && in_array($result['property']??'',['closure','open','activity'],true)
+                    && ($result['ok']??false)===true && count($calls)===1){
+                    $safe=iah_ai_safe_voice_answer($result,$maxWords);
+                    if($safe!==null)return $costFinish(['handled'=>true,'answer'=>$safe,'answerSource'=>'ai_verified_data']
+                        +iah_rc_house_status_display($result,$args));
+                }
                 $messages[]=['role'=>'tool','tool_call_id'=>(string)$call['id'],
                     'content'=>mb_substr(json_encode($result,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE),0,(12 * 1000),'UTF-8')];
             }
@@ -2248,6 +2303,10 @@ function iah_rc_voice_engine(
             iah_rc_log('answer.fallback',['reason'=>'api_after_energy_overview']);
             return $costFinish($apiFirst?iah_rc_api_fallback(['handled'=>true,'answer'=>$pvOverview['answer']],$failure)
                 :['handled'=>true,'answer'=>$pvOverview['answer']]);
+        }
+        if(is_array($lastArchiveResult)&&!$wrote){
+            $safe=iah_archive_safe_latest_answer($lastArchiveResult);
+            if($safe!==null)return $costFinish($apiFirst?iah_rc_api_fallback($safe,$failure):$safe);
         }
         if(is_array($lastReadResult)){
             $safe=iah_ai_safe_voice_answer($lastReadResult,$maxWords);

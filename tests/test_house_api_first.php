@@ -9,7 +9,7 @@ $tool=static fn(string $name,array $args=[]):array=>['choices'=>[['message'=>['t
 ]]]]];
 $success=static function(array $request)use(&$calls,$tool):array{
     if(++$calls===1){
-        ck345($request['tool_choice']['function']['name']==='read_house_answer','API receives the question before a local response is selected');
+        ck345($request['tool_choice']==='required','API chooses the appropriate read tool before a local response is selected');
         return $tool('read_house_answer',['readOnly'=>true]);
     }
     $result=json_decode(end($request['messages'])['content'],true,512,JSON_THROW_ON_ERROR);
@@ -103,3 +103,13 @@ $r=iah_rc_voice('Welcher Raum ist am wärmsten?',$cfg,$catalog,$planner);
 ck345($r['handled'] && $round===3 && !isset($r['apiFailure']),
     'API planning stays available for open-ended questions beyond local rules: '.json_encode([$round,$r]));
 echo "PASS: production snapshot mode and generic API query planning beyond local wording.\n";
+
+$count=iah_ai_safe_voice_answer(['ok'=>true,'operation'=>'count','property'=>'closure','groupBy'=>'device',
+    'matchedReadings'=>19,'matchedDevices'=>26,'withProperty'=>25,
+    'filtersUsed'=>['type'=>'blind','condition'=>'eq','value'=>'offen'],
+    'closureCoverage'=>['devices'=>26,'open'=>19,'closed'=>6,'unknown'=>1]]);
+ck345($count==='19 von 26 Jalousien sind offen. Bei 1 ist der Zustand unbekannt.','Count uses confirmed feedback, denominator and unknown state');
+$archive=iah_archive_safe_latest_answer(['ok'=>true,'operation'=>'last_active','partial'=>true,
+    'mostRecent'=>['name'=>'Testkontakt','timestamp'=>1700*1000*1000]]);
+ck345($archive['dataStatus']==='partial' && str_contains($archive['answer'],'unvollständig'),'Partial archive is never presented as complete');
+echo "PASS: verified count wording and partial archive fallback.\n";
