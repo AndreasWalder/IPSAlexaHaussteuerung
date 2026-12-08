@@ -266,7 +266,7 @@ function iah_archive_latest_activation(array $devices,int $archiveId,float $dead
  * A motion device with an empty binding can resolve a uniquely archived
  * Boolean child beneath its own discoverySourceId without modifying EDIT/PROD.
  */
-function iah_archive_query(array $devices,array $args,string $spoken,int $archiveId): array
+function iah_archive_query(array $devices,array $args,string $spoken,int $archiveId,?float $deadline=null): array
 {
     if (!iah_archive_valid($archiveId))
         return ['ok'=>false,'error'=>'archive_not_configured',
@@ -345,9 +345,9 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
     $maxDevices=count($found);
     $maxResult=max(1,min(10,(int)($args['limit']??5)));
     $rows=[];$missing=$notArchived;$searched=0;$partial=$notArchived!==[];$mostRecent=null;
-    $started=microtime(true);
+    $started=microtime(true);$deadline=min($deadline??INF,$started+2.0);
     foreach (array_slice($found,0,$maxDevices) as $dev) {
-        if (microtime(true)-$started>2.0) {
+        if (microtime(true)>=$deadline) {
             $partial=true;break;
         }
         $role=$resolveRole($dev);
@@ -398,6 +398,7 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                 $pages=$op==='last_active'?4:1;
                 $sawMatch=false;$rowsScanned=0;$countSamples=[];
                 for ($page=0;$page<$pages;$page++) {
+                    if(microtime(true)>=$deadline){$entry['incomplete']=true;$partial=true;break;}
                     $values=AC_GetLoggedValues($archiveId,$variableId,$start,$endPage,$scanLimit);
                     if (!is_array($values) || $values===[])break;
                     $rowsScanned+=count($values);

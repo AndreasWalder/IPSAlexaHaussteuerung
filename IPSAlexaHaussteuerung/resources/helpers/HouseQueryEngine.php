@@ -575,7 +575,7 @@ function iah_ai_log_device_diagnostics(
         if (count($selected)>=180) break;
         $selected[]=$dev;
     }
-    $total=count($selected);$parts=max(1,(int)ceil($total/7));
+    $total=count($selected);$parts=max(1,$total);
     $queryInfo=[
         'tool'=>$tool,'property'=>$property,'operation'=>$args['operation']??'list',
         'condition'=>$condition,'expected'=>iah_ai_diagnostic_scalar($args['value']??null),
@@ -585,7 +585,7 @@ function iah_ai_log_device_diagnostics(
         'truncatedDiagnostic'=>count($found)>180
     ];
     iah_rc_log('diagnostics.query',$queryInfo);
-    foreach(array_chunk($selected,7) as $chunkIndex=>$chunk) {
+    foreach(array_chunk($selected,1) as $chunkIndex=>$chunk) {
         $entries=[];
         foreach($chunk as $dev) {
             $feedback=[];
@@ -632,7 +632,7 @@ function iah_ai_log_device_diagnostics(
                             $obj=IPS_GetObject($id);
                             $item['objectName']=iah_ai_diagnostic_scalar(
                                 (string)($obj['ObjectName']??''));
-                            $item['parentId']=(int)($obj['ObjectParentID']??0);
+                            $item['parentId']=(int)($obj['ParentID']??$obj['ObjectParentID']??0);
                         } catch(Throwable $ignored) {}
                     }
                     if (isset($var['VariableChanged']))
@@ -669,9 +669,16 @@ function iah_ai_log_device_diagnostics(
                 'variables'=>$feedback
             ];
         }
+        // One variable per line avoids IP-Symcon's log-length truncation.
+        foreach($entries as &$entry){
+            $variables=$entry['variables'];unset($entry['variables']);
+            $entry['variableCount']=count($variables);
+            foreach($variables as $index=>$variable)iah_rc_log('diagnostics.variable',[
+                'key'=>$entry['key'],'part'=>$index+1,'parts'=>count($variables),'variable'=>$variable]);
+        }
+        unset($entry);
         iah_rc_log('diagnostics.devices',[
-            'part'=>$chunkIndex+1,'parts'=>$parts,
-            'count'=>count($entries),'devices'=>$entries
+            'part'=>$chunkIndex+1,'parts'=>$parts,'count'=>count($entries),'devices'=>$entries
         ]);
     }
 }

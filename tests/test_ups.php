@@ -13,6 +13,7 @@ function IPS_VariableExists(int $id): bool { return isset($GLOBALS['variables'][
 function IPS_GetObject(int $id): array { return $GLOBALS['variables'][$id]['object']; }
 function IPS_GetVariable(int $id): array { return ['VariableType'=>$GLOBALS['variables'][$id]['type']]; }
 function USV_GetSnapshot(int $id): string { $GLOBALS['snapshotReads']++; return json_encode($GLOBALS['snapshot'], JSON_THROW_ON_ERROR); }
+function IPS_LogMessage(string $channel,string $message):void {}
 function RequestAction(...$args): void { throw new RuntimeException('USV must never actuate'); }
 
 $GLOBALS['moduleId'] = IAHUps::MODULE_ID; $GLOBALS['snapshotReads'] = 0;
@@ -31,6 +32,18 @@ $read = static function(string $text) use (&$catalog): array {
     return iah_rc_voice($text, ['api_key'=>'test', 'allow_writes'=>true], $catalog,
         static fn()=>throw new RuntimeException('USV answers must not require a cloud API'));
 };
+$apiCalls=0;
+$apiOverview=iah_rc_voice('Wie geht es meiner U. S. V. Anlage?',[
+    'api_key'=>'mock','api_first'=>true,'prefer_ai'=>true
+],$catalog,static function(array $request)use(&$apiCalls):array{
+    $apiCalls++;
+    upsCheck(($request['tool_choice']['function']['name']??'')==='read_house_answer','USV uses the provider reader');
+    return ['choices'=>[['message'=>['tool_calls'=>[['id'=>'ups','function'=>[
+        'name'=>'read_house_answer','arguments'=>'{"readOnly":true}'
+    ]]]]]]];
+});
+upsCheck($apiCalls===1 && $apiOverview['answerSource']==='ups' && str_contains($apiOverview['answer'],'288 min')
+    && !preg_match('/\b(?:API|KI)\b/u',$apiOverview['answer']),'Complete USV report needs no second API call or technical speech');
 $overview = $read('Wie geht es meiner USV?');
 upsCheck($overview['answerSource']==='ups' && count($overview['displayRows'])===4, 'Controller delivers USV APL overview');
 upsCheck(str_contains($overview['answer'],'288 min') && str_contains($overview['answer'],'Schätzung'), 'Runtime is explicitly an estimate');
