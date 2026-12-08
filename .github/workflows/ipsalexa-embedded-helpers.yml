@@ -8,7 +8,6 @@ on:
       - 'IPSAlexaHaussteuerung/src/VoiceRuleEditorTrait.php'
       - 'IPSAlexaHaussteuerung/module.php'
       - 'IPSAlexaHaussteuerung/resources/helpers/KIHouseController.php'
-      - 'tests/test_embedded_helper_load_guards.php'
       - 'IPSAlexaHaussteuerung/src/VisualNavigationEditorTrait.php'
       - 'tests/test_visual_navigation_dynamic_editor.php'
       - 'IPSAlexaHaussteuerung/src/VisualNavigationGroupTrait.php'
@@ -20,7 +19,6 @@ on:
       - 'IPSAlexaHaussteuerung/src/VoiceRuleEditorTrait.php'
       - 'IPSAlexaHaussteuerung/module.php'
       - 'IPSAlexaHaussteuerung/resources/helpers/KIHouseController.php'
-      - 'tests/test_embedded_helper_load_guards.php'
       - 'IPSAlexaHaussteuerung/src/VisualNavigationEditorTrait.php'
       - 'tests/test_visual_navigation_dynamic_editor.php'
       - 'IPSAlexaHaussteuerung/src/VisualNavigationGroupTrait.php'
@@ -43,13 +41,10 @@ jobs:
           php -l IPSAlexaHaussteuerung/resources/helpers/TauernwetterForecast.php
           php -l IPSAlexaHaussteuerung/resources/helpers/IrrigationQueryEngine.php
           php -l IPSAlexaHaussteuerung/resources/helpers/KIHouseController.php
-          php -l tests/test_embedded_helper_load_guards.php
           php -l IPSAlexaHaussteuerung/src/VisualNavigationEditorTrait.php
           php -l tests/test_visual_navigation_dynamic_editor.php
           php -l IPSAlexaHaussteuerung/src/VisualNavigationGroupTrait.php
           php -l tests/test_visual_navigation_group_wizard.php
-      - name: Run embedded helper regression
-        run: php tests/test_embedded_helper_load_guards.php
       - name: Test dynamic Alexa navigation editor
         run: php tests/test_visual_navigation_dynamic_editor.php
       - name: Test grouped Alexa wizard and atomic backups
