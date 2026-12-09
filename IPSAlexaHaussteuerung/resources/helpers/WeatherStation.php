@@ -193,13 +193,14 @@ final class IAHWeatherStation
             ||preg_match('/\b(?:warm|kalt|heiss|frost|friert|temperatur|feucht|nass|trocken)\b.*\b(?:draussen|aussen|hecke|rasen|beet|eckbeet|maehroboter)\b/',$q)===1
             ||preg_match('/\b(?:draussen|aussen)\b.*\b(?:warm|kalt|heiss|frost|friert|temperatur|feucht|nass|trocken)\b/',$q)===1
             ||preg_match('/^(?:ist es (?:kalt|warm|heiss|frostig)|wie (?:warm|kalt|heiss) ist es)$/D',$q)===1
+            ||preg_match('/^wie (?:geht|steht) es (?:meinem |dem |unserem )?garten$/D',$q)===1
             ||self::soilQuestion($q);
     }
 
     private static function soilQuestion(string $q): bool
     {
         if (preg_match('/\b(?:wann|zuletzt|wie oft|wurde|wurden)\b/',$q)) return false;
-        return preg_match('/\b(?:rasen\w*|hecke|beet|eckbeet|boden|troege)\b/',$q)===1
+        return preg_match('/\b(?:rasen\w*|hecke|beet|eckbeet|boden|troege|garten)\b/',$q)===1
             &&preg_match('/nass|feucht|trocken|wasser|giess|gegossen|bewaess|braucht|brauchen|geht es/',$q)===1;
     }
 
@@ -291,7 +292,10 @@ final class IAHWeatherStation
     private static function reply(string $title,array $rows,?string $answer=null): array
     {
         $display=array_map(static fn($r):array=>['label'=>$r['label'],'value'=>$r['value']],$rows);
+        $usable=count(array_filter($rows,static fn($r):bool=>($r['quality']??'')==='ok'));
+        $partial=$usable<count($rows);
         return ['handled'=>true,'localHouseQuery'=>true,'answerSource'=>'house_status','displayIcon'=>'weather',
+            'reportReady'=>true,'dataStatus'=>$usable===0?'no_data':($partial?'partial':'read_completed'),
             'displayTitle'=>$title,'displayRows'=>$display,
             'answer'=>$answer??$title.': '.implode('. ',array_map(static fn($r):string=>$r['label'].' '.$r['value'],array_slice($display,0,4))).'.'];
     }

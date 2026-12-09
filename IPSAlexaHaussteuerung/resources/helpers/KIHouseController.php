@@ -1522,6 +1522,8 @@ function iah_rc_verified_reply(string $answer,array $verified): bool
 function iah_rc_status_report(array $result): bool
 {
     $source=(string)($result['answerSource']??'');
+    if(!empty($result['reportReady']) && !empty($result['handled'])
+        && ($result['dataStatus']??'')==='read_completed' && !empty($result['displayRows']))return true;
     if(!preg_match('/^(?:ups|irrigation|home_connect(?:_.*)?|device_status|shelly_status|robohub_status|heating_.*|energy_overview|security.*|weather_station)$/D',$source)
         || empty($result['handled']) || empty($result['displayRows']) || !empty($result['awaitingLocation'])
         || !empty($result['awaitingDevice']) || !empty($result['isCommand'])
@@ -1595,6 +1597,53 @@ function iah_rc_api_diagnostic(array $cfg,?callable $http=null): array
         return ['ok'=>false,'model'=>$model,'message'=>$failure['failureAnswer']]
             +array_intersect_key($failure,array_flip(['httpStatus','errorKind','apiErrorCode','apiErrorType']));
     }
+}
+
+/** Independent status categories; no inference of a general health score. */
+function iah_rc_house_overview(array $catalog,string $text,?array $scope=null): ?array
+{
+    $q=iah_rc_norm($text);
+    if(!preg_match('/^(?:wie (?:geht|steht) es (?:meinem|dem|unserem) haus|wie ist (?:der )?(?:gesamt)?zustand (?:meines|des|unseres) hauses|hausstatus|haus status)$/D',$q))return null;
+    $devices=iah_rc_scope_devices(iah_rc_index_catalog($catalog),$scope);
+    $rows=[];$facts=[];$unknown=0;$read=0;
+    foreach([
+        ['Beleuchtung',['domain'=>'licht','property'=>'activity'],'statusCoverage','on','off','an','aus'],
+        ['Jalousien',['type'=>'blind','property'=>'closure'],'closureCoverage','open','closed','offen','geschlossen'],
+        ['Fenster',['type'=>'window','property'=>'closure'],'closureCoverage','open','closed','offen','geschlossen'],
+        ['Türen',['type'=>'door','property'=>'closure'],'closureCoverage','open','closed','offen','geschlossen'],
+        ['Lüftung',['type'=>'fan','property'=>'activity'],'statusCoverage','on','off','an','aus'],
+    ] as [$label,$filter,$coverageKey,$a,$b,$aLabel,$bLabel]){
+        $query=iah_ai_query_house($devices,$filter+['operation'=>'count','group_by'=>'device'],$text);
+        $coverage=$query[$coverageKey]??[];
+        $total=(int)($coverage['devices']??0);
+        if($total===0)continue;
+        $missing=(int)($coverage['unknown']??0);$unknown+=$missing;$read+=$total-$missing;
+        $line=(int)($coverage[$a]??0).' '.$aLabel.', '.(int)($coverage[$b]??0).' '.$bLabel;
+        if($missing>0)$line.=', '.$missing.' unbekannt';
+        $rows[]=['label'=>$label,'value'=>$line];
+        $facts[]=$label.': '.$line;
+        iah_rc_log('report.category',['label'=>$label,'devices'=>$total,'unknown'=>$missing,
+            'duplicateFeedbackSkipped'=>$query['duplicateFeedbackSkipped']??0]);
+    }
+    foreach($devices as $dev){
+        if(!in_array($dev['type']??'',['robot','network','smoke','water_leak','alarm','energy','temperature','heating'],true))continue;
+        try{$props=(array)(iah_rc_state($dev)['properties']??[]);}catch(Throwable $e){continue;}
+        $parts=[];
+        foreach(['online','alarm','waterLeak','error','status','temperature','batteryLevel','powerWatts'] as $role){
+            $v=$props[$role]??null;if(!is_scalar($v))continue;
+            if(is_bool($v))$v=match($role){'online'=>$v?'Online':'Offline','alarm','waterLeak','error'=>$v?'Gemeldet':'Nicht gemeldet',default=>$v?'Ja':'Nein'};
+            elseif(is_numeric($v))$v=(string)$v.match($role){'temperature'=>' °C','batteryLevel'=>' %','powerWatts'=>' W',default=>''};
+            else $v=mb_substr(strip_tags((string)$v),0,80);
+            $parts[]=match($role){'online'=>'Verbindung','alarm'=>'Alarm','waterLeak'=>'Wasser','error'=>'Fehler','status'=>'Status','temperature'=>'Temperatur','batteryLevel'=>'Akku','powerWatts'=>'Leistung',default=>$role}.': '.$v;
+        }
+        if($parts!==[]){$read++;$rows[]=['label'=>$dev['name'],'value'=>implode(' · ',$parts)];}
+    }
+    if($read===0)return ['handled'=>true,'answer'=>'Für die Hausübersicht fehlen lesbare Rückmeldungen.',
+        'answerSource'=>'house_overview','reportReady'=>true,'dataStatus'=>'no_data'];
+    $answer='Hausübersicht. '.($facts!==[]?implode('. ',$facts).'. ':'').'Weitere freigegebene Messwerte stehen auf dem Display.';
+    return ['handled'=>true,'answer'=>$answer,'answerSource'=>'house_overview','reportReady'=>true,
+        'dataStatus'=>$unknown>0?'partial':'read_completed','contextEligible'=>true,
+        'displayTitle'=>'Hausübersicht','displayIcon'=>'device','displayRows'=>$rows];
 }
 
 function iah_rc_voice_engine(
@@ -1733,6 +1782,8 @@ function iah_rc_voice_engine(
             'choiceQuestion'=>'Welche Anlage oder welchen Bereich meinst du?']);
         $homeAllowed=!$preview && $scope===null && (bool)($cfg['allow_writes']??false);
         $selectedHouseholdId=($scope['type']??'')==='household_device' ? (int)($scope['deviceId']??0) : 0;
+        $houseOverview=iah_rc_house_overview($catalog,$text,$scope);
+        if($houseOverview!==null)return $costFinish($houseOverview);
         $doorHistory=IAHDoorContactQuery::query($catalog,$text,$archiveId,min($deadline,microtime(true)+2),$scope);
         if($doorHistory!==null){
             $readSucceeded=true;$readDetails=[['tool'=>'door_archive','result'=>$doorHistory['historyDiagnostics']??[]]];
@@ -1763,7 +1814,9 @@ function iah_rc_voice_engine(
         }
         $weather = IAHWeatherStation::query($catalog,$text,$selectedHouseholdId);
         if ($weather !== null) {
-            $readSucceeded=true; $readDetails=[['tool'=>'weather_station','result'=>$weather['displayRows']]];
+            $readSucceeded=in_array($weather['dataStatus']??'',['read_completed','partial'],true);
+            $readDetails=[['tool'=>'weather_station','result'=>$weather['displayRows']]];
+            iah_rc_log('report.weather',['dataStatus'=>$weather['dataStatus']??'unknown','rows'=>count($weather['displayRows'])]);
             return $costFinish($weather);
         }
         $home = IAHHouseholdDevices::query($catalog,$text,$homeAllowed,$selectedHouseholdId)
@@ -2295,7 +2348,8 @@ function iah_rc_voice_engine(
                         $localAnswer['dataStatus']='no_data';
                         return $costFinish($localAnswer);
                     }
-                    if($apiFirst && count($calls)===1 && iah_rc_status_report($localAnswer)){
+                    if($apiFirst && count($calls)===1 && (!empty($localAnswer['reportReady']) || iah_rc_status_report($localAnswer))){
+                        if(in_array($localAnswer['dataStatus']??'',['read_completed','partial'],true))$readSucceeded=true;
                         iah_rc_log('report.complete',['source'=>$localAnswer['answerSource'],'rows'=>count($localAnswer['displayRows'])]);
                         return $costFinish($localAnswer);
                     }
@@ -2339,7 +2393,7 @@ function iah_rc_voice_engine(
                     || (int)($result['withProperty']??$result['matched']??1)===0
                     || !empty($result['closureCoverage']['unknown']) || !empty($result['statusCoverage']['unknown']))
                     && in_array($name,['query_house','get_states'],true))
-                    iah_ai_log_device_diagnostics($devices,$name,$args,$result);
+                    iah_ai_log_device_diagnostics($devices,$name,$args,$result,$enableDeviceDiagnostics?180:12);
                 // Nur lesende, erfolgreich ausgefuehrte Resultate fuer die
                 // ausfallsichere Alexa-Antwort verwenden.
                 if ($name==='query_house' && ($result['ok']??false)===true && (int)($result['withProperty']??0)>0) {
@@ -2358,7 +2412,7 @@ function iah_rc_voice_engine(
                 if($name==='get_devices')$diagnostic['nameFilterPresent']=!empty($args['name']);
                 if($name==='query_energy' && $pvOverview!==null)$diagnostic['readings']=$pvOverview['energyOverview'];
                 foreach (['matched','shown','truncated','temperatureAvailable','statusSummary','statusCoverage',
-                    'matchedDevices','withProperty','filtersUsed','count','operation','property',
+                    'matchedDevices','withProperty','duplicateFeedbackSkipped','filtersUsed','count','operation','property',
                     'metric','source','groupBy','matchedReadings','groups','totalCount','error','warning','closureCoverage'] as $field)
                     if (array_key_exists($field,$result)) $diagnostic[$field]=$result[$field];
                 iah_rc_log('tool',$diagnostic);

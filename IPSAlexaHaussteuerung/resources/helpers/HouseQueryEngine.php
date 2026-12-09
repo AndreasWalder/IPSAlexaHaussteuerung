@@ -163,10 +163,35 @@ function iah_ai_activity_capable(array $dev): bool
     // Legacy-Schalter haben noch keine benannten Rollen.
     if ($roles===[]) return empty($dev['typed']) && (int)($dev['read']??0)>0
         && in_array((string)($dev['group']??''),['switches','dimmers','fans'],true);
-    return array_intersect($roles,['power','status','brightness','motion'])!==[];
+    // Closure, appliance and robot state codes are not on/off feedback.
+    if(in_array($dev['type']??'',['blind','door','window','robot','smoke','water_leak','alarm','lock','network'],true))return false;
+    return array_intersect($roles,['power','brightness','motion'])!==[]
+        || (in_array($dev['type']??'',['light','dimmer','switch','fan','irrigation','generic'],true)
+            && in_array('status',$roles,true));
 }
 
 /** Istwert lesen, niemals einen Befehlswert als bestaetigten Zustand ausgeben. */
+function iah_ai_feedback_id(array $dev,array $state,string $property): int
+{
+    $reads=(array)($dev['reads']??[]);
+    $props=(array)($state['properties']??[]);
+    if($property==='activity'){
+        foreach(['power','status','motion','brightness'] as $role){
+            if(!isset($reads[$role])||!array_key_exists($role,$props))continue;
+            $single=$state;$single['properties']=[$role=>$props[$role]];
+            if(iah_ai_property_value($single,'activity',$dev)!==null)return (int)$reads[$role];
+        }
+    }
+    if(in_array($property,['closure','open'],true)){
+        foreach(['open','status'] as $role)
+            if(isset($reads[$role])&&is_string($props[$role]??null)&&iah_ai_closure_label($props[$role])!==null)
+                return (int)$reads[$role];
+        return isset($props['endPositionStatus'])?(int)($reads['position']??0):0;
+    }
+    if(isset($reads[$property]))return (int)$reads[$property];
+    return empty($dev['typed'])?(int)($dev['read']??0):0;
+}
+
 function iah_ai_property_value(array $state, string $property, array $dev = []): mixed
 {
     $props = (array)($state['properties'] ?? []);
@@ -294,7 +319,7 @@ function iah_ai_query_house(array $devices, array $args, string $spoken = ''): a
     $limit=max(1,min(50,(int)($args['limit']??15)));
     $indoorOnly=($args['indoor_only']??false)===true;
     $found=iah_rc_find($devices,$filters);
-    $matchedDevices=0;$validDevices=0;$measurements=0;$perGroup=[];$dedup=[];
+    $matchedDevices=0;$validDevices=0;$measurements=0;$perGroup=[];$dedup=[];$duplicates=0;
     $closureQuery=$property==='closure'||$property==='open';
     $closure=['devices'=>0,'open'=>0,'closed'=>0,'unknown'=>0,'unknownDevices'=>[]];
     // Diagnose nur Aggregatzahlen, keine geraetebezogenen Rohdaten/IDs.
@@ -311,9 +336,16 @@ function iah_ai_query_house(array $devices, array $args, string $spoken = ''): a
         if ($indoorOnly && (($dev['type']??'')==='weather'
             || preg_match('/\\b(aussen|aussenbereich|garten|terrasse|balkon|outdoor|draussen)\\b/u',
                 iah_rc_norm((string)($dev['room']??'').' '.($dev['roomKey']??''))))) continue;
-        $matchedDevices++;
         $state=iah_rc_state($dev,$includeLastChange);
         $value=iah_ai_property_value($state,$property,$dev);
+        $sourceId=iah_ai_feedback_id($dev,$state,$property);
+        $dedupGroup=$groupBy==='room'?(string)$dev['roomKey']:'_all';
+        if($value!==null && $sourceId>0){
+            $signature=$sourceId.':'.json_encode($value);
+            if(isset($dedup[$dedupGroup][$signature])){$duplicates++;continue;}
+            $dedup[$dedupGroup][$signature]=true;
+        }
+        $matchedDevices++;
         if($closureQuery){
             $closure['devices']++;
             if($value==='offen')$closure['open']++;
@@ -359,11 +391,7 @@ function iah_ai_query_house(array $devices, array $args, string $spoken = ''): a
             : ($groupBy==='device' ? (string)$dev['id'] : '_all');
         $label=$groupBy==='room' ? (string)$dev['room'] :
             ($groupBy==='device' ? (string)$dev['name'] : 'Gesamt');
-        $sourceId=(int)($dev['reads'][$property]??($dev['read']??0));
-        // Dieselbe IPS-Variable innerhalb eines Raumes nicht doppelt mitteln.
-        if ($groupBy==='room' && $sourceId>0 && isset($dedup[$groupKey][$sourceId]))
-            continue;
-        if ($groupBy==='room' && $sourceId>0) $dedup[$groupKey][$sourceId]=true;
+        // Duplicate feedback already excluded before the coverage counters.
         if (!isset($perGroup[$groupKey])) $perGroup[$groupKey]=[
             'key'=>$groupKey,'name'=>$label,'count'=>0,'values'=>[],
             'devices'=>[]];
@@ -432,7 +460,7 @@ function iah_ai_query_house(array $devices, array $args, string $spoken = ''): a
     }
     $result=['ok'=>true,'operation'=>$operation,'property'=>$property,
         'groupBy'=>$groupBy,'filtersUsed'=>$filtersUsed,
-        'matchedDevices'=>$matchedDevices,'withProperty'=>$validDevices,
+        'matchedDevices'=>$matchedDevices,'withProperty'=>$validDevices,'duplicateFeedbackSkipped'=>$duplicates,
         'matchedReadings'=>$measurements,'groups'=>count($rows),
         'totalCount'=>$totalCount,'truncated'=>$truncated,
         'roomSensorAggregation'=>$groupBy==='room' ? 'mean_of_distinct_measurements' : 'none',
@@ -553,9 +581,9 @@ function iah_ai_diagnostic_scalar(mixed $value): mixed
  * IP-Symcon-Meldungen und die bestehenden letzten 500 Logs kopierbar sind.
  */
 function iah_ai_log_device_diagnostics(
-    array $devices, string $tool, array $args, array $result
+    array $devices, string $tool, array $args, array $result,int $detailLimit=180
 ): void {
-    if (!function_exists('IPS_LogMessage') || empty($result['ok'])) return;
+    if (!function_exists('IPS_LogMessage')) return;
     $filters=[];
     foreach(['room','floor','domain','group','type','name','deviceKey'] as $field)
         if (isset($args[$field]) && is_scalar($args[$field]) && (string)$args[$field]!=='')
@@ -572,8 +600,17 @@ function iah_ai_log_device_diagnostics(
         if ($indoorOnly && (($dev['type']??'')==='weather'
             || preg_match('/\\b(aussen|aussenbereich|garten|terrasse|balkon|outdoor|draussen)\\b/u',
                 iah_rc_norm((string)($dev['room']??'').' '.($dev['roomKey']??''))))) continue;
-        if (count($selected)>=180) break;
         $selected[]=$dev;
+    }
+    $candidateTotal=count($selected);
+    if($candidateTotal>$detailLimit){
+        $unknown=[];$known=[];
+        foreach($selected as $dev){
+            try{$value=iah_ai_property_value(iah_rc_state($dev),$property,$dev);}
+            catch(Throwable $e){$value=null;}
+            if($value===null)$unknown[]=$dev;else $known[]=$dev;
+        }
+        $selected=array_slice(array_merge($unknown,$known),0,$detailLimit);
     }
     $total=count($selected);$parts=max(1,$total);
     $queryInfo=[
@@ -582,7 +619,8 @@ function iah_ai_log_device_diagnostics(
         'filters'=>$filters,'candidateCount'=>count($found),'selectedCount'=>$total,
         'matchedReadings'=>(int)($result['matchedReadings']??-1),
         'withProperty'=>(int)($result['withProperty']??-1),
-        'truncatedDiagnostic'=>count($found)>180
+        'truncatedDiagnostic'=>$candidateTotal>$total,'eligibleCount'=>$candidateTotal,
+        'duplicateFeedbackSkipped'=>(int)($result['duplicateFeedbackSkipped']??0)
     ];
     iah_rc_log('diagnostics.query',$queryInfo);
     foreach(array_chunk($selected,1) as $chunkIndex=>$chunk) {
@@ -673,6 +711,13 @@ function iah_ai_log_device_diagnostics(
         foreach($entries as &$entry){
             $variables=$entry['variables'];unset($entry['variables']);
             $entry['variableCount']=count($variables);
+            $unique=[];
+            foreach($variables as $variable){
+                $key=(string)$variable['id'];
+                if(isset($unique[$key])){$unique[$key]['roles'][]=$variable['role'];continue;}
+                $variable['roles']=[$variable['role']];$unique[$key]=$variable;
+            }
+            $variables=array_values($unique);
             foreach($variables as $index=>$variable)iah_rc_log('diagnostics.variable',[
                 'key'=>$entry['key'],'part'=>$index+1,'parts'=>count($variables),'variable'=>$variable]);
         }
