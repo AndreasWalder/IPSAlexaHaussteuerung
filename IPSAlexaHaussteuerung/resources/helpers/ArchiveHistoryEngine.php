@@ -156,7 +156,20 @@ function iah_archive_safe_answer(array $result): ?array
 {
     $latest=iah_archive_safe_latest_answer($result);
     if($latest!==null)return $latest;
-    if(empty($result['ok'])||!in_array($result['operation']??'',['count_active','stats'],true))return null;
+    if(empty($result['ok']))return null;
+    if(in_array($result['operation']??'',['last_active','last_change'],true)&&empty($result['mostRecent'])){
+        $searched=(int)($result['queriedVariables']??0);
+        $partial=!empty($result['partial']);
+        $answer=$searched===0?'Für die passende Rückmeldung fehlt eine auswertbare Archivaufzeichnung.':
+            ($partial?'Im geprüften Teil des Archivs ist kein passendes Ereignis belegt.':
+                'Im angefragten Zeitraum ist kein passendes Ereignis aufgezeichnet.');
+        return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data',
+            'dataStatus'=>$searched===0?'no_data':($partial?'partial':'read_completed'),
+            'contextEligible'=>true,'displayTitle'=>'Archiv','displayIcon'=>'device',
+            'displayRows'=>[['label'=>'Archivprüfung','value'=>$answer]],
+            'historyDiagnostics'=>['partial'=>$partial,'queriedVariables'=>$searched,'missing'=>$result['missing']??[]]];
+    }
+    if(!in_array($result['operation']??'',['count_active','stats'],true))return null;
     $rows=[];$partial=!empty($result['partial']);$total=0;$count=0;
     $operation=$result['operation'];
     $period=match($result['period']??''){
@@ -393,12 +406,18 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
             $notArchived[]=['name'=>$device['name'],'reason'=>'property_ambiguous_or_command'];
             unset($found[$key]);continue;
         }
+        // A requested property must be a readable role, never a command/target.
+        if(in_array($role,['action','control','commandValue','targetPosition','targetTemperature'],true)){
+            unset($found[$key]);continue;
+        }
         $id=(int)($device['reads'][$role]??0);
         if ($id<=0&&$role==='motion') $id=iah_archive_discover_source((int)($device['archiveSourceId']??0),$role,$inventory);
         if ($id<=0&&$role==='state')$id=(int)($device['read']??0);
         if ($id<=0&&$role==='status'&&($device['type']??'')==='motion')$id=(int)($device['reads']['motion']??0);
         if ($id<=0) {
-            $notArchived[]=['name'=>$device['name'],'reason'=>'feedback_role_missing'];
+            // Unrelated devices are not missing archive sources in a broad property query.
+            if(!empty($filters['name'])||!empty($filters['deviceKey'])||!empty($filters['type']))
+                $notArchived[]=['name'=>$device['name'],'reason'=>'feedback_role_missing'];
             unset($found[$key]);continue;
         }
         if(isset($roles[$id])){unset($found[$key]);continue;}
@@ -409,7 +428,9 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
         }
     }
     if ($found===[] && $filters!==[])
-        return ['ok'=>true,'candidateDevices'=>$candidateCount,'matchedDevices'=>0,'foundHistory'=>0,
+        return ['ok'=>true,'operation'=>$op,'property'=>$property,'period'=>$period,
+            'queriedVariables'=>0,'missingCount'=>count($notArchived),
+            'candidateDevices'=>$candidateCount,'matchedDevices'=>0,'foundHistory'=>0,
             'missing'=>$notArchived,'partial'=>$notArchived!==[],
             'message'=>$notArchived!==[]?'Für passende freigegebene Geräte fehlt die Archivaufzeichnung.':'Kein entsprechend für KI-Lesezugriff freigegebenes Gerät im RoomsCatalog gefunden.'];
     if (count($found)>30 && $property==='' && empty($filters['name']) && empty($filters['deviceKey'])

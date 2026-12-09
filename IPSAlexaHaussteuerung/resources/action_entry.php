@@ -1283,9 +1283,21 @@ function iah_build_system_configuration(int $instanceId): array
             // SystemConfiguration.php an die aktuelle Modulinstanz gebunden.
             $var['TileTestEnabled'] = (bool)($props['TileTestEnabled'] ?? true);
             $var['TileTestVisualizationId'] = max(0, (int)($props['TileTestVisualizationId'] ?? 0));
-            if (!isset($var['pageMappings']) || !is_array($var['pageMappings'])) {
-                $var['pageMappings'] = iah_build_page_mappings($props);
+            // Use the same live page mapping source as the launch catalog when explicitly configured.
+            // Keep the published snapshot as fallback, including legacy custom mappings.
+            $configuredMappings=json_decode((string)($props['PageMappings']??'[]'),true);
+            if(is_array($configuredMappings)&&$configuredMappings!==[]){
+                $var['pageMappings']=iah_build_page_mappings($props);
+            }elseif(!isset($var['pageMappings'])||!is_array($var['pageMappings'])){
+                $var['pageMappings']=iah_build_page_mappings($props);
             }
+            $configuredDomains=json_decode((string)($props['RendererDomains']??'[]'),true);
+            if(is_array($configuredDomains)&&$configuredDomains!==[])$rendererDomains=iah_build_renderer_domain_list($props);
+            $logCfg('debug','CFG.effective_navigation',[
+                'launch'=>'instance','pageMappings'=>is_array($configuredMappings)&&$configuredMappings!==[]?'instance':'snapshot_or_default',
+                'rendererDomains'=>is_array($configuredDomains)&&$configuredDomains!==[]?'instance':'snapshot_or_default',
+                'snapshotLaunchDiff'=>array_values(array_diff($liveIds,$snapshotIds))!==[]||array_values(array_diff($snapshotIds,$liveIds))!==[],
+                'snapshotPreserved'=>true]);
             if (!isset($var['KIIntentParser']) || !is_array($var['KIIntentParser'])) {
                 $var['KIIntentParser'] = iah_build_ki_intent_parser_cfg($props);
             } elseif (!array_key_exists('enabled', $var['KIIntentParser'])) {

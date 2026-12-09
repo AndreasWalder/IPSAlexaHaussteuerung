@@ -128,4 +128,12 @@ $historyCount=iah_archive_safe_answer(['ok'=>true,'operation'=>'count_active','p
 ck345(str_contains($historyCount['answer'],'mindestens 5') && $historyCount['dataStatus']==='partial','Partial history counts never imply complete coverage');
 ck345(iah_archive_activity_state(false,['stateMapping'=>['on'=>false,'off'=>true]],'power')===true,'Archive honors inverted boolean mappings');
 ck345(IAHHouseQuestionContext::timeFollowUp('Und gestern?','Wie warm ist es im Büro?')==='Wie warm war es im Büro gestern','Time follow-up preserves topic');
+$single=iah_ai_safe_voice_answer(['ok'=>true,'operation'=>'list','property'=>'temperature',
+    'matchedReadings'=>1,'withProperty'=>1,'rows'=>[['name'=>'Wohnzimmer','value'=>21.3]]]);
+ck345(str_contains($single,'21,3 Grad Celsius'),'Single temperature answer includes actual value');
+ck345(IAHUps::topic('Wann war der letzte Stromausfall?')==='history','Implicit UPS outage history');
+ck345(iah_ai_closure_feedback(['closureConflict'=>'position_status_conflict','properties'=>['status'=>'offen']])===null,
+    'Conflicting blind feedback is unknown');
+$missing=iah_archive_safe_answer(['ok'=>true,'operation'=>'last_active','queriedVariables'=>0,'partial'=>true]);
+ck345($missing['dataStatus']==='no_data','Missing archive does not invent an event');
 echo "PASS: verified count wording, typed house overview, partial archive counts and silent complete reports.\n";

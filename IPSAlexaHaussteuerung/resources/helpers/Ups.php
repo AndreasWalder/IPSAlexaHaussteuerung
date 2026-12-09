@@ -41,6 +41,8 @@ final class IAHUps
     public static function topic(string $text): ?string
     {
         $q = self::norm($text);
+        if (preg_match('/\b(?:stromausfall|stromausfaelle|netzausfall|netzausfaelle|strom ausgefallen)\b/',$q)
+            && preg_match('/\b(?:wann|zuletzt|wie oft|wie haeufig|gestern|vorgestern|letzte\w*|historie|verlauf)\b/',$q))return 'history';
         if (!preg_match('/\b(?:usv|u s v|ups|unterbrechungsfreie[nr]? stromversorgung)\b/', $q)) return null;
         if (preg_match('/^(?:schalt\w*|mach\w*|starte?|stop\w*|setze|stell\w*|aktiviere|deaktiviere|fahre)\b/', $q)) return 'command';
         if (preg_match('/\b(?:gestern|zuletzt|wann|wie oft|verlauf|historie|letzte\w*)\b/', $q)) return 'history';

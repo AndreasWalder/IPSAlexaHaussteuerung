@@ -145,6 +145,7 @@ function iah_ai_closure_label(string $label): ?string
 
 function iah_ai_closure_feedback(array $state): ?string
 {
+    if(!empty($state['closureConflict']))return null;
     $props=(array)($state['properties']??[]);
     $states=[];
     foreach (['open','endPositionStatus','status'] as $role) {
@@ -355,7 +356,7 @@ function iah_ai_query_house(array $devices, array $args, string $spoken = ''): a
                 if(count($closure['unknownDevices'])<50)
                     $closure['unknownDevices'][]=['deviceKey'=>$dev['id'],'name'=>$dev['name'],'room'=>$dev['room'],
                         'feedbackRoles'=>array_keys($dev['reads']??[]),
-                        'reason'=>empty($state['properties'])?'missing_feedback':'unrecognized_or_conflicting_feedback'];
+                        'reason'=>$state['closureConflict']??(empty($state['properties'])?'missing_feedback':'unrecognized_or_conflicting_feedback')];
             }
         }
         if ($property==='activity') {
@@ -534,7 +535,7 @@ function iah_ai_safe_voice_answer(array $result, int $maxWords = 20): ?string
         'temperature','targetTemperature'=>' Grad Celsius',
         'humidity','brightness','position','batteryLevel'=>' Prozent',
         'illuminance'=>' Lux','powerWatts','feedIn','selfConsumption','chargePower','dischargePower'=>' Watt',
-        'energy'=>' Kilowattstunden',default=>''
+        'energy'=>' Kilowattstunden','soilMoisture'=>' Prozent','windSpeed'=>' Meter pro Sekunde',default=>''
     };
     if (in_array($operation,['max','min','avg','sum'],true) && isset($result['best']['value'])) {
         $prefix=match($operation) {
@@ -548,6 +549,16 @@ function iah_ai_safe_voice_answer(array $result, int $maxWords = 20): ?string
     }
     if ($operation==='count')
         return 'Ich habe '.$found.' passende bestätigte Rückmeldungen gefunden.';
+    // A numeric reading is the answer, not the number of matching devices.
+    if($operation==='list'&&$found===1){
+        $row=$result['rows'][0]??[];
+        $value=$row['value']??$row['devices'][0]['value']??null;
+        $name=(string)($row['devices'][0]['name']??$row['name']??'');
+        if(is_numeric($value)&&!is_bool($value)&&$unit!==''){
+            $number=rtrim(rtrim(number_format((float)$value,2,',',''),'0'),',');
+            return $label.($name!==''?' bei '.$name:'').': '.$number.$unit.'.';
+        }
+    }
     // Keine Namen aus gekuerzten Geraetezeilen frei erfinden.
     $names=[];
     foreach((array)($result['rows']??[]) as $row){

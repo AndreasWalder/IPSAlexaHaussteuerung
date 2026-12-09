@@ -48,6 +48,8 @@ sc333_check(!str_contains(json_encode($structure), 'SENSITIVE')
     && !str_contains(json_encode($structure), 'PRIVATE'), 'Credentials leaked to inventory');
 
 // Main module's staging methods are verified using a tiny simulated IPS object tree.
+function IPS_GetKernelDir(): string { return sys_get_temp_dir().DIRECTORY_SEPARATOR; }
+
 class IPSModule
 {
     public int $InstanceID = 100;

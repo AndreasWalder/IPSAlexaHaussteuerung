@@ -566,8 +566,22 @@ function iah_rc_state(array $dev, bool $includeLastChange = false): array
         }
         // Position bleibt numerisch. Ein Endlagenstatus darf nur aus dem
         // expliziten Mapping abgeleitet werden, niemals pauschal aus 0/100.
-        if ($dev['type']==='blind' && !isset($properties['status'])
+        if ($dev['type']==='blind'
             && isset($properties['position']) && is_numeric($properties['position'])) {
+            // Compare independent feedback using explicit position-profile end labels.
+            $positionId=(int)($dev['reads']['position']??0);
+            $statusId=(int)($dev['reads']['status']??0);
+            $positionLabel=iah_ai_profile_label($positionId,$properties['position']);
+            $positionState=$positionLabel===null?null:iah_ai_closure_label($positionLabel);
+            $statusState=is_string($properties['status']??null)?iah_ai_closure_label($properties['status']):null;
+            if($positionState!==null&&$statusState!==null&&$positionId!==$statusId&&$positionState!==$statusState){
+                $out['closureConflict']='position_status_conflict';
+                iah_rc_log('blind.feedback_conflict',['device'=>$dev['name'],'room'=>$dev['room'],
+                    'positionId'=>$positionId,'statusId'=>$statusId,'position'=>$properties['position'],
+                    'positionMeaning'=>$positionState,'statusMeaning'=>$statusState]);
+            }
+            if($positionState!==null)$properties['endPositionStatus']=$positionState;
+            elseif(!isset($properties['status'])){
             $position=$properties['position'];
             foreach (['open'=>'offen','closed'=>'geschlossen'] as $meaning=>$label) {
                 $expected=$dev['stateMapping'][$meaning] ?? null;
@@ -575,6 +589,7 @@ function iah_rc_state(array $dev, bool $includeLastChange = false): array
                     $properties['endPositionStatus']=$label;
                     break;
                 }
+            }
             }
         }
         $out['properties']=$properties;
@@ -2376,8 +2391,10 @@ function iah_rc_voice_engine(
                 if($apiFirst && $name==='query_archive' && $upsTopic==='history'){
                     $args['domain']='usv';
                     $q=iah_rc_norm($text);
-                    if(preg_match('/netzausfall|stromausfall|strom ausgefallen|ausgefallen/u',$q)){
+                    if(preg_match('/netzausfall|netzausfaelle|stromausfall|stromausfaelle|strom ausgefallen/u',$q)){
+                        unset($args['type'],$args['deviceKey'],$args['group'],$args['room'],$args['floor']);
                         $args['name']='USV Netzausfall';$args['property']='alarm';
+                        iah_rc_log('archive.plan_corrected',['reason'=>'explicit_power_failure','domain'=>'usv','property'=>'alarm']);
                         $args['operation']=preg_match('/wie oft|wie haeufig/u',$q)?'count_active':'last_active';
                     }
                 }
@@ -2441,6 +2458,15 @@ function iah_rc_voice_engine(
                 if($apiFirst && !$wrote && count($calls)===1 && $name==='query_archive'){
                     $safeArchive=iah_archive_safe_answer($result);
                     if($safeArchive!==null)return $costFinish($safeArchive);
+                }
+                // A single measured numeric value does not need another API round.
+                if($apiFirst && !$wrote && !$wantsArchive && count($calls)===1 && $name==='query_house'
+                    && ($result['operation']??'')==='list' && (int)($result['matchedReadings']??0)===1
+                    && in_array($result['property']??'',['temperature','targetTemperature','humidity','brightness','position','batteryLevel','illuminance','powerWatts','energy','windSpeed','soilMoisture'],true)){
+                    $safe=iah_ai_safe_voice_answer($result,$maxWords);
+                    if($safe!==null&&!str_contains($safe,'passende Istwerte'))return $costFinish(array_replace(
+                        iah_rc_house_status_display($result,$args),['handled'=>true,'answer'=>$safe,
+                        'answerSource'=>'ai_verified_data','dataStatus'=>'read_completed']));
                 }
                 // Confirmed status counts need no extra model wording round.
                 if($apiFirst && !$wrote && $name==='query_house' && ($result['operation']??'')==='count'

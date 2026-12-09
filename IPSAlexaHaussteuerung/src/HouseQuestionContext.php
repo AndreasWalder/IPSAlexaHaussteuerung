@@ -126,7 +126,10 @@ final class IAHHouseQuestionContext
     public static function scope(string $target,array $catalog): ?array
     {
         $target=self::normalize($target);
+        // Speech recognition may supply an article instead of "im".
         $locations=self::locations($catalog);
+        $exact=array_filter($locations,static fn(array $r):bool=>in_array($target,$r['aliases'],true));
+        if($exact===[])$target=preg_replace('/^(?:der|die|das|den|dem|des) /D','',$target)??$target;
         $floor=self::floor($target);
         $floorRooms=array_filter($locations,static fn(array $r):bool=>$floor!==''&&$r['floorKey']===$floor);
         if($floor==='og'&&$floorRooms===[]){
