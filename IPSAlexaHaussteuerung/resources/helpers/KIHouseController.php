@@ -540,6 +540,17 @@ function iah_rc_state(array $dev, bool $includeLastChange = false): array
                     break;
                 }
             }
+            if($dev['type']==='blind'&&$role==='status'){
+                $profileLabel=iah_ai_profile_label((int)$id,$raw);
+                $profileState=$profileLabel===null?null:iah_ai_closure_label($profileLabel);
+                $mappedState=is_string($mapped)?iah_ai_closure_label($mapped):null;
+                if($profileState!==null&&$mappedState!==null&&$profileState!==$mappedState){
+                    $out['closureConflict']='status_mapping_profile_conflict';
+                    iah_rc_log('blind.feedback_conflict',['device'=>$dev['name'],'room'=>$dev['room'],
+                        'statusId'=>$id,'raw'=>$raw,'mappingMeaning'=>$mappedState,'profileMeaning'=>$profileState]);
+                    $mapped=null;
+                }elseif($profileState!==null)$mapped=$profileState;
+            }
             if($dev['type']==='robot'&&$role==='status'&&is_numeric($raw)&&!is_bool($raw)){
                 $statusLabel=iah_ai_profile_label((int)$id,$raw)
                     ??iah_ai_presentation_label((int)$id,$raw);
@@ -591,6 +602,10 @@ function iah_rc_state(array $dev, bool $includeLastChange = false): array
                 }
             }
             }
+        }
+        if(!empty($out['closureConflict'])){
+            $properties['status']=null;
+            unset($properties['endPositionStatus']);
         }
         $out['properties']=$properties;
         $out['availableProperties']=array_keys($properties);

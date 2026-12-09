@@ -209,11 +209,18 @@ function iah_archive_safe_answer(array $result): ?array
                 .' bis '.number_format((float)$max,2,',','.').' '.$unit];
         }
     }
-    if($rows===[])return null;
+    if($rows===[]){
+        $answer='Für diesen Zeitraum sind keine auswertbaren Archivwerte vorhanden.';
+        return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data','dataStatus'=>'no_data',
+            'displayTitle'=>'Archiv · '.$period,'displayIcon'=>'device',
+            'displayRows'=>[['label'=>'Archivprüfung','value'=>$answer]],
+            'historyDiagnostics'=>['partial'=>$partial,'missingCount'=>$result['missingCount']??0,
+                'queriedVariables'=>$result['queriedVariables']??0]];
+    }
     if($operation==='count_active'){
         $answer=$period.': '.($partial?'mindestens ':'').$total.' protokollierte aktive Phasen bei '.$count.' ausgewerteten Rückmeldungen.';
     }elseif($operation==='stats'&&in_array($statistic,['min','max'],true)&&$extrema!==[]
-        &&count(array_unique(array_column($extrema,'unit')))===1){
+        &&$extrema[0]['unit']!==''&&count(array_unique(array_column($extrema,'unit')))===1){
         $values=array_column($extrema,$statistic);
         $extreme=$statistic==='min'?min($values):max($values);
         $winners=array_values(array_filter($extrema,static fn($r):bool=>$r[$statistic]===$extreme));
@@ -508,6 +515,10 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
             'loggingActive'=>(bool)($inventory[$variableId]['AggregationActive']??false)];
         try {
             if ($op==='stats') {
+                // Symcon counter aggregation is based on differences, not absolute readings.
+                if(function_exists('AC_GetAggregationType')&&AC_GetAggregationType($archiveId,$variableId)===1){
+                    $missing[]=['name'=>$dev['name'],'reason'=>'counter_requires_delta_query'];$partial=true;continue;
+                }
                 if (!function_exists('AC_GetAggregatedValues')) {
                     $missing[]=['name'=>$dev['name'],'reason'=>'aggregates_unavailable'];continue;
                 }

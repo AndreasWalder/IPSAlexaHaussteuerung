@@ -132,7 +132,9 @@ sc333_check(IPS_GetScriptContent($editId) === '<?php return ["custom_edit"=>true
 $form = json_decode($module->GetConfigurationForm(), true, 512, JSON_THROW_ON_ERROR);
 $ui = json_encode($form, JSON_THROW_ON_ERROR);
 sc333_check(str_contains($ui, 'Navigation & Tabs')
-    && str_contains($ui, 'IAH_PreviewSystemNavigationUpdate')
+    && str_contains($ui, 'SystemNavigationEditRows')
+    && str_contains($ui, 'IAH_SaveSystemNavigationTab')
+    && str_contains($ui, 'IAH_CreateSystemNavigationTab')
     && !str_contains($ui, 'IAH_ScanSystemConfiguration')
     && !str_contains($ui, 'IAH_CleanupSystemNavigation')
     && !str_contains($ui, 'RoomsCatalog automatisch bereinigen'),

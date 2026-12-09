@@ -145,7 +145,7 @@ $GLOBALS['doorHistory'][47964]=[['TimeStamp'=>$now-20,'Value'=>true],['TimeStamp
 doorCheck($ask('Wann war die Haustür offen?',$inverted)['historyDiagnostics']['timestamp']===$frontAt,'Explicit inverted contact mapping is respected');
 $GLOBALS['doorHistory'][47964]=[['TimeStamp'=>$now-20,'Value'=>'invalid'],['TimeStamp'=>$frontAt,'Value'=>true]];
 doorCheck($ask('Wann war die Haustür offen?',$catalog)['historyDiagnostics']['partial'],'Unknown recent feedback prevents a definite latest claim');
-$today=(int)strtotime('today 00:00');$yesterday=$today-1;
+$today=(new DateTimeImmutable('today',new DateTimeZone('Europe/Vienna')))->getTimestamp();$yesterday=$today-1;
 $GLOBALS['doorHistory'][47964]=[['TimeStamp'=>$today,'Value'=>true],['TimeStamp'=>$yesterday,'Value'=>true]];
 doorCheck($ask('Wann war die Haustür offen gestern?',$catalog)['historyDiagnostics']['timestamp']===$yesterday,
     'Yesterday is constrained to its archive period, never the newer opening today');
