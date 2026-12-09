@@ -1705,7 +1705,8 @@ function iah_rc_voice_engine(
             $result['displayRows']=$result['displayRows']??$pvOverview['energyOverview'];
             $result['displayTitle']=$result['displayTitle']??'Photovoltaik';
             $result['displayIcon']=$result['displayIcon']??'energy';
-            $result['answerSource']=$result['answerSource']??'ai_energy_overview';
+            if(in_array($result['answerSource']??'',['ai',''],true))$result['answerSource']='ai_energy_overview';
+            else $result['answerSource']=$result['answerSource']??'ai_energy_overview';
         }
         if(!$wrote&&!empty($result['handled'])&&empty($result['awaitingLocation'])
             && !isset($result['displayRows'])&&is_array($lastReadResult)){
@@ -2385,7 +2386,7 @@ function iah_rc_voice_engine(
                     ($name==='query_house' && (int)($result['withProperty']??0)>0)
                     || ($name==='get_states' && (int)($result['matched']??0)>0)
                     || ($name==='query_archive' && (int)($result['foundHistory']??0)>0)
-                    || ($name==='query_energy' && (!empty($result['values']) || isset($result['value']) || isset($result['delta'])))))
+                    || ($name==='query_energy' && (!empty($result['values']) || isset($result['reading']['value']) || isset($result['value']) || isset($result['delta'])))))
                     $readSucceeded=true;
                 // Diagnose ist ein separater lokaler Logger. Keine
                 // Variablen-IDs, Profile oder unformatierten Istwerte an OpenAI.

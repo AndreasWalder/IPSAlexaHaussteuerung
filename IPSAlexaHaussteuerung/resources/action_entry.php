@@ -3659,7 +3659,8 @@ function Execute($request = null)
                                         IAH_RememberAlexaHouseQuestion(
                                             $instanceId, $iahHouseSessionId, $iahVoiceDeviceId, $houseQuestion,
                                             $iahAwaitingLocation,
-                                            $iahAwaitingDevice ? json_encode($homeAgentData['deviceChoices']??[],JSON_THROW_ON_ERROR) : ''
+                                            $iahAwaitingDevice ? json_encode($homeAgentData['deviceChoices']??[],JSON_THROW_ON_ERROR) : '',
+                                            json_encode($housePlan['scope']??null,JSON_THROW_ON_ERROR)
                                         );
                                     } catch (Throwable $ignored) {}
                                 }

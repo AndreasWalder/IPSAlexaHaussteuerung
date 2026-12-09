@@ -15,7 +15,8 @@ final class IAHSystemHistory
     {
         $out=[];
         $add=static function(array $m,string $domain,string $name,string $kind,string $property,string $room='')use(&$out):void {
-            if (empty($m['enabled'])) return;
+            if (empty($m['enabled'])
+                || preg_match('/pass(?:word|wort|key)|token|secret|credential|cookie|authorization/i',(string)($m['ident']??'').' '.(string)($m['title']??''))) return;
             $id=(int)($m['id']??0);
             try {
                 if ($id<=0||!IPS_VariableExists($id))return;
@@ -52,6 +53,53 @@ final class IAHSystemHistory
                 if (isset($out[$p['id']])) $out[$p['id']]+= ['irrigationRole'=>$role,'zone'=>(int)($p['zone']??0)];
             }
         }
+        // Other published provider bindings can participate in archive queries,
+        // without granting write access or scanning unrelated Symcon objects.
+        foreach ((array)($catalog['dataSources']??[]) as $source) {
+            if(!is_array($source)||empty($source['kiEnabled']))continue;
+            $provider=(string)($source['provider']??'');
+            if($provider==='IPSUSV' && !empty($source['kiReadOnly']) && !empty($source['readOnly'])
+                && empty($source['allowWrites']) && IAHUps::validInstance((int)($source['sourceInstanceId']??0))){
+                foreach((array)($source['metrics']??[]) as $ident=>$metric){
+                    if(!is_array($metric)||empty($metric['enabled'])||empty($metric['readOnly'])
+                        ||!IAHUps::validMetric((int)$source['sourceInstanceId'],(string)$ident,$metric))continue;
+                    $property=match($ident){
+                        'BatteryCharge'=>'batteryLevel','Temperature'=>'temperature','UtilityFail','FaultActive','BatteryLow'=>'alarm',
+                        'OnBattery','Bypass','TestActive','ShutdownActive'=>'power',
+                        'OutputVA','LoadPercent','RuntimeMinutes','InputVoltage','OutputVoltage','InputFrequency','OutputFrequency','OutputCurrent'=>'status',
+                        default=>''
+                    };
+                    if($property==='')continue;
+                    $schema=IAHUps::schema()[$ident];
+                    $m=['id'=>(int)$metric['id'],'parent'=>(int)$source['sourceInstanceId'],'ident'=>$ident,
+                        'type'=>$schema[0],'title'=>$schema[1],'enabled'=>true];
+                    $add($m,'usv','USV '.$schema[1],$schema[0]===0?'binary':'numeric',$property);
+                    if(isset($out[$m['id']]))$out[$m['id']]['unit']=$schema[2];
+                }
+            }elseif($provider==='ObjectTreeHeating'){
+                foreach((array)($source['metrics']??[]) as $metric){
+                    if(!is_array($metric)||empty($metric['enabled'])||!IAHHeatingSystemQuery::matchesVariable($metric))continue;
+                    $property=match($metric['unit']??''){'°C'=>'temperature','W'=>'powerWatts','kWh'=>'energy','%'=>'status',default=>''};
+                    if($property===''||!in_array($metric['type']??-1,[1,2],true))continue;
+                    $m=$metric;$m['title']=(string)($metric['label']??$metric['ident']);
+                    $label=(IAHHeatingSystemQuery::TITLES[$metric['group']??'']??'Heizung').' '.$m['title'];
+                    $add($m,'heizung',$label,'numeric',$property);
+                    if(isset($out[$m['id']]))$out[$m['id']]['unit']=(string)$metric['unit'];
+                }
+            }elseif($provider==='HouseholdDevices'){
+                foreach((array)($source['devices']??[]) as $device){
+                    if(!is_array($device)||empty($device['enabled']))continue;
+                    foreach((array)($device['variables']??[]) as $metric){
+                        if(!is_array($metric)||empty($metric['enabled'])||!empty($metric['writable'])
+                            ||!IAHHouseholdDevices::matches($metric)||!in_array($metric['type']??-1,[0,1,2],true))continue;
+                        $property=match($metric['role']??''){'temperature'=>'temperature','power'=>'power','status','progress','remaining'=>'status',default=>''};
+                        if($property==='')continue;
+                        $add($metric,'hausgeraete',(string)$device['name'].' '.$metric['title'],
+                            $metric['type']===0?'binary':'numeric',$property);
+                    }
+                }
+            }
+        }
         foreach (iah_rc_index_catalog($catalog,true) as $dev) foreach ((array)$dev['reads'] as $property=>$id) {
             if (isset($out[$id])||!in_array($property,['temperature','humidity','soilMoisture','windSpeed','motion','power','open','alarm'],true)) continue;
             try {
@@ -79,7 +127,8 @@ final class IAHSystemHistory
                 'reads'=>[$b['property']=>$b['id']],'read'=>$b['id'],'writes'=>[],'write'=>0,'writeRoles'=>[],'writable'=>false,
                 'roomAliases'=>[],'synonyms'=>[$b['name'],$b['label']],'typed'=>false,'archiveOnly'=>false,'archiveSourceId'=>$b['id'],
                 'min'=>null,'max'=>null,'setpoint'=>0,'legacyTemperatureRead'=>false,
-                'readOnly'=>true,'kiReadOnly'=>true,'aliases'=>[$b['name'],$b['label']],'stateMapping'=>['on'=>true,'off'=>false]];
+                'readOnly'=>true,'kiReadOnly'=>true,'aliases'=>[$b['name'],$b['label']],'archiveUnit'=>$b['unit'],
+                'stateMapping'=>['on'=>true,'off'=>false]];
         }
         return $devices;
     }
@@ -186,6 +235,8 @@ final class IAHSystemHistory
         $candidates=array_filter($all,static fn($b):bool=>$watering?$b['domain']==='bewaesserung'&&$b['kind']==='binary':$b['property']===$property);
         if (($scope['type']??'')==='domain') $candidates=array_filter($candidates,static fn($b):bool=>$b['domain']===$scope['domain']);
         elseif (in_array($scope['type']??'',['room','floor'],true)) $candidates=array_filter($candidates,static fn($b):bool=>in_array($b['room'],(array)$scope['rooms'],true));
+        if(preg_match('/\b(?:usv|ups|unterbrechungsfreie stromversorgung)\b/',$q))$candidates=array_filter($candidates,static fn($b):bool=>$b['domain']==='usv');
+        elseif(IAHHeatingSystemQuery::topic($text)!==null)$candidates=array_filter($candidates,static fn($b):bool=>$b['domain']==='heizung');
         if (($frost&&$scope===null)||preg_match('/draussen|aussen/',$q)) $candidates=array_filter($candidates,static fn($b):bool=>$b['ident']==='tempf');
         foreach (['rasen','hecke','beet','ost','sued','west','mitte'] as $name) if (preg_match('/\b'.$name.'\b/',$q)) $candidates=array_filter($candidates,static fn($b):bool=>str_contains(IAHHouseQuestionContext::normalize($b['name']),$name));
         if (preg_match('/\bkreis (\d+)\b/',$q,$z)) $candidates=array_filter($candidates,static fn($b):bool=>($b['zone']??0)===(int)$z[1]);

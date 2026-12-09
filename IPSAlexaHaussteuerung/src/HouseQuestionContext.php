@@ -197,10 +197,14 @@ final class IAHHouseQuestionContext
     public static function timeFollowUp(string $text,string $previous): ?string
     {
         $q=self::normalize($text);
-        if (!preg_match('/\b(?:wann|war|frost|wie oft|wie lange|verlauf|historie|wetter|vorhersage)\b/',self::normalize($previous))) return null;
+        if (!preg_match('/\b(?:wann|war|frost|wie oft|wie lange|verlauf|historie|wetter|vorhersage|temperatur|warm|kalt|luftfeucht\w*|bodenfeucht\w*|verbrauch|ertrag|leistung|akku|batterie|regen|wind)\b/',self::normalize($previous))) return null;
         if (!preg_match('/^(?:und )?(?:am )?(heute|gestern|vorgestern|morgen|uebermorgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)$/D',$q,$m)) return null;
         $base=preg_replace('/\b(?:heute|gestern|vorgestern|morgen|übermorgen|uebermorgen|(?:am\s+)?(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag))\b/iu','',$previous)??$previous;
-        return trim(preg_replace('/\s+/u',' ',rtrim($base," ?.!"))??$base).' '.$m[1];
+        $base=trim(preg_replace('/\s+/u',' ',rtrim($base," ?.!"))??$base);
+        $base=preg_replace('/\bist\b/ui','war',$base)??$base;
+        $base=preg_replace('/\bsind\b/ui','waren',$base)??$base;
+        $base=preg_replace('/\b(?:gerade|aktuell|momentan)\b/ui','',$base)??$base;
+        return trim(preg_replace('/\s+/u',' ',$base)??$base).' '.$m[1];
     }
 
     /** Find explicit room/floor phrases in full questions, using longest labels first. */

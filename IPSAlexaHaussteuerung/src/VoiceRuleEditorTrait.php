@@ -1424,7 +1424,11 @@ trait IAHVoiceRuleEditorTrait
         if (!class_exists('IAHHomeConnect', false)) require_once __DIR__.'/../resources/helpers/HomeConnect.php';
         $entry=$key!==''?($this->houseQuestionContexts()[$key]??[]):[];
         $timeQuestion=IAHHouseQuestionContext::timeFollowUp($spoken,(string)($entry['question']??''));
-        if ($timeQuestion!==null) return ['question'=>$timeQuestion];
+        if ($timeQuestion!==null) {
+            $saved=is_array($entry['scope']??null)?$entry['scope']:null;
+            $scope=$saved!==null?IAHHouseQuestionContext::validateChoiceScope($saved,$catalog):null;
+            return $scope!==null?['question'=>$timeQuestion,'scope'=>$scope]:['question'=>$timeQuestion];
+        }
         $devicePlan=$this->pendingHouseDevicePlan($spoken,$entry,$catalog);
         if ($devicePlan!==null) {
             if (isset($devicePlan['question'])) $this->updateHouseQuestionContext($key,null);
@@ -1533,6 +1537,7 @@ trait IAHVoiceRuleEditorTrait
             && trim($plan['question'])!=='')
             $this->updateHouseQuestionContext($key,[
                 'question'=>mb_substr($plan['question'],0,500,'UTF-8'),
+                'scope'=>is_array($plan['scope']??null)?array_intersect_key($plan['scope'],array_flip(['type','name','domain','rooms'])):null,
                 'awaitingLocationUntil'=>$awaiting?time()+90:0,
                 'awaitingDeviceUntil'=>$awaitingDevice?time()+90:0,'deviceChoices'=>$choices,
                 'choiceQuestion'=>mb_substr((string)($result['choiceQuestion']??(isset($choices[0]['scope'])?'Welche Anlage oder welchen Bereich meinst du?':'Welches Gerät meinst du?')),0,140),
@@ -1563,7 +1568,13 @@ trait IAHVoiceRuleEditorTrait
         if ($key==='' || $deviceId==='') return false;
         $entry=$this->houseQuestionContexts()[$key]??[];
         if (IAHHouseQuestionContext::timeFollowUp($spoken,(string)($entry['question']??''))!==null) return true;
-        if ((int)($entry['awaitingLocationUntil']??0)<=time() && (int)($entry['awaitingDeviceUntil']??0)<=time()) return false;
+        if ((int)($entry['awaitingLocationUntil']??0)<=time() && (int)($entry['awaitingDeviceUntil']??0)<=time()) {
+            if(empty($entry['question']))return false;
+            $target=IAHHouseQuestionContext::followUp($spoken);
+            if($target===null)return false;
+            $catalog=IAHVoiceRuleLiteralReader::read($this->getScriptContent($catalogId))??[];
+            return IAHHouseQuestionContext::scope($target,$catalog)!==null;
+        }
         $catalog=IAHVoiceRuleLiteralReader::read($this->getScriptContent($catalogId))??[];
         if ($this->pendingHouseDevicePlan($spoken,$entry,$catalog)!==null) return true;
         if ($this->pendingHouseLocationScope($spoken,$catalog,$entry)!==null
@@ -1578,11 +1589,12 @@ trait IAHVoiceRuleEditorTrait
     }
 
     public function RememberAlexaHouseQuestion(string $sessionId,string $deviceId,string $question,
-        bool $awaitingLocation=false,string $deviceChoicesJson=''): void
+        bool $awaitingLocation=false,string $deviceChoicesJson='',string $scopeJson=''): void
     {
         $choices=strlen($deviceChoicesJson)<=12*1000?json_decode($deviceChoicesJson,true):null;
+        $scope=strlen($scopeJson)<=12*1000?json_decode($scopeJson,true):null;
         $this->rememberHouseQuestion($this->alexaHouseQuestionKey($sessionId,$deviceId),
-            ['question'=>$question],['contextEligible'=>true,'awaitingLocation'=>$awaitingLocation,
+            ['question'=>$question,'scope'=>is_array($scope)?$scope:null],['contextEligible'=>true,'awaitingLocation'=>$awaitingLocation,
                 'awaitingDevice'=>is_array($choices)&&count($choices)>1,'deviceChoices'=>$choices??[]]);
     }
 

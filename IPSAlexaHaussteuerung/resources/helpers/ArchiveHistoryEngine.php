@@ -95,12 +95,17 @@ function iah_archive_period(string $period): array
     $start=match($period){
         'today'=>(int)strtotime('today 00:00'),
         'yesterday'=>(int)strtotime('yesterday 00:00'),
+        'vorgestern'=>(int)strtotime('-2 days 00:00'),
         '7d'=>$now-7*(24 * 60 * 60),
         '30d'=>$now-30*(24 * 60 * 60),
         '90d'=>$now-90*(24 * 60 * 60),
         default=>0
     };
-    $end=$period==='yesterday' ? ((int)strtotime('today 00:00')-1) : $now;
+    $end=match($period){
+        'yesterday'=>(int)strtotime('today 00:00')-1,
+        'vorgestern'=>(int)strtotime('yesterday 00:00')-1,
+        default=>$now
+    };
     return [$start,$end];
 }
 
@@ -122,6 +127,11 @@ function iah_archive_activity_state(mixed $value,array $dev,string $property): ?
     }
     if ($property!=='motion' && !in_array($property,['power','open','online','alarm','waterLeak','armed'],true))
         return null;
+    // An explicit feedback mapping also wins for an inverted Boolean.
+    foreach (['on'=>true,'off'=>false] as $key=>$state) {
+        $expected=$dev['stateMapping'][$key]??null;
+        if ($expected!==null&&get_debug_type($expected)===get_debug_type($value)&&$expected===$value) return $state;
+    }
     if (is_bool($value))return $value;
     $id=(int)($dev['reads'][$property]??0);
     if ($id>0&&function_exists('IPS_GetVariable')&&IPS_VariableExists($id)
@@ -301,7 +311,7 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
         && !array_key_exists($property,RCCDeviceTypeRegistry::fields()))
         return ['ok'=>false,'error'=>'invalid_property'];
     $period=(string)($args['period']??'');
-    if (!in_array($period,['all','today','yesterday','7d','30d','90d'],true))
+    if (!in_array($period,['all','today','yesterday','vorgestern','7d','30d','90d'],true))
         $period=$op==='count_active'?'today':'all';
     [$start,$end]=iah_archive_period($period);
     $filters=[];
