@@ -1734,7 +1734,7 @@ function iah_rc_voice_engine(
     if(isset($cfg['_deadline']))$deadline=min($deadline,(float)$cfg['_deadline']);
     $archiveId=(int)($cfg['archive_control_id']??0);
     $wantsArchive=$archiveId>0 && (bool)preg_match(
-        '/\b(wann|zuletzt|letzte[rsn]?|wie oft|wie haeufig|wie häufig|wie lange|seit wann|verlauf|historie|ereignisse|gestern|vorgestern|pro tag|in den letzten|vorletzte)\b/ui',$text);
+        '/\b(wann|zuletzt|letzte[rsn]?|wie oft|wie haeufig|wie häufig|wie lange|seit wann|verlauf|historie|ereignisse|gestern|vorgestern|pro tag|in den letzten|vorletzte|letzten monat|letzte woche|diese woche|diesen monat|durchschnitt|minimum|maximum)\b/ui',$text);
     $scope=is_array($cfg['question_scope']??null)?$cfg['question_scope']:null;
     // Keep Alexa summaries long enough to finish a sentence and include their key values.
     $maxWords=max(28,min(45,(int)($cfg['max_words']??32)));
@@ -2157,15 +2157,16 @@ function iah_rc_voice_engine(
                 .'Bei Bewegung operation=last_active, property=motion (true-Ereignis '
                 .'statt letztem false-Wert!), period=all. Fuer zeitlichen letzten '
                 .'Wertwechsel operation=last_change. Fuer Anzahl operation=count_active '
-                .'und period=today/yesterday/7d/30d. Fuer Tagesmittelwerte '
-                .'operation=stats; keine ungeprueften Summen erfinden. '
+                .'und period=today/yesterday/7d/30d. Fuer Dauer eines bestaetigten aktiven Zustands operation=duration_active mit begrenztem Zeitraum. Fuer Tagesmittelwerte '
+                .'operation=stats; statistic=min/max/range fuer Extremwert/Rangvergleich oder Wertebereich; keine ungeprueften Summen erfinden. '
                 .'Nie willkuerliche IPS-IDs, sondern nur freigegebene Geraetenamen.',
                 $props+[
                     'property'=>['type'=>'string'],
                     'operation'=>['type'=>'string','enum'=>[
-                        'last_active','last_change','count_active','history','stats']],
+                        'last_active','last_change','count_active','duration_active','history','stats']],
+                    'statistic'=>['type'=>'string','enum'=>['min','max','range']],
                     'period'=>['type'=>'string','enum'=>[
-                        'all','today','yesterday','vorgestern','7d','30d','90d']],
+                        'all','today','yesterday','vorgestern','7d','30d','90d','this_week','last_week','this_month','last_month']],
                     'limit'=>['type'=>'integer','minimum'=>1,'maximum'=>10]
                 ]);
         }

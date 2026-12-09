@@ -130,6 +130,12 @@ ck353(count($archiveMatches)===1
     && ($archiveMatches[0]['type']??'')==='SelectInstance'
     && ($archiveMatches[0]['moduleID']??'')==='{43192F0B-135B-4CE7-A0A7-1475603F3060}',
     'Archive Control must be the only new selectable setting');
+$range=iah_archive_safe_answer(['ok'=>true,'operation'=>'stats','statistic'=>'min','period'=>'yesterday',
+    'devices'=>[['name'=>'A','unit'=>'°C','range'=>['min'=>20,'max'=>24]],['name'=>'B','unit'=>'°C','range'=>['min'=>17,'max'=>22]]]]);
+ck353(str_contains($range['answer'],'17,00')&&str_contains($range['answer'],'bei B'),'minimum across all matching devices, not first row');
+$duration=iah_archive_safe_answer(['ok'=>true,'operation'=>'duration_active','period'=>'today','partial'=>true,
+    'devices'=>[['name'=>'A','durationLowerBoundSeconds'=>3600]]]);
+ck353($duration['dataStatus']==='partial'&&str_contains($duration['answer'],'Mindestens 1 h'),'duration with missing coverage remains a lower bound');
 @unlink($GLOBALS['archiveTestTmp'].'/701.php');
 @rmdir($GLOBALS['archiveTestTmp']);
 echo "PASS V3.5.3: selectable archive, unbound motion source, true-event history and protected catalog\n";
