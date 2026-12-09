@@ -151,6 +151,49 @@ function iah_archive_matches_active(mixed $value,array $dev,string $property): b
 }
 
 /** Render only recorded archive facts after an API wording failure. */
+/** Count and daily extrema are derived from actual archive data, never from model wording. */
+function iah_archive_safe_answer(array $result): ?array
+{
+    $latest=iah_archive_safe_latest_answer($result);
+    if($latest!==null)return $latest;
+    if(empty($result['ok'])||!in_array($result['operation']??'',['count_active','stats'],true))return null;
+    $rows=[];$partial=!empty($result['partial']);$total=0;$count=0;
+    $operation=$result['operation'];
+    $period=match($result['period']??''){
+        'today'=>'Heute','yesterday'=>'Gestern','vorgestern'=>'Vorgestern','7d'=>'Letzte 7 Tage',
+        '30d'=>'Letzte 30 Tage','90d'=>'Letzte 90 Tage',default=>'Aufgezeichneter Zeitraum'
+    };
+    foreach((array)($result['devices']??[]) as $d){
+        if(!is_array($d))continue;
+        if($operation==='count_active'){
+            if(!isset($d['count'])&&!isset($d['countLowerBound']))continue;
+            $n=(int)($d['count']??$d['countLowerBound']);
+            $uncertain=!isset($d['count'])||!empty($d['incomplete']);
+            $partial=$partial||$uncertain;$total+=$n;$count++;
+            $rows[]=['label'=>(string)$d['name'],'value'=>($uncertain?'Mindestens ':'').$n.' aktive Phasen'];
+        }else{
+            $min=$d['range']['min']??null;$max=$d['range']['max']??null;
+            if(!is_numeric($min)||!is_numeric($max))continue;
+            $unit=(string)($d['unit']??'');
+            $rows[]=['label'=>(string)$d['name'],'value'=>number_format((float)$min,2,',','.')
+                .' bis '.number_format((float)$max,2,',','.').' '.$unit];
+        }
+    }
+    if($rows===[])return null;
+    if($operation==='count_active'){
+        $answer=$period.': '.($partial?'mindestens ':'').$total.' protokollierte aktive Phasen bei '.$count.' ausgewerteten Rückmeldungen.';
+    }else{
+        $first=$rows[0];$answer=$period.': '.$first['label'].', '.$first['value'].'.';
+        if(count($rows)>1)$answer.=' Weitere ausgewertete Bereiche stehen auf dem Display.';
+    }
+    if($partial)$answer.=' Die Archiv-Auswertung ist unvollständig.';
+    return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data',
+        'dataStatus'=>$partial?'partial':'read_completed','contextEligible'=>true,'reportReady'=>true,
+        'displayTitle'=>'Archiv · '.$period,'displayIcon'=>'device','displayRows'=>$rows,
+        'historyDiagnostics'=>['partial'=>$partial,'queriedVariables'=>$result['queriedVariables']??0,
+            'missingCount'=>$result['missingCount']??0,'period'=>$result['period']??'']];
+}
+
 function iah_archive_safe_latest_answer(array $result): ?array
 {
     if(empty($result['ok']) || !in_array($result['operation']??'',['last_active','last_change'],true))return null;
@@ -313,6 +356,9 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
     $period=(string)($args['period']??'');
     if (!in_array($period,['all','today','yesterday','vorgestern','7d','30d','90d'],true))
         $period=$op==='count_active'?'today':'all';
+    if(preg_match('/\bvorgestern\b/ui',$spoken))$period='vorgestern';
+    elseif(preg_match('/\bgestern\b/ui',$spoken))$period='yesterday';
+    elseif(preg_match('/\bheute\b/ui',$spoken))$period='today';
     [$start,$end]=iah_archive_period($period);
     $filters=[];
     foreach (['deviceKey','name','room','floor','domain','group','type'] as $field)
@@ -400,7 +446,10 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
         $searched++;
         $dev['reads'][$role]=$variableId;
         $entry=['deviceKey'=>$dev['id'],'name'=>$dev['name'],'room'=>$dev['room'],
-            'property'=>$role,'firstArchivedAt'=>isset($inventory[$variableId]['FirstTime'])
+            'property'=>$role,'unit'=>(string)($dev['archiveUnit']??match($role){
+                'temperature'=>'°C','humidity','batteryLevel','soilMoisture','brightness','position'=>'%',
+                'powerWatts'=>'W','energy'=>'kWh','illuminance'=>'lx',default=>''
+            }),'firstArchivedAt'=>isset($inventory[$variableId]['FirstTime'])
                 ? date('c',(int)$inventory[$variableId]['FirstTime']):null,
             'lastArchivedAt'=>isset($inventory[$variableId]['LastTime'])
                 ? date('c',(int)$inventory[$variableId]['LastTime']):null,
@@ -415,6 +464,14 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                 if (!is_array($agg) || $agg===[]) {
                     $missing[]=['name'=>$dev['name'],'reason'=>'no_statistics'];continue;
                 }
+                $mins=[];$maxs=[];
+                foreach($agg as $day){
+                    if(!is_array($day))continue;
+                    if(is_numeric($day['Min']??null))$mins[]=(float)$day['Min'];
+                    if(is_numeric($day['Max']??null))$maxs[]=(float)$day['Max'];
+                }
+                if($mins!==[]&&$maxs!==[])$entry['range']=['min'=>min($mins),'max'=>max($maxs)];
+                if(count($agg)>=31){$entry['incomplete']=true;$partial=true;}
                 $entry['dailyAggregates']=array_slice(array_map(
                     static fn(array $v):array=>['date'=>date('Y-m-d',(int)($v['TimeStamp']??0)),
                         'avg'=>$v['Avg']??null,'min'=>$v['Min']??null,'max'=>$v['Max']??null],
@@ -435,7 +492,11 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                         $at=(int)($v['TimeStamp']??0);
                         if ($at<=0)continue;
                         $raw=$v['Value']??null;
-                        $active=iah_archive_matches_active($raw,$dev,$role);
+                        $activeState=iah_archive_activity_state($raw,$dev,$role);
+                        $active=$activeState===true;
+                        if(in_array($op,['last_active','count_active'],true)&&$activeState===null){
+                            $entry['incomplete']=true;$partial=true;
+                        }
                         if ($op==='count_active') $countSamples[$at][]=$raw;
                         if (in_array($op,['last_active','count_active'],true) && !$active)
                             continue;

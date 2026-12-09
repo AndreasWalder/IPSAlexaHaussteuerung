@@ -2063,10 +2063,11 @@ function iah_rc_voice_engine(
         if($preview||$scope!==null||IAHHouseQuestionContext::isNewQuestion($text))$preferRead=true;
         // Route clear provider/status requests to the existing authoritative reader;
         // the API still receives the question before any report is returned.
-        $providerRead=$apiFirst && $preferRead && (IAHUps::topic($text)!==null
+        $upsTopic=IAHUps::topic($text);
+        $providerRead=$apiFirst && $preferRead && (($upsTopic!==null && $upsTopic!=='history')
             || (!$wantsArchive && preg_match('/\b(?:wie geht|wie steht|status|zustand)\b/u',iah_rc_norm($text))
                 && IAHPvStatusQuestion::match($text)===''));
-        $firstReadTool=$providerRead?'read_house_answer':'dynamic_read';
+        $firstReadTool=$providerRead?'read_house_answer':($apiFirst&&$archiveId>0&&$upsTopic==='history'?'query_archive':'dynamic_read');
         if($apiFirst)iah_rc_log('query.plan',['firstTool'=>$firstReadTool,'archiveRequested'=>$wantsArchive,
             'sourceProviders'=>array_count_values(array_map(static fn($s):string=>is_array($s)?(string)($s['provider']??'unknown'):'invalid',
                 (array)($catalog['dataSources']??[])))]);
@@ -2149,7 +2150,7 @@ function iah_rc_voice_engine(
                     'operation'=>['type'=>'string','enum'=>[
                         'last_active','last_change','count_active','history','stats']],
                     'period'=>['type'=>'string','enum'=>[
-                        'all','today','yesterday','7d','30d','90d']],
+                        'all','today','yesterday','vorgestern','7d','30d','90d']],
                     'limit'=>['type'=>'integer','minimum'=>1,'maximum'=>10]
                 ]);
         }
@@ -2167,7 +2168,11 @@ function iah_rc_voice_engine(
             'deviceTypes'=>$catalogSchema['types'],
             'availableLiveProperties'=>$catalogSchema['properties'],
             'rooms'=>$catalogSchema['rooms'],
-            'archiveCapabilities'=>$archiveId>0?iah_ai_schema($archiveDevices):[]
+            'archiveCapabilities'=>$archiveId>0?iah_ai_schema($archiveDevices):[],
+            'archiveSourceMetrics'=>$wantsArchive?array_values(array_map(static fn($d):array=>[
+                'name'=>$d['name'],'domain'=>$d['domain'],'roles'=>array_keys($d['reads']??[]),'unit'=>$d['archiveUnit']??''
+            ],array_slice(array_filter($archiveDevices,static fn($d):bool=>isset($d['archiveUnit'])
+                && ($upsTopic!=='history'||($d['domain']??'')==='usv')),0,50))):[]
         ],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
         $energyContext=$wantsEnergy ? json_encode(iah_energy_schema($energySources),
             JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE) : '';
@@ -2197,6 +2202,8 @@ function iah_rc_voice_engine(
             .'Wähle bereits beim ersten Werkzeugaufruf das passende Werkzeug. '
             .'Für generische Zählungen und Messwertvergleiche direkt query_house; für Zeitpunkte und Verläufe direkt query_archive. '
             .'read_house_answer nur für vorhandene Fachauswertungen oder benannte Geräteberichte. '
+            .'Historische USV-Abfragen mit query_archive, domain usv und passender archivierter Rückmeldung aus archiveSourceMetrics. '
+            .'USV-Werte sind keine Huawei-PV-Werte. Bei Netzausfall die USV-Netzausfall-Rückmeldung wählen. '
             .'Wenn eine Tür oder ein Fenster zuletzt offen war, query_archive mit property=open, operation=last_active verwenden. '
             .'Wenn eine Namenssuche leer ist, suche einmal ohne den Namen, aber mit Raum und Gerätetyp. '
             .'Niemals den letzten Wertwechsel aus get_devices als Öffnungsereignis ausgeben. '
@@ -2366,6 +2373,14 @@ function iah_rc_voice_engine(
                     unset($args['type']);$args['domain']='licht';
                     iah_rc_log('query.filter_corrected',['reason'=>'include_all_light_feedback','domain'=>'licht']);
                 }
+                if($apiFirst && $name==='query_archive' && $upsTopic==='history'){
+                    $args['domain']='usv';
+                    $q=iah_rc_norm($text);
+                    if(preg_match('/netzausfall|stromausfall|strom ausgefallen|ausgefallen/u',$q)){
+                        $args['name']='USV Netzausfall';$args['property']='alarm';
+                        $args['operation']=preg_match('/wie oft|wie haeufig/u',$q)?'count_active':'last_active';
+                    }
+                }
                 $result=$name==='query_house'
                     ? iah_ai_query_house($devices,$args,$text)
                     : ($name==='query_archive'
@@ -2424,7 +2439,7 @@ function iah_rc_voice_engine(
                         'answerSource'=>'energy_overview','displayTitle'=>'Photovoltaik','displayIcon'=>'energy','displayRows'=>$pvOverview['energyOverview']]);
                 }
                 if($apiFirst && !$wrote && count($calls)===1 && $name==='query_archive'){
-                    $safeArchive=iah_archive_safe_latest_answer($result);
+                    $safeArchive=iah_archive_safe_answer($result);
                     if($safeArchive!==null)return $costFinish($safeArchive);
                 }
                 // Confirmed status counts need no extra model wording round.
@@ -2457,7 +2472,7 @@ function iah_rc_voice_engine(
                 :['handled'=>true,'answer'=>$pvOverview['answer']]);
         }
         if(is_array($lastArchiveResult)&&!$wrote){
-            $safe=iah_archive_safe_latest_answer($lastArchiveResult);
+            $safe=iah_archive_safe_answer($lastArchiveResult);
             if($safe!==null)return $costFinish($apiFirst?iah_rc_api_fallback($safe,$failure):$safe);
         }
         if(is_array($lastReadResult)){

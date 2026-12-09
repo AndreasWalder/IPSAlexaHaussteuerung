@@ -117,4 +117,15 @@ $report=['handled'=>true,'answerSource'=>'ups','answer'=>'Netzbetrieb. Akku 100 
 $silent=iah_rc_api_fallback($report,['errorKind'=>'api_timeout','failureAnswer'=>'Die KI-Abfrage hat zu lange gedauert.']);
 ck345($silent['answer']===$report['answer'] && $silent['displayRows']===$report['displayRows']
     && $silent['apiFailure']['errorKind']==='api_timeout','Completed reports keep technical diagnostics out of speech and visual facts');
-echo "PASS: verified count wording, partial archive fallback and silent complete reports.\n";
+$houseCalls=0;
+$houseReport=iah_rc_voice('Wie geht es meinem Haus?',$cfg,$catalog,static function()use(&$houseCalls,$tool):array{
+    $houseCalls++;return $tool('read_house_answer',['readOnly'=>true]);
+});
+ck345($houseCalls===1 && $houseReport['answerSource']==='house_overview' && !empty($houseReport['displayRows'])
+    && !str_contains($houseReport['answer'],'API'),'House overview uses typed independent categories in one planning call');
+$historyCount=iah_archive_safe_answer(['ok'=>true,'operation'=>'count_active','period'=>'yesterday','partial'=>true,
+    'devices'=>[['name'=>'Test A','count'=>3],['name'=>'Test B','countLowerBound'=>2,'incomplete'=>true]]]);
+ck345(str_contains($historyCount['answer'],'mindestens 5') && $historyCount['dataStatus']==='partial','Partial history counts never imply complete coverage');
+ck345(iah_archive_activity_state(false,['stateMapping'=>['on'=>false,'off'=>true]],'power')===true,'Archive honors inverted boolean mappings');
+ck345(IAHHouseQuestionContext::timeFollowUp('Und gestern?','Wie warm ist es im Büro?')==='Wie warm war es im Büro gestern','Time follow-up preserves topic');
+echo "PASS: verified count wording, typed house overview, partial archive counts and silent complete reports.\n";

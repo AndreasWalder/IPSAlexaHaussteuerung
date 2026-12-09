@@ -4623,7 +4623,7 @@ class RoomsCatalogConfigurator extends IPSModule
             $prodSource=(string)IPS_GetScriptContent($prodId);
             if (!RCCDeviceTechnicalAudit::isLiteralArraySource($editSource)
                 || !is_array(IAHVoiceRuleLiteralReader::read($editSource))) {
-                throw new \RuntimeException('EDIT ist kein statischer Array-Katalog. '
+                throw new \RuntimeException('EDIT ist kein statisches PHP-Array. '
                     .'Bitte zuerst EDIT ALS STATISCHES ARRAY REPARIEREN (mit Backup) verwenden.');
             }
             $editCatalog=$this->loadRoomsCatalog($editId,'EDIT');
