@@ -1639,7 +1639,7 @@ function iah_rc_house_overview(array $catalog,string $text,?array $scope=null): 
         if($parts!==[]){$read++;$rows[]=['label'=>$dev['name'],'value'=>implode(' · ',$parts)];}
     }
     if($read===0)return ['handled'=>true,'answer'=>'Für die Hausübersicht fehlen lesbare Rückmeldungen.',
-        'answerSource'=>'house_overview','reportReady'=>true,'dataStatus'=>'no_data'];
+        'answerSource'=>'house_overview','reportReady'=>true,'dataStatus'=>'no_data','displayRows'=>[]];
     $answer='Hausübersicht. '.($facts!==[]?implode('. ',$facts).'. ':'').'Weitere freigegebene Messwerte stehen auf dem Display.';
     return ['handled'=>true,'answer'=>$answer,'answerSource'=>'house_overview','reportReady'=>true,
         'dataStatus'=>$unknown>0?'partial':'read_completed','contextEligible'=>true,
@@ -2358,7 +2358,7 @@ function iah_rc_voice_engine(
                     }
                     if($apiFirst && count($calls)===1 && (!empty($localAnswer['reportReady']) || iah_rc_status_report($localAnswer))){
                         if(in_array($localAnswer['dataStatus']??'',['read_completed','partial'],true))$readSucceeded=true;
-                        iah_rc_log('report.complete',['source'=>$localAnswer['answerSource'],'rows'=>count($localAnswer['displayRows'])]);
+                        iah_rc_log('report.complete',['source'=>$localAnswer['answerSource'],'dataStatus'=>$localAnswer['dataStatus']??'unknown','rows'=>count((array)($localAnswer['displayRows']??[]))]);
                         return $costFinish($localAnswer);
                     }
                     $messages[]=['role'=>'tool','tool_call_id'=>(string)$call['id'],

@@ -78,7 +78,8 @@ final class IAHSystemHistory
                 }
             }elseif($provider==='ObjectTreeHeating'){
                 foreach((array)($source['metrics']??[]) as $metric){
-                    if(!is_array($metric)||empty($metric['enabled'])||!IAHHeatingSystemQuery::matchesVariable($metric))continue;
+                    if(!is_array($metric)||empty($metric['enabled']))continue;
+                    try{if(!IAHHeatingSystemQuery::matchesVariable($metric))continue;}catch(Throwable $e){continue;}
                     $property=match($metric['unit']??''){'°C'=>'temperature','W'=>'powerWatts','kWh'=>'energy','%'=>'status',default=>''};
                     if($property===''||!in_array($metric['type']??-1,[1,2],true))continue;
                     $m=$metric;$m['title']=(string)($metric['label']??$metric['ident']);
