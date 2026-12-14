@@ -3577,7 +3577,7 @@ function Execute($request = null)
                             } elseif (function_exists('IAH_PrepareAlexaHouseQuestion')) {
                                 $housePlan = json_decode(IAH_PrepareAlexaHouseQuestion(
                                     $instanceId, $iahHouseSessionId, $iahVoiceDeviceId, $homeAgentSpokenQuestion,
-                                    (int)($S['ROOMS_CATALOG'] ?? 0), $iahDedicatedFollowup
+                                    (int)($S['ROOMS_CATALOG'] ?? 0), $iahDedicatedFollowup, $iahReadOnlyQuery
                                 ), true, 512, JSON_THROW_ON_ERROR);
                             }
                             if (!is_array($housePlan)) $housePlan=[];

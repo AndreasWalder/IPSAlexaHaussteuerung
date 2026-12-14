@@ -4,13 +4,13 @@ declare(strict_types=1);
 /** Local bounded memory. Stores query recipes, never live values or AI conclusions. */
 final class IAHHouseMemory
 {
-    private const VERSION=1;
+    private const VERSION=2;
     private const MAX_ENTRIES=160;
     private const DAY=86400;
 
     public static function empty(): array
     {
-        return ['version'=>self::VERSION,'catalogId'=>0,'signature'=>'','entries'=>[],'corrections'=>[]];
+        return ['version'=>self::VERSION,'catalogId'=>0,'signature'=>'','entries'=>[],'corrections'=>[],'insights'=>[],'scanCursor'=>0,'nextScan'=>0];
     }
 
     public static function questionKey(string $question): string
@@ -22,7 +22,7 @@ final class IAHHouseMemory
     public static function readQuestion(string $question): bool
     {
         return mb_strlen($question,'UTF-8')<=500
-            && preg_match('/^\s*(?:wie|wo|wann|warum|weshalb|wieso|welche[rsnm]?|was|wieviel|ist|sind|hat|haben|zeige|nenne|liste|vergleiche|analysiere|bewerte)\b/iu',$question)===1
+            && preg_match('/^\s*(?:wie|wo|wer|wann|warum|weshalb|wieso|welche[rsnm]?|was|wieviel|ist|sind|hat|haben|zeige|nenne|liste|vergleiche|analysiere|bewerte)\b/iu',$question)===1
             && preg_match('/\b(?:schalte|schalten|einschalten|ausschalten|starte|stoppe|aktiviere|deaktiviere|stelle|setze|oeffne|öffne|schliesse|schließe|dimme|fahre|mach)\b/iu',$question)!==1;
     }
 
@@ -36,7 +36,7 @@ final class IAHHouseMemory
             }
             return $store;
         }
-        foreach(['entries','corrections'] as $section){
+        foreach(['entries','corrections','insights'] as $section){
             $store[$section]=array_filter((array)($store[$section]??[]),static fn($e):bool=>
                 is_array($e) && (int)($e['expires']??0)>$now);
         }

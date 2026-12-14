@@ -1555,10 +1555,10 @@ trait IAHVoiceRuleEditorTrait
 
     /** Called by the verified Alexa Action. Raw Alexa IDs are never stored. */
     public function PrepareAlexaHouseQuestion(string $sessionId,string $deviceId,string $spoken,int $catalogId,
-        bool $dedicatedFollowup=false): string
+        bool $dedicatedFollowup=false,bool $readOnly=false): string
     {
         $catalog=IAHVoiceRuleLiteralReader::read($this->getScriptContent($catalogId));
-        if(!$dedicatedFollowup && method_exists($this,'ResolveHouseMemoryCorrection'))
+        if($readOnly && !$dedicatedFollowup && method_exists($this,'ResolveHouseMemoryCorrection'))
             $spoken=$this->ResolveHouseMemoryCorrection($catalogId,$spoken);
         $plan=$this->planHouseQuestion($spoken,$catalog??[],
             $this->alexaHouseQuestionKey($sessionId,$deviceId),$catalog!==null,$dedicatedFollowup);

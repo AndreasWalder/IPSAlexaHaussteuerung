@@ -9,3 +9,7 @@ Manuelle, explizit bestätigte Korrekturen vollständiger lesender Hausfragen si
 Die Kostenübersicht bleibt unverändert. Diagnose JSON zeigt Rezepte und ausdrücklich gespeicherte Korrekturen. Der vorherige CI-Test zur Reihenfolge des Lese-/Schreibschutzes wurde durch Wiederherstellung seiner ursprünglichen Initialisierung repariert.
 
 Kachelfragen ohne Archivzugriff bekommen einen separaten Abfrageschlüssel. Die strukturelle Signatur berücksichtigt die konfigurierte Archivinstanz, nicht die vorübergehende Einschränkung einer einzelnen Kachel. Temporäre Provider-Daten und aktuelle Messwerte sind nicht Teil des Fingerprints.
+
+## Wiederkehrende Meldungen
+
+Alle zehn Minuten prüft der lokale Timer höchstens sechs eindeutig als Boolean typisierte, aktiv archivierte Alarm-, Wasser-, Fehler- oder Online-Rückmeldungen. Nur mindestens zwei dokumentierte Aktivierungen in sieben Tagen mit bekannter Ausgangslage werden gespeichert (keine Mehrfachzählung gleicher Werte, keine unvollständigen Archive). Erkenntnisse sind zeitlich markiert, verfallen nach zwei Stunden ohne neue Prüfung und werden nach Wegfall der Datenquelle oder des Befunds verworfen. Die Diagnose zeigt die historischen Anzahlen; an die KI gelangen bei expliziten Fragen nach wiederkehrenden Störungen passende Namen/Rollen als Hinweis für frische Datenabfragen, nie alte Zustände oder Anzahlen als aktuelle Fakten. Keine zusätzlichen API-Aufrufe, keine automatische Alarmdiagnose oder Schaltaktion.

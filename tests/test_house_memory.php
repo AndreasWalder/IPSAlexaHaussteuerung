@@ -26,3 +26,18 @@ memoryCheck(IAHHouseMemory::reconcile($store,0,'',$now)['entries']===[],'deleted
 memoryCheck(IAHHouseMemory::reconcile($store,$id,$sig,$now+181*86400)['corrections']===[],'expiry removes corrections');
 memoryCheck(IAHHouseMemory::reconcile($store,$id,$sig,$now+91*86400)['entries']===[],'expiry removes learned recipes');
 echo "PASS: local house memory, confirmation, conflict, expiration, write guards and catalog invalidation.\n";
+
+
+require __DIR__.'/../IPSAlexaHaussteuerung/src/HouseMemoryArchive.php';
+$events=[['TimeStamp'=>101,'Value'=>true],['TimeStamp'=>102,'Value'=>true],
+    ['TimeStamp'=>103,'Value'=>false],['TimeStamp'=>104,'Value'=>true]];
+memoryCheck(IAHHouseMemoryArchive::countEvents(false,$events,100,110)===2,'two distinct alarm episodes');
+memoryCheck(IAHHouseMemoryArchive::countEvents(true,$events,100,110)===1,'already active before window is not a new event');
+memoryCheck(IAHHouseMemoryArchive::countEvents(null,$events,100,110)===null,'unknown baseline cannot establish a count');
+memoryCheck(IAHHouseMemoryArchive::countEvents(false,array_merge($events,[['TimeStamp'=>104,'Value'=>false]]),100,110)===null,'conflicting samples are unknown');
+memoryCheck(IAHHouseMemoryArchive::countEvents(false,array_fill(0,500,['TimeStamp'=>101,'Value'=>true]),100,110)===null,'bounded incomplete archive is not evidence');
+memoryCheck(IAHHouseMemoryArchive::countEvents(true,[['TimeStamp'=>101,'Value'=>false],['TimeStamp'=>102,'Value'=>true],['TimeStamp'=>103,'Value'=>false]],100,110,true)===2,'offline episodes use inverse online feedback');
+$store['insights']['old']=['expires'=>$now+1];
+memoryCheck(IAHHouseMemory::reconcile($store,$id,$sig,$now+2)['insights']===[],'historical observation expiry');
+memoryCheck(IAHHouseMemory::reconcile($store,$id,str_repeat('b',64),$now)['insights']===[],'changed structure removes historical observations');
+echo "PASS: distinct archive events, expiry, unknown baseline, conflicts and bounded history.\n";

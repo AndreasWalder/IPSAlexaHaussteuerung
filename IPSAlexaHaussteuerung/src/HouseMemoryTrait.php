@@ -34,25 +34,63 @@ trait IAHHouseMemoryTrait
         return $configured>0?$configured:$this->getObjectIDByIdentOrName($settings,'roomsCatalog','RoomsCatalog');
     }
 
-    private function houseMemoryFingerprint(int $catalogId): string
+    private function houseMemorySnapshot(int $catalogId): array
     {
-        if($catalogId<=0||$catalogId!==$this->houseMemoryCatalogId())return '';
+        if($catalogId<=0||$catalogId!==$this->houseMemoryCatalogId())return [];
         if(!function_exists('iah_rc_memory_signature'))require_once __DIR__.'/../resources/helpers/KIHouseController.php';
         $catalog=iah_rc_load_catalog($catalogId);
-        return iah_rc_memory_signature($catalog,iah_rc_index_catalog($catalog),
-            $this->ReadPropertyInteger('KIArchiveControlId'),$catalogId);
+        $devices=iah_rc_index_catalog($catalog);
+        $archive=$this->ReadPropertyInteger('KIArchiveControlId');
+        return ['devices'=>$devices,'archive'=>$archive,
+            'signature'=>iah_rc_memory_signature($catalog,$devices,$archive,$catalogId)];
+    }
+
+    private function houseMemoryFingerprint(int $catalogId): string
+    {
+        return $this->houseMemorySnapshot($catalogId)['signature']??'';
     }
 
     /** Timer and manual cleanup. A missing or unreadable PROD catalog invalidates memory. */
     public function RefreshHouseMemory(): void
     {
+        $this->houseMemoryRefresh(true);
+    }
+
+    private function houseMemoryRefresh(bool $scan): void
+    {
+        $snapshot=[];
         try{
             $id=$this->houseMemoryCatalogId();
-            $signature=$this->ReadPropertyBoolean('KIHouseMemoryEnabled')?$this->houseMemoryFingerprint($id):'';
+            if($this->ReadPropertyBoolean('KIHouseMemoryEnabled'))$snapshot=$this->houseMemorySnapshot($id);
+            $signature=$snapshot['signature']??'';
         }catch(Throwable $e){$id=0;$signature='';}
-        $this->houseMemoryEdit(static function(array $old)use($id,$signature):array{
-            return [IAHHouseMemory::reconcile($old,$id,$signature,time()),null];
+        $store=$this->houseMemoryEdit(static function(array $old)use($id,$signature):array{
+            $current=IAHHouseMemory::reconcile($old,$id,$signature,time());
+            return [$current,$current];
         });
+        if(!$scan||$snapshot===[]||!is_array($store)||$signature===''||time()<(int)($store['nextScan']??0))return;
+        try{
+            require_once __DIR__.'/HouseMemoryArchive.php';
+            $result=IAHHouseMemoryArchive::scan($snapshot['devices'],$snapshot['archive'],
+                (array)($store['insights']??[]),(int)($store['scanCursor']??0),time());
+            $this->houseMemoryEdit(static function(array $old)use($id,$signature,$result,$store):array{
+                if(($old['catalogId']??0)!==$id||($old['signature']??'')!==$signature
+                    ||($old['insights']??[])!==($store['insights']??[])||($old['scanCursor']??0)!==($store['scanCursor']??0)
+                    ||($old['nextScan']??0)!==($store['nextScan']??0))return [$old,null];
+                $old['insights']=$result['insights'];$old['scanCursor']=$result['cursor'];$old['nextScan']=time()+590;
+                return [$old,null];
+            });
+        }catch(Throwable $ignored){}
+    }
+
+    /** Historical, expiring observations; never a source of current device state. */
+    public function GetHouseMemoryInsights(int $catalogId,string $signature): string
+    {
+        if(!$this->ReadPropertyBoolean('KIHouseMemoryEnabled'))return '[]';
+        $store=$this->houseMemoryRead();
+        if(($store['catalogId']??0)!==$catalogId||($store['signature']??'')!==$signature)return '[]';
+        $store=IAHHouseMemory::reconcile($store,$catalogId,$signature,time());
+        return json_encode(array_values($store['insights']),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     }
 
     /** Called only by the read-only engine. No values or raw conversations are accepted. */
@@ -126,22 +164,22 @@ trait IAHHouseMemoryTrait
 
     public function GetHouseMemoryStatus(): string
     {
-        $this->RefreshHouseMemory();
+        $this->houseMemoryRefresh(false);
         $store=$this->houseMemoryRead();
         $entries=(array)($store['entries']??[]);
         $confirmed=count(array_filter($entries,static fn($e):bool=>(int)($e['hits']??0)>=2));
         return json_encode(['enabled'=>$this->ReadPropertyBoolean('KIHouseMemoryEnabled'),
             'confirmed'=>$confirmed,'candidates'=>count($entries)-$confirmed,
             'corrections'=>array_values((array)($store['corrections']??[])),
-            'recipes'=>array_values($entries)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+            'recipes'=>array_values($entries),'archiveInsights'=>array_values((array)($store['insights']??[]))],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     }
 
     public function ShowHouseMemoryStatus(): void
     {
         $data=json_decode($this->GetHouseMemoryStatus(),true,512,JSON_THROW_ON_ERROR);
         $this->UpdateFormField('HouseMemoryNotice','caption',sprintf(
-            '%d bestätigte Abfragewege · %d Lernkandidaten · %d manuelle Korrekturen.',
-            $data['confirmed'],$data['candidates'],count($data['corrections'])));
+            '%d bestätigte Abfragewege · %d Lernkandidaten · %d manuelle Korrekturen · %d Archivauffälligkeiten.',
+            $data['confirmed'],$data['candidates'],count($data['corrections']),count($data['archiveInsights'])));
         $this->UpdateFormField('HouseMemoryDetails','value',json_encode($data,
             JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
     }
