@@ -3624,6 +3624,7 @@ function Execute($request = null)
                                     'archive_control_id' => (int) ($propsEarly['KIArchiveControlId'] ?? 0),
                                     'api_key' => (string) ($propsEarly['KIIntentApiKey'] ?? ''),
                                     'model' => (string) ($propsEarly['KIModelSelection'] ?? 'gpt-6-luna'),
+                                    'adaptive_analysis' => (bool) ($propsEarly['KIAdaptiveAnalysisEnabled'] ?? true),
                                     'max_words' => (int) ($propsEarly['HomeAgentVoiceMaxWords'] ?? 20),
                                     'timeout_seconds' => (int) ($propsEarly['HomeAgentVoiceTimeoutSeconds'] ?? 6),
                                     'device_diagnostics' => (bool) ($propsEarly['KIFullDeviceDiagnosticsEnabled'] ?? false)
@@ -4422,6 +4423,7 @@ function Execute($request = null)
                                 ? (int)($propsEarly['KIArchiveControlId']??0) : 0,
                             'api_key'=>(string)($propsEarly['KIIntentApiKey']??''),
                             'model'=>(string)($propsEarly['KIModelSelection']??'gpt-6-luna'),
+                            'adaptive_analysis'=>(bool)($propsEarly['KIAdaptiveAnalysisEnabled']??true),
                             'max_words'=>(int)($propsEarly['HomeAgentVoiceMaxWords']??60),
                             'timeout_seconds'=>(int)($propsEarly['HomeAgentVoiceTimeoutSeconds']??6),
                             'device_diagnostics'=>(bool)($propsEarly['KIDetailedQueryDiagnostics']??true),

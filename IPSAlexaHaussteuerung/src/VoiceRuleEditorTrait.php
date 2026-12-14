@@ -1276,6 +1276,7 @@ trait IAHVoiceRuleEditorTrait
             'ki_cost_instance_id'=>$this->InstanceID,
             'device_diagnostics'=>$this->ReadPropertyBoolean('KIFullDeviceDiagnosticsEnabled')
                 && strtolower($this->ReadPropertyString('LOG_LEVEL'))==='debug',
+            'adaptive_analysis'=>$this->ReadPropertyBoolean('KIAdaptiveAnalysisEnabled'),
             'prefer_ai'=>$this->ReadPropertyBoolean('KIHousePreferAI'),
             'api_first'=>$this->ReadPropertyBoolean('KIHousePreferAI'),
             'question_scope'=>$scope,

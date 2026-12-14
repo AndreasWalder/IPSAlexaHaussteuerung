@@ -124,6 +124,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterPropertyString('KIIntentModel', 'gpt-4.1-mini'); // Altwert: weiterhin für bestehende Konfigurationen gespeichert
         // Neue zentrale Modellauswahl (auch bei bereits installierten Modulen standardmäßig Luna).
         $this->RegisterPropertyString('KIModelSelection', 'gpt-6-luna');
+        $this->RegisterPropertyBoolean('KIAdaptiveAnalysisEnabled', true);
         $this->RegisterPropertyString('KIIntentLogChannel', 'Alexa');
         $this->RegisterPropertyInteger('KIIntentRateLimit', 60);
         $this->RegisterPropertyBoolean('HomeAgentVoiceEnabled', false);

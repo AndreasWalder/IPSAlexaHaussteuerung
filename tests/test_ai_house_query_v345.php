@@ -136,6 +136,31 @@ try {
     ck345($tool['tool_choice']['function']['name']==='query_house','prefer query_house for read questions');
     ck345($GLOBALS['v345Writes']===[],'AI query must never write any IPS value');
 
+
+    $adaptive=['model'=>'gpt-6-luna','adaptive_analysis'=>true,'allow_writes'=>false];
+    ck345(iah_rc_analysis_tier('Welche Fenster sind offen?',$adaptive)==='none','ordinary status is cheap');
+    ck345(iah_rc_analysis_tier('Wann war zuletzt das Licht an?',$adaptive)==='none','simple archive request is cheap');
+    ck345(iah_rc_analysis_tier('Warum ist es im Bad kälter als gestern?',$adaptive)==='luna','analysis uses Luna low');
+    $complex='Analysiere die gesamte Hausheizung anhand der Archivdaten und nenne Optimierung und Ursachen';
+    ck345(iah_rc_analysis_tier($complex,$adaptive)==='sol','explicit broad historical optimization uses Sol');
+    ck345(iah_rc_analysis_tier($complex,array_replace($adaptive,['adaptive_analysis'=>false]))==='none','off switch');
+    ck345(iah_rc_analysis_tier($complex,array_replace($adaptive,['allow_writes'=>true]))==='none','no escalation for commands');
+    ck345(iah_rc_analysis_tier('Analysiere und schalte das Licht ein',$adaptive)==='none','mixed command stays cheap');
+    ck345(iah_rc_analysis_tier($complex,array_replace($adaptive,['model'=>'gpt-4.1-mini']))==='none','legacy selection unchanged');
+    $history=[
+        ['role'=>'assistant','tool_calls'=>[['id'=>'a','function'=>['name'=>'query_archive','arguments'=>'{}']]]],
+        ['role'=>'tool','tool_call_id'=>'a','content'=>'{"ok":true,"value":22}']
+    ];
+    $p=iah_rc_analysis_payload('sol',$complex,$history,true,true,false,5);
+    ck345($p['model']==='gpt-6.2-sol'&&$p['reasoning_effort']==='low'&&$p['max_completion_tokens']===900
+        && !isset($p['tools'],$p['tool_choice']),'Sol is bounded and cannot call tools');
+    ck345(iah_rc_analysis_payload('luna',$complex,$history,false,true,false,5)['model']==='gpt-6-luna','Luna reasoning synthesis');
+    ck345(iah_rc_analysis_payload('sol',$complex,$history,true,false,false,5)===null,'no unverified data escalation');
+    ck345(iah_rc_analysis_payload('sol',$complex,$history,true,true,true,5)===null,'no escalation after writes');
+    ck345(iah_rc_analysis_payload('sol',$complex,$history,true,true,false,2)===null,'deadline guard');
+    ck345(iah_rc_analysis_payload('sol',$complex,[],true,true,false,5)===null,'no evidence guard');
+    ck345(iah_rc_analysis_payload('sol',$complex,[['role'=>'tool','content'=>str_repeat('x',24001)]],true,true,false,5)===null,'evidence budget guard');
+
     $controller=file_get_contents(dirname(__DIR__).'/IPSAlexaHaussteuerung/resources/helpers/KIHouseController.php');
     $installer=file_get_contents(dirname(__DIR__).'/IPSAlexaHaussteuerung/module.php');
     ck345(str_contains($controller,"'query_house'")&&str_contains($controller,'iah_ai_query_house('),

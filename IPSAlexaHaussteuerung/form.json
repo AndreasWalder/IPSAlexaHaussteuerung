@@ -89,6 +89,16 @@
           "caption": "Modellwechsel: Auswahl ändern und Übernehmen klicken. Für Luna verwendet die Anbindung bei Chat Completions reasoning_effort = none; für GPT-4.1 mini bleibt das bisherige Request-Format erhalten."
         },
         {
+          "name": "KIAdaptiveAnalysisEnabled",
+          "type": "CheckBox",
+          "caption": "KI-Modellauswahl automatisch (sparsam, nur komplexe Leseanalysen)",
+          "value": true
+        },
+        {
+          "type": "Label",
+          "caption": "Standard: Luna ohne Reasoning. Explizite Analysen nach erfolgreicher Datenabfrage: Luna low; Sol low nur bei umfassenden historischen Analysen mit Optimierungsbedarf. Keine Zusatzanalyse für Schaltbefehle oder vollständige Statusberichte. Bei Fehler oder Zeitmangel bleibt Luna bzw. die lokale Auswertung."
+        },
+        {
           "name": "KIIntentLogChannel",
           "type": "ValidationTextBox",
           "caption": "Log-Kanal",
@@ -276,7 +286,7 @@
           "name": "KICostPriceTableJson",
           "type": "ValidationTextBox",
           "caption": "Modellpreisliste (JSON, USD/1 Mio. Tokens)",
-          "value": "{\"gpt-4.1-mini\":{\"input\":0.4,\"cached\":0.1,\"output\":1.6},\"gpt-4.1-nano\":{\"input\":0.1,\"cached\":0.025,\"output\":0.4},\"gpt-4.1\":{\"input\":2,\"cached\":0.5,\"output\":8},\"gpt-6-luna\":{\"input\":0.1,\"cached\":0.01,\"output\":0.5}}"
+          "value": "{\"gpt-4.1-mini\":{\"input\":0.4,\"cached\":0.1,\"output\":1.6},\"gpt-4.1-nano\":{\"input\":0.1,\"cached\":0.025,\"output\":0.4},\"gpt-4.1\":{\"input\":2,\"cached\":0.5,\"output\":8},\"gpt-6-luna\":{\"input\":0.1,\"cached\":0.01,\"output\":0.5},\"gpt-6.2-sol\":{\"input\":2,\"cached\":0.1,\"output\":10}}"
         },
         {
           "type": "NumberSpinner",
