@@ -137,3 +137,31 @@ ck345(iah_ai_closure_feedback(['closureConflict'=>'position_status_conflict','pr
 $missing=iah_archive_safe_answer(['ok'=>true,'operation'=>'last_active','queriedVariables'=>0,'partial'=>true]);
 ck345($missing['dataStatus']==='no_data','Missing archive does not invent an event');
 echo "PASS: verified count wording, typed house overview, partial archive counts and silent complete reports.\n";
+
+
+// Actual API-first routing: cheap planner, a single tool-free analytical answer,
+// no escalation for ordinary questions and a cheap fallback after an analysis failure.
+$adaptiveCfg=array_replace($cfg,['model'=>'gpt-6-luna','adaptive_analysis'=>true,'timeout_seconds'=>7]);
+$analysisQuestion='Vergleiche die Temperatur in allen Räumen';
+$requests=[];
+$analysisMock=static function(array $request)use(&$requests,$tool):array{
+    $requests[]=$request;
+    if(count($requests)===1)return $tool('query_house',['property'=>'temperature','operation'=>'max','group_by'=>'room','indoor_only'=>true]);
+    return ['choices'=>[['message'=>['content'=>'{"answer":"Die Temperaturmesswerte unterscheiden sich.","title":"Temperaturvergleich","icon":"temperature","status":"info"}']]]];
+};
+$r=iah_rc_voice($analysisQuestion,$adaptiveCfg,$catalog,$analysisMock);
+ck345($r['handled'] && count($requests)===2 && $requests[0]['reasoning_effort']==='none'
+    && $requests[1]['reasoning_effort']==='low' && !isset($requests[1]['tools'])
+    && $requests[1]['model']==='gpt-6-luna','adaptive read-only route uses one bounded synthesis');
+$requests=[];
+$analysisFallback=static function(array $request)use(&$requests,$tool):array{
+    $requests[]=$request;
+    if(count($requests)===1)return $tool('query_house',['property'=>'temperature','operation'=>'max','group_by'=>'room','indoor_only'=>true]);
+    if(count($requests)===2)throw IAHHouseQueryFailure::fromHttp(400,'{"error":{"code":"unsupported_value"}}');
+    return ['choices'=>[['message'=>['content'=>'{"answer":"Die Temperaturmesswerte unterscheiden sich.","title":"Temperaturvergleich","icon":"temperature","status":"info"}']]]];
+};
+$r=iah_rc_voice($analysisQuestion,$adaptiveCfg,$catalog,$analysisFallback);
+ck345($r['handled'] && count($requests)===3 && $requests[2]['model']==='gpt-6-luna'
+    && $requests[2]['reasoning_effort']==='none','failed analysis falls back to cheap planner without retrying escalation');
+ck345($GLOBALS['v345Writes']===[],'adaptive analysis must not write');
+echo "PASS: adaptive analysis and cheap fallback through actual API-first pipeline.\n";

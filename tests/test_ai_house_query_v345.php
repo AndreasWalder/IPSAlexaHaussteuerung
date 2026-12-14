@@ -141,7 +141,7 @@ try {
     ck345(iah_rc_analysis_tier('Welche Fenster sind offen?',$adaptive)==='none','ordinary status is cheap');
     ck345(iah_rc_analysis_tier('Wann war zuletzt das Licht an?',$adaptive)==='none','simple archive request is cheap');
     ck345(iah_rc_analysis_tier('Warum ist es im Bad kälter als gestern?',$adaptive)==='luna','analysis uses Luna low');
-    $complex='Analysiere die gesamte Hausheizung anhand der Archivdaten und nenne Optimierung und Ursachen';
+    $complex='Analysiere die gesamte Hausheizung anhand der Archivdaten und finde Optimierungsmöglichkeiten';
     ck345(iah_rc_analysis_tier($complex,$adaptive)==='sol','explicit broad historical optimization uses Sol');
     ck345(iah_rc_analysis_tier($complex,array_replace($adaptive,['adaptive_analysis'=>false]))==='none','off switch');
     ck345(iah_rc_analysis_tier($complex,array_replace($adaptive,['allow_writes'=>true]))==='none','no escalation for commands');
@@ -149,7 +149,7 @@ try {
     ck345(iah_rc_analysis_tier($complex,array_replace($adaptive,['model'=>'gpt-4.1-mini']))==='none','legacy selection unchanged');
     $history=[
         ['role'=>'assistant','tool_calls'=>[['id'=>'a','function'=>['name'=>'query_archive','arguments'=>'{}']]]],
-        ['role'=>'tool','tool_call_id'=>'a','content'=>'{"ok":true,"value":22}']
+        ['role'=>'tool','tool_call_id'=>'a','content'=>'{"ok":true,"foundHistory":1,"value":22}']
     ];
     $p=iah_rc_analysis_payload('sol',$complex,$history,true,true,false,5);
     ck345($p['model']==='gpt-6.2-sol'&&$p['reasoning_effort']==='low'&&$p['max_completion_tokens']===900
@@ -159,6 +159,7 @@ try {
     ck345(iah_rc_analysis_payload('sol',$complex,$history,true,true,true,5)===null,'no escalation after writes');
     ck345(iah_rc_analysis_payload('sol',$complex,$history,true,true,false,2)===null,'deadline guard');
     ck345(iah_rc_analysis_payload('sol',$complex,[],true,true,false,5)===null,'no evidence guard');
+    ck345(iah_rc_analysis_payload('sol',$complex,[['role'=>'tool','content'=>'{"ok":true,"value":22}']],true,true,false,5)===null,'no Sol without historical evidence');
     ck345(iah_rc_analysis_payload('sol',$complex,[['role'=>'tool','content'=>str_repeat('x',24001)]],true,true,false,5)===null,'evidence budget guard');
 
     $controller=file_get_contents(dirname(__DIR__).'/IPSAlexaHaussteuerung/resources/helpers/KIHouseController.php');
