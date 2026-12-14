@@ -4426,6 +4426,7 @@ function Execute($request = null)
                             'model'=>(string)($propsEarly['KIModelSelection']??'gpt-6-luna'),
                             'adaptive_analysis'=>(bool)($propsEarly['KIAdaptiveAnalysisEnabled']??true),
                             'house_memory'=>(bool)($propsEarly['KIHouseMemoryEnabled']??true),
+                            'memory_archive_control_id'=>(int)($propsEarly['KIArchiveControlId']??0),
                             'max_words'=>(int)($propsEarly['HomeAgentVoiceMaxWords']??60),
                             'timeout_seconds'=>(int)($propsEarly['HomeAgentVoiceTimeoutSeconds']??6),
                             'device_diagnostics'=>(bool)($propsEarly['KIDetailedQueryDiagnostics']??true),

@@ -70,7 +70,7 @@ trait IAHHouseMemoryTrait
     {
         if(!$this->ReadPropertyBoolean('KIHouseMemoryEnabled')||strlen($recipeJson)>4000)return;
         $recipe=json_decode($recipeJson,true);
-        if($recipe!==null&&!is_array($recipe))return;
+        if(json_last_error()!==JSON_ERROR_NONE || ($recipe!==null&&!is_array($recipe)))return;
         $this->houseMemoryEdit(static function(array $old)use($catalogId,$signature,$key,$recipe):array{
             // A request from the old catalog must not resurrect deleted entries.
             if(($old['catalogId']??0)!==$catalogId||($old['signature']??'')!==$signature)return [$old,null];
@@ -119,8 +119,9 @@ trait IAHHouseMemoryTrait
 
     public function ClearHouseMemory(): void
     {
-        $this->houseMemoryEdit(static fn(array $old):array=>[IAHHouseMemory::empty(),null]);
-        $this->UpdateFormField('HouseMemoryNotice','caption','Langzeitgedächtnis geleert.');
+        $ok=$this->houseMemoryEdit(static fn(array $old):array=>[IAHHouseMemory::empty(),true]);
+        $this->UpdateFormField('HouseMemoryNotice','caption',$ok?'Langzeitgedächtnis geleert.':'Gedächtnis ist beschäftigt.');
+        if($ok)$this->UpdateFormField('HouseMemoryDetails','value','');
     }
 
     public function GetHouseMemoryStatus(): string

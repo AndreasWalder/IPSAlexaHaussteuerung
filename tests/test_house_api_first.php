@@ -165,3 +165,48 @@ ck345($r['handled'] && count($requests)===3 && $requests[2]['model']==='gpt-6-lu
     && $requests[2]['reasoning_effort']==='none','failed analysis falls back to cheap planner without retrying escalation');
 ck345($GLOBALS['v345Writes']===[],'adaptive analysis must not write');
 echo "PASS: adaptive analysis and cheap fallback through actual API-first pipeline.\n";
+
+
+// The real read-only production route learns a recipe twice, then sends it
+// as an optional planning hint in the same API call. Fresh measured values win.
+require_once __DIR__.'/../IPSAlexaHaussteuerung/src/HouseMemory.php';
+$GLOBALS['testMemoryStore']=IAHHouseMemory::empty();
+function IAH_GetHouseMemoryHint(int $instance,int $id,string $sig,string $key):string {
+    $GLOBALS['testMemoryStore']=IAHHouseMemory::reconcile($GLOBALS['testMemoryStore'],$id,$sig,time());
+    return json_encode(IAHHouseMemory::hint($GLOBALS['testMemoryStore'],$key)??[]);
+}
+function IAH_RecordHouseMemoryObservation(int $instance,int $id,string $sig,string $key,string $recipe):void {
+    $GLOBALS['testMemoryStore']=IAHHouseMemory::observe($GLOBALS['testMemoryStore'],$key,json_decode($recipe,true),time());
+}
+$memoryFile=tempnam(sys_get_temp_dir(),'iah_memory_');
+$GLOBALS['v345CatalogFile']=$memoryFile;
+file_put_contents($memoryFile,'<?php return '.var_export($catalog,true).';');
+try{
+    $memoryCfg=array_replace($cfg,['model'=>'gpt-6-luna','house_memory'=>true,'catalog_script_id'=>345,'ki_cost_instance_id'=>999]);
+    $memoryRequests=[];
+    $memoryHttp=static function(array $request)use(&$memoryRequests,$tool):array{
+        $memoryRequests[]=$request;
+        return $tool('query_house',['property'=>'temperature','operation'=>'list','room'=>'Schlafzimmer']);
+    };
+    $question='Wie hoch ist die Temperatur im Schlafzimmer?';
+    for($i=0;$i<2;$i++){
+        $r=iah_rc_voice($question,$memoryCfg,null,$memoryHttp);
+        ck345($r['handled'] && $r['answerSource']==='ai_verified_data','learn only verified single value path: '.json_encode($r));
+    }
+    ck345(count($memoryRequests)===2 && !str_contains($memoryRequests[1]['messages'][0]['content'],'früher mehrfach erfolgreich'),'two observations before use');
+    $GLOBALS['v345Values'][103]=26.75;
+    $r=iah_rc_voice($question,$memoryCfg,null,$memoryHttp);
+    ck345(count($memoryRequests)===3 && str_contains($memoryRequests[2]['messages'][0]['content'],'früher mehrfach erfolgreich'),
+        'third request includes hint without another call');
+    ck345(str_contains($r['answer'],'26,75')||str_contains($r['answer'],'26,8'),'new measured value replaces old, no stale answer');
+    // Changing the physical binding invalidates the signature immediately.
+    $oldSignature=$GLOBALS['testMemoryStore']['signature'];
+    $updatedCatalog=$catalog;
+    $updatedCatalog['rooms']['schlafzimmer']['domains']['sensoren']['temperatur']['fuehler']['ai']['variables']['temperature']=104;
+    file_put_contents($memoryFile,'<?php return '.var_export($updatedCatalog,true).';');
+    $r=iah_rc_voice($question,$memoryCfg,null,$memoryHttp);
+    ck345($GLOBALS['testMemoryStore']['signature']!==$oldSignature
+        && !str_contains($memoryRequests[3]['messages'][0]['content'],'früher mehrfach erfolgreich'),'changed device binding invalidates hint before API');
+    ck345($GLOBALS['v345Writes']===[],'memory never writes');
+}finally{unlink($memoryFile);}
+echo "PASS: production memory learns only verified read recipes, revalidates the catalog, and reads fresh values without extra API calls.\n";

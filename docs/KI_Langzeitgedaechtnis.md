@@ -7,3 +7,5 @@ Bei Strukturänderung des produktiven RoomsCatalog, Änderung von Geräte-/Varia
 Manuelle, explizit bestätigte Korrekturen vollständiger lesender Hausfragen sind unter KI-Haussteuerung → KI-Langzeitgedächtnis möglich. Keine unscharfe Ersetzung, keine Schaltbefehle; maximal 80 Korrekturen, 180 Tage Gültigkeit. Einträge lassen sich manuell löschen, das Gedächtnis komplett leeren oder abschalten. Abschalten verwirft den Speicher. Es wird nicht automatisch aus unbestätigten KI-Aussagen, Vermutungen oder persönlichen Vorlieben gelernt. Historische Daten verbleiben im IP-Symcon Archiv.
 
 Die Kostenübersicht bleibt unverändert. Diagnose JSON zeigt Rezepte und ausdrücklich gespeicherte Korrekturen. Der vorherige CI-Test zur Reihenfolge des Lese-/Schreibschutzes wurde durch Wiederherstellung seiner ursprünglichen Initialisierung repariert.
+
+Kachelfragen ohne Archivzugriff bekommen einen separaten Abfrageschlüssel. Die strukturelle Signatur berücksichtigt die konfigurierte Archivinstanz, nicht die vorübergehende Einschränkung einer einzelnen Kachel. Temporäre Provider-Daten und aktuelle Messwerte sind nicht Teil des Fingerprints.

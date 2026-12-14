@@ -209,6 +209,8 @@ function iah_rc_load_catalog(int $scriptId): array
     $file = IPS_GetScriptFile($scriptId);
     if (!is_file($file)) $file = rtrim(IPS_GetKernelDir(), '\\/') . '/scripts/' . $file;
     if (!is_file($file)) throw new RuntimeException('RoomsCatalog-Datei fehlt');
+    // Catalog edits must not be hidden by a stale compiled PHP include.
+    if(function_exists('opcache_invalidate'))@opcache_invalidate($file,true);
     $rooms = require $file;
     if (!is_array($rooms)) throw new RuntimeException('RoomsCatalog ist ungültig');
     return $rooms;
@@ -1564,7 +1566,7 @@ function iah_rc_memory_signature(array $catalog,array $devices,int $archiveId,in
 {
     ksort($devices);
     $source=function_exists('IPS_GetScriptContent')?(string)@IPS_GetScriptContent($catalogId):'';
-    $bindings=[];
+    $bindings=[];$profiles=[];
     foreach($devices as $id=>$device){
         $bindings[$id]=array_intersect_key($device,array_flip(['id','name','room','roomKey','floor','domain','group',
             'type','read','reads','write','writeRoles','writable','stateMapping','synonyms','roomAliases','archiveSourceId']));
@@ -1573,16 +1575,23 @@ function iah_rc_memory_signature(array $catalog,array $devices,int $archiveId,in
             if(!is_int($var)||$var<=0||!IPS_VariableExists($var))continue;
             $meta=IPS_GetVariable($var);
             $bindings[$id]['metadata'][$var]=array_intersect_key($meta,array_flip(['VariableType','VariableProfile','VariableCustomProfile','VariableAction','VariableCustomAction']));
+            foreach(['VariableProfile','VariableCustomProfile'] as $field){
+                $profile=(string)($meta[$field]??'');
+                if($profile!=='' && !array_key_exists($profile,$profiles) && function_exists('IPS_GetVariableProfile')
+                    && function_exists('IPS_VariableProfileExists'))
+                    $profiles[$profile]=IPS_VariableProfileExists($profile)?IPS_GetVariableProfile($profile):null;
+            }
         }
     }
-    return hash('sha256',json_encode(['schema'=>1,'source'=>hash('sha256',$source),'catalog'=>$catalog,'bindings'=>$bindings,'archive'=>$archiveId],
+    ksort($profiles);
+    return hash('sha256',json_encode(['schema'=>1,'source'=>hash('sha256',$source),'catalog'=>$catalog,'bindings'=>$bindings,'profiles'=>$profiles,'archive'=>$archiveId],
         JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_UNICODE));
 }
 
-function iah_rc_memory_query_key(string $text,?array $scope,string $domain): string
+function iah_rc_memory_query_key(string $text,?array $scope,string $domain,int $archiveId=0): string
 {
     $q=trim(preg_replace('/\s+/u',' ',mb_strtolower($text,'UTF-8'))??$text);
-    return hash('sha256',json_encode([$q,$scope,$domain],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
+    return hash('sha256',json_encode([$q,$scope,$domain,$archiveId],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
 }
 
 /** The module validates and stores the recipe; this helper never changes a device. */
@@ -1911,6 +1920,7 @@ function iah_rc_voice_engine(
             return $costFinish($display);
         }
         $catalog=$previewCatalog??($cfg['_catalog_snapshot']??iah_rc_load_catalog($catalogId));
+        $memoryCatalog=$catalog; // Runtime provider overlays may contain transient data; never fingerprint those.
         if ($costInstanceId > 0 && function_exists('IAH_GetHomeConnectCatalog')) {
             try {
                 $homeCatalog = json_decode(IAH_GetHomeConnectCatalog($costInstanceId), true, 512, JSON_THROW_ON_ERROR);
@@ -2413,8 +2423,8 @@ function iah_rc_voice_engine(
             && $costInstanceId>0 && $catalogId>0 && function_exists('IAH_GetHouseMemoryHint')){
             try{
                 $memory=['instance'=>$costInstanceId,'catalog'=>$catalogId,
-                    'signature'=>iah_rc_memory_signature($catalog,$liveIndex,$archiveId,$catalogId),
-                    'key'=>iah_rc_memory_query_key($text,$scope,$uiDomain)];
+                    'signature'=>iah_rc_memory_signature($memoryCatalog,$liveIndex,(int)($cfg['memory_archive_control_id']??$archiveId),$catalogId),
+                    'key'=>iah_rc_memory_query_key($text,$scope,$uiDomain,$archiveId)];
                 $hint=json_decode(IAH_GetHouseMemoryHint($costInstanceId,$catalogId,$memory['signature'],$memory['key']),true);
                 if(is_array($hint)&&in_array($hint['tool']??'',['query_house','query_archive'],true)&&is_array($hint['args']??null)){
                     $memoryHint=$hint;
