@@ -132,6 +132,23 @@
           "value": true
         },
         {
+          "type": "ExpansionPanel",
+          "caption": "KI-Langzeitgedächtnis",
+          "expanded": false,
+          "items": [
+            {"type":"CheckBox","name":"KIHouseMemoryEnabled","caption":"Langzeitgedächtnis automatisch nutzen und pflegen","value":true},
+            {"type":"Label","caption":"Lernt ausschließlich mehrfach geprüfte Lese-Abfragewege; keine alten Messwerte und keine Schaltrechte. Bei Änderungen am PROD-Katalog oder an Variablen werden die Einträge automatisch verworfen."},
+            {"type":"ValidationTextBox","name":"HouseMemoryOriginal","caption":"Ursprüngliche vollständige Hausfrage"},
+            {"type":"ValidationTextBox","name":"HouseMemoryCorrected","caption":"Korrigierte vollständige Hausfrage"},
+            {"type":"Button","caption":"KORREKTUR BESTÄTIGEN","onClick":"IAH_SaveHouseMemoryCorrection($id, $HouseMemoryOriginal, $HouseMemoryCorrected);"},
+            {"type":"Button","caption":"DIESE KORREKTUR LÖSCHEN","onClick":"IAH_DeleteHouseMemoryCorrection($id, $HouseMemoryOriginal);"},
+            {"type":"Button","caption":"GEDÄCHTNIS PRÜFEN / ANZEIGEN","onClick":"IAH_ShowHouseMemoryStatus($id);"},
+            {"type":"Button","caption":"GEDÄCHTNIS LEEREN","onClick":"IAH_ClearHouseMemory($id);"},
+            {"type":"Label","name":"HouseMemoryNotice","caption":"Keine Zusatzkosten durch die Speicherpflege."},
+            {"type":"ValidationTextBox","name":"HouseMemoryDetails","caption":"Diagnose JSON","enabled":false}
+          ]
+        },
+        {
           "type": "Button",
           "caption": "API-ZUGRIFF JETZT PRÜFEN",
           "onClick": "IAH_ShowHouseApiDiagnostic($id);"

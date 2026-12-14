@@ -24,6 +24,8 @@ if (!class_exists('IAHHouseQuestionContext', false)) {
     require_once __DIR__ . '/src/HouseQuestionContext.php';
 }
 require_once __DIR__ . '/src/VoiceLegacyMigration.php';
+require_once __DIR__ . '/src/HouseMemory.php';
+require_once __DIR__ . '/src/HouseMemoryTrait.php';
 require_once __DIR__ . '/src/VoiceRuleEditorTrait.php';
 require_once __DIR__ . '/src/LastAlexaInteractionTrait.php';
 require_once __DIR__ . '/src/AlexaIntentSyncTrait.php';
@@ -52,6 +54,7 @@ class IPSAlexaHaussteuerung extends IPSModule
     use \IAHKICost\KICostTrait;
     use \IAHAlexaLog\AlexaLogTrait;
     use IAHVoiceRuleEditorTrait;
+    use IAHHouseMemoryTrait;
     use IAHLastAlexaInteractionTrait;
     use IAHAlexaIntentSyncTrait;
     use IAHVisualNavigationEditorTrait;
@@ -125,6 +128,9 @@ class IPSAlexaHaussteuerung extends IPSModule
         // Neue zentrale Modellauswahl (auch bei bereits installierten Modulen standardmäßig Luna).
         $this->RegisterPropertyString('KIModelSelection', 'gpt-6-luna');
         $this->RegisterPropertyBoolean('KIAdaptiveAnalysisEnabled', true);
+        $this->RegisterPropertyBoolean('KIHouseMemoryEnabled', true);
+        $this->RegisterAttributeString('KIHouseMemory', '{}');
+        $this->RegisterTimer('HouseMemoryRefresh', 0, self::timerScript('IAH_RefreshHouseMemory($_IPS["TARGET"]);'));
         $this->RegisterPropertyString('KIIntentLogChannel', 'Alexa');
         $this->RegisterPropertyInteger('KIIntentRateLimit', 60);
         $this->RegisterPropertyBoolean('HomeAgentVoiceEnabled', false);
@@ -266,6 +272,8 @@ class IPSAlexaHaussteuerung extends IPSModule
         $initial=!is_array($snapshot)||($snapshot['signature']??'')!==$this->officialCostSignature();
         $this->SetTimerInterval('OpenAICostRefresh',$official?($initial?5*1000:15*60*1000):0);
         $this->SetTimerInterval('AlexaLogRefresh', $running ? 15 * 1000 : 0);
+        $this->SetTimerInterval('HouseMemoryRefresh', $running ? 10 * 60 * 1000 : 0);
+        if($running)$this->RefreshHouseMemory();
     }
 
     public function MessageSink($TimeStamp, $SenderID, $Message, $Data)

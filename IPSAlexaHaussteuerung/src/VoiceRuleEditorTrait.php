@@ -1277,6 +1277,7 @@ trait IAHVoiceRuleEditorTrait
             'device_diagnostics'=>$this->ReadPropertyBoolean('KIFullDeviceDiagnosticsEnabled')
                 && strtolower($this->ReadPropertyString('LOG_LEVEL'))==='debug',
             'adaptive_analysis'=>$this->ReadPropertyBoolean('KIAdaptiveAnalysisEnabled'),
+            'house_memory'=>$this->ReadPropertyBoolean('KIHouseMemoryEnabled'),
             'prefer_ai'=>$this->ReadPropertyBoolean('KIHousePreferAI'),
             'api_first'=>$this->ReadPropertyBoolean('KIHousePreferAI'),
             'question_scope'=>$scope,
@@ -1557,6 +1558,8 @@ trait IAHVoiceRuleEditorTrait
         bool $dedicatedFollowup=false): string
     {
         $catalog=IAHVoiceRuleLiteralReader::read($this->getScriptContent($catalogId));
+        if(!$dedicatedFollowup && method_exists($this,'ResolveHouseMemoryCorrection'))
+            $spoken=$this->ResolveHouseMemoryCorrection($catalogId,$spoken);
         $plan=$this->planHouseQuestion($spoken,$catalog??[],
             $this->alexaHouseQuestionKey($sessionId,$deviceId),$catalog!==null,$dedicatedFollowup);
         return self::encodeAlexaVoiceTest($plan);
