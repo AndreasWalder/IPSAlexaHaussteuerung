@@ -18,6 +18,9 @@ on:
       - 'IPSAlexaHaussteuerung/**'
       - 'RoomsCatalogConfigurator/**'
       - 'tests/**'
+      - 'libs/**'
+      - 'IPSHomeDiagnostics/**'
+      - 'IPSAdaptiveLighting/**'
       - 'docs/HomeAgentFrageIntent.json'
   workflow_dispatch:
 jobs:
@@ -41,6 +44,10 @@ jobs:
           php tests/test_house_memory.php
       - name: Test official OpenAI costs and persistent API access status
         run: php tests/test_openai_official_costs.php
+      - name: Test passive home diagnostics and adaptive lighting
+        run: |
+          for f in libs/LightingCatalog.php libs/AdaptiveLightingCore.php libs/HomeDiagnosticsCore.php libs/DiagnosticJournal.php IPSHomeDiagnostics/module.php IPSAdaptiveLighting/module.php RoomsCatalogConfigurator/libs/LightingEditorTrait.php IPSAlexaHaussteuerung/src/HomeDiagnosticsVoice.php; do php -l "$f" || exit 1; done
+          php tests/test_adaptive_lighting_diagnostics.php
       - name: Check PHP syntax
         run: |
           php -l IPSAlexaHaussteuerung/module.php

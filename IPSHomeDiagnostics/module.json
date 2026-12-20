@@ -1,0 +1,11 @@
+{
+  "id": "{42B3C9C9-59A7-4DBB-A412-301C06A09CC2}",
+  "name": "IPSHomeDiagnostics",
+  "type": 3,
+  "vendor": "Andreas Walder",
+  "aliases": ["Hausdiagnose (passiv)"],
+  "parentRequirements": [],
+  "childRequirements": [],
+  "implemented": [],
+  "prefix": "IHD"
+}

@@ -23,6 +23,7 @@ require_once __DIR__ . '/libs/HeatingSystemEditorTrait.php';
 require_once __DIR__ . '/libs/HomeConnectEditorTrait.php';
 require_once __DIR__ . '/libs/HouseholdEditorTrait.php';
 require_once __DIR__ . '/libs/WeatherStationEditorTrait.php';
+require_once __DIR__ . '/libs/LightingEditorTrait.php';
 require_once __DIR__ . '/libs/XSenseEditorTrait.php';
 require_once __DIR__ . '/libs/UpsDataSourceTrait.php';
 require_once __DIR__ . '/libs/ShellyDoorContactsTrait.php';
@@ -122,6 +123,7 @@ class RoomsCatalogConfigurator extends IPSModule
     use RCCHomeConnectEditorTrait;
     use RCCHouseholdEditorTrait;
     use RCCWeatherStationEditorTrait;
+    use RCCLightingEditorTrait;
     use RCCXSenseEditorTrait;
     use RCCUpsDataSourceTrait;
     use RCCShellyDoorContactsTrait;
@@ -7056,6 +7058,7 @@ class RoomsCatalogConfigurator extends IPSModule
                     'onClick'=>'RCC_SaveEditToProd($id);']
             ]
         ];
+        $main[]=$this->lightingPanel();
         $form['elements']=$main;
         $form['actions']=[];
         $payload=json_encode($form);
