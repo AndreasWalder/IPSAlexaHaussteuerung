@@ -180,6 +180,7 @@ class IPSHomeDiagnostics extends IPSModule
                 $journal->append($knxData['rows']);
                 $this->WriteAttributeString('KnxCursor',IAHLightingCatalog::json($knxData['cursor']));
                 $knxData['loggerActive']=(bool)IPS_GetProperty($logger,'Active');
+                $knxData['observation']['configuredMaxLines']=(int)IPS_GetProperty($logger,'MaxLinesPerFile');
             }
             $trace=$this->traces($result['variables']);
             $journal->append($trace['rows']);
@@ -354,6 +355,7 @@ class IPSHomeDiagnostics extends IPSModule
         $stat=$report['statistics']['totals']??[];
         $knxHealth=$report['knxObservation']??[];$knxStatus=match($knxHealth['state']??'') {
             'recent_sample'=>'Aktuelle Telegramme','logger_inactive'=>'Logger deaktiviert',
+            'logger_max_lines_reached'=>'Logger gestoppt: Zeilenlimit erreicht',
             'logger_file_not_recent'=>'Loggerdatei nicht aktuell','knx_metadata_ahead_of_sample'=>'Neuere KNX-Variablen als Telegramme',
             'journal_sample_lagging'=>'Auswertungsstichprobe hinkt nach','pending_input'=>'Noch nicht vollständig gelesen','incomplete_or_oversized_line'=>'Unvollständige oder überlange Zeile',
             'no_recent_filtered_telegrams'=>'Keine aktuellen gefilterten Telegramme','no_recent_sample'=>'Keine aktuelle Stichprobe',
@@ -379,7 +381,8 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'KNX: '.($report['coverage']['knx']??'unbekannt').' | Trace: '.($report['coverage']['trace']??'unbekannt').' | ETS: '.($report['discovery']['ets']['coverage']??'unbekannt')],
             ['type'=>'Label','caption'=>'KNX-Quellenprüfung: '.$knxStatus.' | Letztes Telegramm: '.(!empty($knxHealth['lastSampleAt'])?date('d.m. H:i:s',(int)$knxHealth['lastSampleAt']):'keines').' | Dateistand: '.(!empty($knxHealth['fileMtime'])?date('d.m. H:i:s',(int)$knxHealth['fileMtime']):'unbekannt').' | Restbytes: '.($knxHealth['pendingBytes']??0)],
-            ['type'=>'Label','caption'=>'KNX-Filter: '.($knxHealth['lastFilterRead']['acceptedRows']??0).' von '.($knxHealth['lastFilterRead']['rawRowsRead']??0).' Zeilen übernommen | Kein passender GA-Eintrag: '.($knxHealth['lastFilterRead']['rejectedReasons']['ga_outside_scope']??0).' | GA-Format/Typ: '.(($knxHealth['lastFilterRead']['rejectedReasons']['ga_invalid_format']??0)+($knxHealth['lastFilterRead']['rejectedReasons']['ga_not_string']??0)).' | GA fehlt: '.($knxHealth['lastFilterRead']['rejectedReasons']['ga_missing']??0)],
+            ['type'=>'Label','caption'=>'KNX-Filter: '.($knxHealth['lastFilterRead']['acceptedRows']??0).' von '.($knxHealth['lastFilterRead']['rawRowsRead']??0).' Zeilen übernommen | Kein passender GA-Eintrag: '.($knxHealth['lastFilterRead']['rejectedReasons']['ga_outside_scope']??0).' | GA-Format/Typ: '.(($knxHealth['lastFilterRead']['rejectedReasons']['ga_invalid_format']??0)+($knxHealth['lastFilterRead']['rejectedReasons']['ga_not_string']??0)).' | GA fehlt: '.($knxHealth['lastFilterRead']['rejectedReasons']['ga_missing']??0).' | Systemzeilen: '.($knxHealth['lastFilterRead']['systemRows']??0)],
+            ['type'=>'Label','caption'=>($knxHealth['state']??'')==='logger_max_lines_reached'?'KNX Traffic Logger: Zeilenlimit '.($knxHealth['activeLineLimit']['lines']??$knxHealth['configuredMaxLines']??'unbekannt').' erreicht. Bitte Logger-Limit erhöhen oder Datei im Logger rotieren. Diagnose bleibt passiv.':'KNX Traffic Logger: Konfiguriertes Zeilenlimit '.($knxHealth['configuredMaxLines']??'unbekannt')],
             ['type'=>'Label','caption'=>'Variablenbeobachtung: '.$vmStatus.' | Registrierung '.($vm['subscription']['active']??0).'/'.($vm['subscription']['expected']??0).' | Letztes Journal: '.(!empty($vm['lastJournalEvent'])?date('d.m. H:i:s',(int)$vm['lastJournalEvent']):'keines').' | Neuere Metadaten: '.($vm['metadataAheadCount']??0)],
             ['type'=>'Label','caption'=>'Analyse-Stichprobe: KNX '.($report['analysisSampleCounts']['knx']??0).' | Variable '.($report['analysisSampleCounts']['variable']??0).' | Trace '.($report['analysisSampleCounts']['trace']??0).'. Getrennte Kontingente.'],
             ['type'=>'Label','caption'=>'24h (Stundenblöcke, erfasste Zeilen): KNX '.($stat['knx']??0).' | Variable '.($stat['variable']??0).' | Trace '.($stat['trace']??0).'. Keine vollständige Busstatistik.'],

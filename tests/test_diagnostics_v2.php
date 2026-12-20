@@ -243,3 +243,30 @@ try {
     ensure($empty['observation']['lastFilterRead']===$filter,'retain last meaningful filter result on idle tick');
 } finally {if(is_file($file)) unlink($file);rmdir($dir);}
 echo "Build 11 protected separate feedback and KNX filter rejection classification passed.\n";
+
+// Build 12: real TrafficLogger system records after its configured line cap.
+$dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));mkdir($dir);
+try {
+    $file=$dir.'/20261220-120000_KNXTrafficLog.jsonl';
+    $stop=['type'=>'system','event'=>'max_lines_reached','lines'=>100*1000,'unix'=>$now];
+    $unknown=['type'=>'system','event'=>'private arbitrary message','unix'=>$now];
+    file_put_contents($file,IAHLightingCatalog::json($stop)."\n".IAHLightingCatalog::json($unknown)."\n");
+    $result=IAHDiagnosticJournal::readKnx($dir,[],['1/4/42']);
+    $filter=$result['observation']['lastFilterRead'];
+    ensure($result['gap']&&$result['rows']===[]&&$filter['systemRows']===2&&$filter['rejectedReasons']===[],'system rows are not bus events or missing GAs');
+    ensure($filter['systemEventCounts']===['max_lines_reached'=>1,'other_system'=>1]&&!str_contains(IAHLightingCatalog::json($filter),'private arbitrary'),'bounded system event types only');
+    ensure($result['observation']['activeLineLimit']['lines']===100*1000,'source reported max lines');
+    $health=IAHHomeDiagnosticsCore::knxCoverage($meta,$knxProtocols,$oldKnx,$result+['loggerActive'=>true],$now,20);
+    ensure($health['state']==='logger_max_lines_reached','detected explicit logger stop even with fresh file updates');
+    $empty=IAHDiagnosticJournal::readKnx($dir,$result['cursor'],['1/4/42']);
+    ensure($empty['observation']['activeLineLimit']===$result['observation']['activeLineLimit'],'retain confirmed stopped state while idle');
+    file_put_contents($file,IAHLightingCatalog::json(['ga'=>'2/0/1','unix'=>$now+1])."\n",FILE_APPEND);
+    $resumed=IAHDiagnosticJournal::readKnx($dir,$empty['cursor'],['1/4/42']);
+    ensure($resumed['rows']===[]&&$resumed['observation']['activeLineLimit']===null&&$resumed['observation']['lastTelegramAt']===($now+1)*1.0,'valid out-of-scope telegram confirms logger resumed');
+    file_put_contents($file,IAHLightingCatalog::json($stop)."\n",FILE_APPEND);
+    $stopped=IAHDiagnosticJournal::readKnx($dir,$resumed['cursor'],['1/4/42']);
+    $new=$dir.'/20261220-130000_KNXTrafficLog.jsonl';file_put_contents($new,'');
+    $rotated=IAHDiagnosticJournal::readKnx($dir,$stopped['cursor'],['1/4/42']);
+    ensure($rotated['observation']['activeLineLimit']===null&&$rotated['observation']['lastFilterRead']===[],'rotation clears old file stop evidence');
+} finally {foreach(glob($dir.'/*')?:[] as $f) unlink($f);rmdir($dir);}
+echo "Build 12 Traffic Logger system entries, max-line stop and recovery passed.\n";

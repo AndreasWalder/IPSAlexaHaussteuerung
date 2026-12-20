@@ -165,8 +165,13 @@ final class IAHDiagnosticJournal
         $discarding=$same&&!empty($cursor['discarding']);
         $lastRaw=(float)($cursor['lastRawAt']??0);$lastAccepted=(float)($cursor['lastAcceptedAt']??0);
         $addressSet=array_fill_keys($addresses,true);$rejections=[];$outside=[];$forms=[];$normalized=0;
+        // A logger can keep writing system rows after it stops collecting telegrams.
+        // Persist the confirmed limit state only for this file, until a valid telegram resumes.
+        $limit=$same?($cursor['activeLineLimit']??null):null;
+        $lastTelegram=$same?(float)($cursor['lastTelegramAt']??0):0;
+        $systemRows=0;$systemEvents=[];
         if (($cursor['file']??'')!=='' && !$same) $gap=true;
-        if ($offset>$size||$offset<0) {$offset=0;$gap=true;$discarding=false;}
+        if ($offset>$size||$offset<0) {$offset=0;$gap=true;$discarding=false;$limit=null;$lastTelegram=0;}
         $h=@fopen($file,'rb');
         if (!$h) return ['rows'=>[],'cursor'=>$cursor,'coverage'=>'unreadable','gap'=>true];
         if ($size-$offset>512*1024) {$offset=$size-512*1024;$gap=true;fseek($h,$offset);fgets($h);$offset=ftell($h);$discarding=false;}
@@ -190,6 +195,21 @@ final class IAHDiagnosticJournal
             $raw=json_decode($line,true);
             if (!is_array($raw)) {$invalid++;$gap=true;$rejections['invalid_json']=($rejections['invalid_json']??0)+1;continue;}
             if(is_numeric($raw['unix']??null)) $lastRaw=max($lastRaw,(float)$raw['unix']);
+            if(($raw['type']??null)==='system') {
+                $systemRows++;
+                $event=($raw['event']??null)==='max_lines_reached'?'max_lines_reached':'other_system';
+                $systemEvents[$event]=($systemEvents[$event]??0)+1;
+                if($event==='max_lines_reached') {
+                    $limit=['at'=>is_numeric($raw['unix']??null)?(float)$raw['unix']:null,
+                        'lines'=>is_int($raw['lines']??null)&&$raw['lines']>=0?$raw['lines']:null];
+                    $gap=true;
+                }
+                continue; // System entries are not bus events or malformed group addresses.
+            }
+            if(IAHHomeDiagnosticsCore::canonicalGA($raw['ga']??null)!==null&&is_numeric($raw['unix']??null)) {
+                $lastTelegram=max($lastTelegram,(float)$raw['unix']);
+                $limit=null; // Also valid for resumed traffic outside the light filter.
+            }
             $reason=IAHHomeDiagnosticsCore::telegramRejection($raw,$addressSet);
             if($reason!==null) {
                 $rejections[$reason]=($rejections[$reason]??0)+1;
@@ -210,14 +230,14 @@ final class IAHDiagnosticJournal
         }
         fclose($h);
         arsort($outside,SORT_NUMERIC);arsort($forms,SORT_NUMERIC);
-        $filterRead=$cursor['lastFilterRead']??[];
+        $filterRead=$same?($cursor['lastFilterRead']??[]):[];
         if($count>0||$invalid>0) $filterRead=['at'=>time(),'rawRowsRead'=>$count,'acceptedRows'=>count($rows),
-            'normalizedAddresses'=>$normalized,'rejectedReasons'=>$rejections,'outsideScopeTop'=>array_slice($outside,0,30,true),
+            'systemRows'=>$systemRows,'systemEventCounts'=>$systemEvents,'normalizedAddresses'=>$normalized,'rejectedReasons'=>$rejections,'outsideScopeTop'=>array_slice($outside,0,30,true),
             'invalidGaFormsTop'=>array_slice($forms,0,20,true)];
-        $cursor=['file'=>$name,'offset'=>$offset,'discarding'=>$discarding,'lastRawAt'=>$lastRaw,'lastAcceptedAt'=>$lastAccepted,'lastFilterRead'=>$filterRead];
-        return ['rows'=>$rows,'cursor'=>$cursor,'coverage'=>$addresses?'filtered':'no_mapped_addresses','gap'=>$gap,
+        $cursor=['file'=>$name,'offset'=>$offset,'discarding'=>$discarding,'lastRawAt'=>$lastRaw,'lastAcceptedAt'=>$lastAccepted,'lastTelegramAt'=>$lastTelegram,'activeLineLimit'=>$limit,'lastFilterRead'=>$filterRead];
+        return ['rows'=>$rows,'cursor'=>$cursor,'coverage'=>$addresses?'filtered':'no_mapped_addresses','gap'=>$gap||$limit!==null,
             'observation'=>['file'=>$name,'fileMtime'=>$mtime?:null,'fileBytes'=>$size,'offset'=>$offset,'pendingBytes'=>max(0,$size-$offset),
                 'rawRowsRead'=>$count,'acceptedRows'=>count($rows),'invalidRows'=>$invalid,'incompleteTail'=>$incomplete,'discarding'=>$discarding,
-                'lastRawAt'=>$lastRaw?:null,'lastAcceptedAt'=>$lastAccepted?:null,'addressFilterCount'=>count($addressSet),'lastFilterRead'=>$filterRead]];
+                'lastRawAt'=>$lastRaw?:null,'lastAcceptedAt'=>$lastAccepted?:null,'lastTelegramAt'=>$lastTelegram?:null,'activeLineLimit'=>$limit,'addressFilterCount'=>count($addressSet),'lastFilterRead'=>$filterRead]];
     }
 }
