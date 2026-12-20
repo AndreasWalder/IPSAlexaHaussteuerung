@@ -252,6 +252,8 @@ function iah_archive_safe_answer(array $result): ?array
         $answer=$searched===0?(!empty($result['powerFailure'])?'Für USV Netzausfall (UtilityFail) fehlt eine auswertbare Archivaufzeichnung. Bitte die Archivierung prüfen.':'Für die passende Rückmeldung fehlt eine auswertbare Archivaufzeichnung.'):
             ($partial?'Im geprüften Teil des Archivs ist kein passendes Ereignis belegt.':
                 'Im angefragten Zeitraum ist kein passendes Ereignis aufgezeichnet.');
+        if($searched>0&&!empty($result['powerFailure']))
+            $answer='In den geprüften USV-Archivwerten ist kein Netzausfall belegt. Ausfälle außerhalb der Aufzeichnung sind damit nicht ausgeschlossen.';
         return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data',
             'dataStatus'=>$searched===0?'no_data':($partial?'partial':'read_completed'),
             'contextEligible'=>true,'displayTitle'=>'Archiv','displayIcon'=>'device',
@@ -271,7 +273,7 @@ function iah_archive_safe_answer(array $result): ?array
         $duration=intdiv($minutes,60).' h '.($minutes%60).' min';
         $answer=$period.': '.$activity['label'].': ';
         if($operation==='count_active')$answer.=$partial?'Die Anzahl der Einschaltphasen ist nicht vollständig belegbar.':
-            (int)$activity['starts'].' Einschaltphasen (mindestens eine Lampe an).';
+            (int)$activity['starts'].((int)$activity['starts']===1?' Einschaltphase':' Einschaltphasen').' (mindestens eine Lampe an).';
         else $answer.=($partial?'mindestens ':'').$duration.' war mindestens eine Lampe eingeschaltet.';
         if($partial)$answer.=' Archivabdeckung unvollständig.';
         $rows=[];
@@ -298,7 +300,10 @@ function iah_archive_safe_answer(array $result): ?array
             $n=(int)($d['count']??$d['countLowerBound']);
             $uncertain=!isset($d['count'])||!empty($d['incomplete']);
             $partial=$partial||$uncertain;$total+=$n;$count++;
-            $rows[]=['label'=>(string)$d['name'],'value'=>($uncertain?'Mindestens ':'').$n.' aktive Phasen'];
+            $label=!empty($result['powerFailure'])?'Netzausfall':'aktive Phase';
+            $rows[]=['label'=>(string)$d['name'],'value'=>$uncertain&&$n===0
+                ?'Kein Ereignis belegt · Archiv unvollständig'
+                :($uncertain?'Mindestens ':'').$n.' '.($n===1?$label:(!empty($result['powerFailure'])?'Netzausfälle':'aktive Phasen'))];
         }else{
             $min=$d['range']['min']??null;$max=$d['range']['max']??null;
             if(!is_numeric($min)||!is_numeric($max))continue;
@@ -317,7 +322,13 @@ function iah_archive_safe_answer(array $result): ?array
                 'queriedVariables'=>$result['queriedVariables']??0]];
     }
     if($operation==='count_active'){
-        $answer=$period.': '.($partial?'mindestens ':'').$total.(!empty($result['powerFailure'])?' protokollierte USV-Netzausfälle.':' protokollierte aktive Phasen bei '.$count.' ausgewerteten Rückmeldungen.');
+        if($partial&&$total===0){
+            $answer=$period.': In den verfügbaren Archivwerten ist '.(!empty($result['powerFailure'])?'kein USV-Netzausfall':'keine aktive Phase').' belegt. Eine verlässliche Gesamtzahl ist nicht möglich.';
+        }else{
+            $answer=$period.': '.($partial?'mindestens ':'').$total.(!empty($result['powerFailure'])
+                ?($total===1?' protokollierter USV-Netzausfall.':' protokollierte USV-Netzausfälle.')
+                :($total===1?' protokollierte aktive Phase':' protokollierte aktive Phasen').' bei '.$count.' ausgewerteten Rückmeldungen.');
+        }
     }elseif($operation==='stats'&&in_array($statistic,['min','max'],true)&&$extrema!==[]
         &&$extrema[0]['unit']!==''&&count(array_unique(array_column($extrema,'unit')))===1){
         $values=array_column($extrema,$statistic);

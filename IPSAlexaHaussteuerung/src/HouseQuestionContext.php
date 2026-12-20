@@ -11,6 +11,14 @@ final class IAHHouseQuestionContext
         return trim(preg_replace('/[^a-z0-9]+/u',' ',$text)??'');
     }
 
+    /** A truncated status question must not turn into a guessed device/energy query. */
+    public static function incompleteReportQuestion(string $text): bool
+    {
+        return preg_match('/^was meldet(?: (?:die|der|das|mein(?:e|er)?|unser(?:e|er)?))?$/D',self::normalize($text))===1;
+    }
+
+    public const REPORT_CLARIFICATION='Welche Anlage oder welches Analysemodul meinst du?';
+
     private const LOCATION_PREFIX='(?:im|in der|in dem|in den|in|auf der|auf dem|auf|am|beim)';
 
     public const LOCATION_CLARIFICATION = 'Welchen Raum oder welche Etage meinst du?';
