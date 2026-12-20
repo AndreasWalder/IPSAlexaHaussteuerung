@@ -190,6 +190,7 @@ class IPSHomeDiagnostics extends IPSModule
             $recent=IAHDiagnosticJournal::exportByKind($samples,['knx'=>220,'variable'=>220,'trace'=>60]);
             $result['analysisSampleCounts']=array_map('count',$samples);
             $result['exportSampleCounts']=array_count_values(array_column($recent,'kind'));
+            $result['knxObservation']=IAHHomeDiagnosticsCore::knxCoverage($result['items'],$knx['instances'],$samples['knx'],$knxData,$now,$this->ReadPropertyInteger('Interval'));
             $result['variableObservation']=IAHHomeDiagnosticsCore::variableCoverage($result['items'],$samples['variable'],$now,$this->ReadPropertyInteger('Interval'),$subscription,[
                 'lastReceivedAt'=>(int)$this->GetBuffer('VmLastReceived'),'lastWrittenAt'=>(int)$this->GetBuffer('VmLastWritten'),
                 'received'=>(int)$this->GetBuffer('VmReceived'),'errors'=>(int)$this->GetBuffer('VmWriteErrors')]);
@@ -221,7 +222,7 @@ class IPSHomeDiagnostics extends IPSModule
             $result['findingCounts']=array_count_values(array_column($result['findings'],'kind'));
             $result+=['schema'=>2,'mode'=>'passive','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'deviceActions'=>0,
                 'protocols'=>$knx,'multipleTriggers'=>$triggers,'events'=>$recent,
-                'coverage'=>['knx'=>$knxData['coverage'],'knxGap'=>$knxData['gap'],'loggerActive'=>$knxData['loggerActive']??null,
+                'coverage'=>['knx'=>$knxData['coverage'],'knxGap'=>$knxData['gap'],'knxObservation'=>$result['knxObservation']['state'],'loggerActive'=>$knxData['loggerActive']??null,
                     'trace'=>$trace['coverage'],'variableUpdates'=>defined('VM_UPDATE'),'variableObservation'=>$result['variableObservation']['state'],'eventExportLimit'=>500,'eventSourceLimits'=>['knx'=>220,'variable'=>220,'trace'=>60],'analysisWindowSeconds'=>3600,'traceWindowSeconds'=>15*60]];
             $this->SetValue('Report',IAHLightingCatalog::json($result));
             $this->SetValue('Summary',count($result['items']).' Katalogeintraege, '.($result['findingCounts']['review']??0).' zu prüfen, '.($result['findingCounts']['info']??0).' Informationen, '.count($recent).' Ereignisse. Keine Geraeteaktionen.');
@@ -295,6 +296,7 @@ class IPSHomeDiagnostics extends IPSModule
             'bindingConflicts'=>array_values(array_filter($report['bindingConflicts']??[],static fn($p)=>isset($refs[$p['ref']]))),
             'groupSuggestions'=>array_values(array_filter($report['groupSuggestions']??[],static fn($p)=>isset($refs[$p['ref']]))),
             'adaptiveLighting'=>array_values(array_filter($report['adaptiveLighting']['items']??[],static fn($a)=>isset($refs[$a['ref']]))),
+            'knxObservationHousewide'=>$report['knxObservation']??[],
             'variableObservationHousewide'=>array_diff_key($report['variableObservation']??[],['metadataAheadIds'=>true]),
             'periodicTelegramPatterns'=>IAHHomeDiagnosticsCore::recurringTelegrams($samples['knx']),'events'=>$events,'analysisSampleCounts'=>array_map('count',$samples),'exportSampleCounts'=>array_count_values(array_column($events,'kind')),
             'statistics'=>IAHDiagnosticJournal::statistics($aggregate['state']??[],time(),$keys),
@@ -350,6 +352,12 @@ class IPSHomeDiagnostics extends IPSModule
                 'events'=>implode(', ',array_column($t['events'],'event')),'note'=>$t['note']];
         }
         $stat=$report['statistics']['totals']??[];
+        $knxHealth=$report['knxObservation']??[];$knxStatus=match($knxHealth['state']??'') {
+            'recent_sample'=>'Aktuelle Telegramme','logger_inactive'=>'Logger deaktiviert',
+            'logger_file_not_recent'=>'Loggerdatei nicht aktuell','knx_metadata_ahead_of_sample'=>'Neuere KNX-Variablen als Telegramme',
+            'journal_sample_lagging'=>'Auswertungsstichprobe hinkt nach','pending_input'=>'Noch nicht vollständig gelesen','incomplete_or_oversized_line'=>'Unvollständige oder überlange Zeile',
+            'no_recent_filtered_telegrams'=>'Keine aktuellen gefilterten Telegramme','no_recent_sample'=>'Keine aktuelle Stichprobe',
+            default=>$knxHealth['state']??'Noch unbekannt'};
         $vm=$report['variableObservation']??[];$vmStatus=match($vm['state']??'') {
             'registrations_missing'=>'Registrierungen fehlen','metadata_ahead_of_observations'=>'Live-Werte neuer als Aufzeichnung',
             'callback_without_journal'=>'Nachrichten empfangen, Journal hinkt nach','recent_observation'=>'Aktuelle Beobachtungen',
@@ -370,6 +378,7 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'if ($ReportRoom !== "") { IHD_ExportRoom($id, $ReportRoom); echo "Raumdiagnose JSON Export aktualisiert."; } else { echo "Bitte einen Raum auswählen."; }'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'KNX: '.($report['coverage']['knx']??'unbekannt').' | Trace: '.($report['coverage']['trace']??'unbekannt').' | ETS: '.($report['discovery']['ets']['coverage']??'unbekannt')],
+            ['type'=>'Label','caption'=>'KNX-Quellenprüfung: '.$knxStatus.' | Letztes Telegramm: '.(!empty($knxHealth['lastSampleAt'])?date('d.m. H:i:s',(int)$knxHealth['lastSampleAt']):'keines').' | Dateistand: '.(!empty($knxHealth['fileMtime'])?date('d.m. H:i:s',(int)$knxHealth['fileMtime']):'unbekannt').' | Restbytes: '.($knxHealth['pendingBytes']??0)],
             ['type'=>'Label','caption'=>'Variablenbeobachtung: '.$vmStatus.' | Registrierung '.($vm['subscription']['active']??0).'/'.($vm['subscription']['expected']??0).' | Letztes Journal: '.(!empty($vm['lastJournalEvent'])?date('d.m. H:i:s',(int)$vm['lastJournalEvent']):'keines').' | Neuere Metadaten: '.($vm['metadataAheadCount']??0)],
             ['type'=>'Label','caption'=>'Analyse-Stichprobe: KNX '.($report['analysisSampleCounts']['knx']??0).' | Variable '.($report['analysisSampleCounts']['variable']??0).' | Trace '.($report['analysisSampleCounts']['trace']??0).'. Getrennte Kontingente.'],
             ['type'=>'Label','caption'=>'24h (Stundenblöcke, erfasste Zeilen): KNX '.($stat['knx']??0).' | Variable '.($stat['variable']??0).' | Trace '.($stat['trace']??0).'. Keine vollständige Busstatistik.'],

@@ -181,3 +181,37 @@ try {
     }
 }
 echo "Build 9 actual module subscription and callback contract test passed.\n";
+
+// Build 10: matching callbacks can arrive slightly out of order in one bus cycle.
+$events=[['kind'=>'variable','time'=>$now-10.008,'id'=>1,'value'=>false,'changed'=>true],
+    ['kind'=>'variable','time'=>$now-10,'id'=>2,'value'=>false,'changed'=>true]];
+$near=[['ref'=>$a,'states'=>['status'=>['available'=>true,'value'=>false,'updated'=>$now-11],
+    'command'=>['available'=>true,'value'=>false,'updated'=>$now-10]]]];
+ensure(IAHHomeDiagnosticsCore::correlations($rows,$events,$now,$near)===[],'matching previous callback within 8 ms is compatible');
+$events[0]['time']=$now-11;
+ensure(count(IAHHomeDiagnosticsCore::correlations($rows,$events,$now,$near))===1,'much earlier matching status is not acknowledgment of changed command');
+$events[0]['time']=$now-10.008;$events[0]['value']=true;
+ensure(count(IAHHomeDiagnosticsCore::correlations($rows,$events,$now,$near))===1,'opposite prior status not compatible');
+// Separate raw reader, filtered result and journal sample freshness.
+$knxProtocols=[['id'=>1,'module'=>'KNX DPT 1']];
+$meta=[['ids'=>['status'=>1],'states'=>['status'=>['available'=>true,'updated'=>$now-5,'value'=>false]]]];
+$oldKnx=[['kind'=>'knx','time'=>$now-800,'ga'=>'1/2/3']];
+$data=['coverage'=>'filtered','loggerActive'=>true,'observation'=>['fileMtime'=>$now-800,'lastRawAt'=>$now-800,'lastAcceptedAt'=>$now-800,'pendingBytes'=>0]];
+$health=IAHHomeDiagnosticsCore::knxCoverage($meta,$knxProtocols,$oldKnx,$data,$now,20);
+ensure($health['state']==='logger_file_not_recent'&&$health['metadataAhead'],'stale logger file versus current KNX metadata');
+$data['observation']['fileMtime']=$now;$data['observation']['lastRawAt']=$now;$data['observation']['lastAcceptedAt']=$now;
+ensure(IAHHomeDiagnosticsCore::knxCoverage($meta,$knxProtocols,$oldKnx,$data,$now,20)['state']==='journal_sample_lagging','sample stale despite accepted current row');
+$dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));mkdir($dir);
+try {
+    $file=$dir.'/20261220-120000_KNXTrafficLog.jsonl';
+    $raw=IAHLightingCatalog::json(['ga'=>'1/2/3','unix'=>$now,'payload'=>'81']);
+    file_put_contents($file,$raw."\n".str_repeat('X',9000)."\n".substr($raw,0,-1));
+    $result=IAHDiagnosticJournal::readKnx($dir,[],['1/2/3']);
+    ensure(count($result['rows'])===1&&$result['gap']&&$result['observation']['invalidRows']===1,'oversized line detected and bypassed');
+    ensure($result['observation']['incompleteTail']&&$result['observation']['pendingBytes']>0,'partial line left for retry');
+    file_put_contents($file,"}\n",FILE_APPEND);
+    $next=IAHDiagnosticJournal::readKnx($dir,$result['cursor'],['1/2/3']);
+    ensure(count($next['rows'])===1&&!$next['observation']['incompleteTail']&&$next['observation']['pendingBytes']===0,'partial row recovered without resetting cursor');
+    ensure($next['observation']['lastAcceptedAt']===$now*1.0,'source event time preserved');
+} finally {if(is_file($file)) unlink($file);rmdir($dir);}
+echo "Build 10 callback-order tolerance, KNX source freshness, oversized and partial row checks passed.\n";

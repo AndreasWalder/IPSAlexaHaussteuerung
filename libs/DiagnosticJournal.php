@@ -151,7 +151,7 @@ final class IAHDiagnosticJournal
             'totals'=>$totals,'hourly'=>$hourly,'topKeys'=>array_slice($byKey,0,40,true)];
     }
 
-    /** Latest logger file only, bounded reads; record gaps explicitly. */
+    /** Latest logger file only, bounded reads; record gaps, partial lines and source freshness. */
     public static function readKnx(string $dir,array $cursor,array $addresses): array
     {
         $files=glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*_KNXTrafficLog.jsonl')?:[];
@@ -159,21 +159,44 @@ final class IAHDiagnosticJournal
         sort($files,SORT_STRING);
         $file=end($files);$rows=[];$gap=false;
         if (!$file) return ['rows'=>[],'cursor'=>$cursor,'coverage'=>'no_logger_file','gap'=>false];
-        $name=basename($file);$size=filesize($file);
-        $offset=($cursor['file']??'')===$name?(int)($cursor['offset']??0):0;
-        if (($cursor['file']??'')!=='' && ($cursor['file']??'')!==$name) $gap=true;
-        if ($offset>$size) {$offset=0;$gap=true;}
-        $h=fopen($file,'rb');
+        $name=basename($file);clearstatcache(true,$file);$size=(int)filesize($file);$mtime=(int)filemtime($file);
+        $same=($cursor['file']??'')===$name;
+        $offset=$same?(int)($cursor['offset']??0):0;
+        $discarding=$same&&!empty($cursor['discarding']);
+        $lastRaw=(float)($cursor['lastRawAt']??0);$lastAccepted=(float)($cursor['lastAcceptedAt']??0);
+        if (($cursor['file']??'')!=='' && !$same) $gap=true;
+        if ($offset>$size||$offset<0) {$offset=0;$gap=true;$discarding=false;}
+        $h=@fopen($file,'rb');
         if (!$h) return ['rows'=>[],'cursor'=>$cursor,'coverage'=>'unreadable','gap'=>true];
-        if ($size-$offset>512*1024) {$offset=$size-512*1024;$gap=true;fseek($h,$offset);fgets($h);$offset=ftell($h);}
-        fseek($h,$offset);$count=0;
-        while($count<2000 && ($line=fgets($h,8192))!==false) {
-            if (substr($line,-1)!=="\n") break;
+        if ($size-$offset>512*1024) {$offset=$size-512*1024;$gap=true;fseek($h,$offset);fgets($h);$offset=ftell($h);$discarding=false;}
+        fseek($h,$offset);$count=0;$invalid=0;$incomplete=false;$budget=512*1024;
+        while($count<2000&&$budget>0&&($line=fgets($h,8192))!==false) {
+            $budget-=strlen($line);$complete=substr($line,-1)==="\n";
+            if($discarding) {
+                $offset=ftell($h);
+                if($complete) {$discarding=false;$count++;}
+                continue;
+            }
+            if(!$complete) {
+                if(strlen($line)>=8191) {
+                    // Oversized row: discard chunks safely until the newline, even over multiple ticks.
+                    $discarding=true;$offset=ftell($h);$invalid++;$gap=true;
+                    continue;
+                }
+                $incomplete=true;break; // Normal partially appended row: retry at unchanged offset.
+            }
             $offset=ftell($h);$count++;
             $raw=json_decode($line,true);
-            if (is_array($raw)) {$row=IAHHomeDiagnosticsCore::telegram($raw,$addresses);if ($row!==null) $rows[]=$row;}
+            if (!is_array($raw)) {$invalid++;$gap=true;continue;}
+            if(is_numeric($raw['unix']??null)) $lastRaw=max($lastRaw,(float)$raw['unix']);
+            $row=IAHHomeDiagnosticsCore::telegram($raw,$addresses);
+            if($row!==null) {$rows[]=$row;$lastAccepted=max($lastAccepted,(float)$row['time']);}
         }
         fclose($h);
-        return ['rows'=>$rows,'cursor'=>['file'=>$name,'offset'=>$offset],'coverage'=>$addresses?'filtered':'no_mapped_addresses','gap'=>$gap];
+        $cursor=['file'=>$name,'offset'=>$offset,'discarding'=>$discarding,'lastRawAt'=>$lastRaw,'lastAcceptedAt'=>$lastAccepted];
+        return ['rows'=>$rows,'cursor'=>$cursor,'coverage'=>$addresses?'filtered':'no_mapped_addresses','gap'=>$gap,
+            'observation'=>['file'=>$name,'fileMtime'=>$mtime?:null,'fileBytes'=>$size,'offset'=>$offset,'pendingBytes'=>max(0,$size-$offset),
+                'rawRowsRead'=>$count,'acceptedRows'=>count($rows),'invalidRows'=>$invalid,'incompleteTail'=>$incomplete,'discarding'=>$discarding,
+                'lastRawAt'=>$lastRaw?:null,'lastAcceptedAt'=>$lastAccepted?:null]];
     }
 }
