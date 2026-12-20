@@ -40,3 +40,7 @@ Bei jedem Diagnoselauf werden die tatsächlichen VM_UPDATE-Registrierungen der I
 ## Build 10 – KNX-Quellenaktualität und gleichzeitige Rückmeldung
 
 Die Diagnose weist den letzten rohen und akzeptierten Logger-Zeitstempel, Dateistand, Dateigröße, Leseposition, Restbytes sowie unvollständige oder überlange Zeilen aus. Eine normale unvollständige Zeile wird beim nächsten Lauf erneut gelesen; eine überlange Zeile wird mit explizitem Gap bis zum Zeilenende übersprungen. Die Aktualität des KNX-Exports wird separat von Variablenbeobachtung und Trace geprüft. Ein neuer Variablenzeitstempel einer KNX-Instanz ist kein Beweis für einen empfangenen Busframe. Die zuletzt registrierte passende Statusaktualisierung innerhalb 200 ms vor der Befehlsvariable kann bei weiterhin passendem Iststatus als zeitlich kompatibel gelten, nicht als Kausalitätsnachweis. Die Auswertung bleibt passiv.
+
+## Build 11 – KNX-Filterdiagnose und Schutz vorhandener Rückmeldungen
+
+Der zuletzt nichtleere Logger-Leselauf weist die Anzahl akzeptierter und abgelehnter Zeilen getrennt aus, inklusive fehlender oder ungültiger GA, ungültiger Zeitstempel und Adressen außerhalb des Filters. Nur begrenzte Adress-/Formatzähler, keine fremden Telegrammwerte. Gültige dreistufige Gruppenadressen werden von Leerzeichen und führenden Nullen bereinigt; andere Darstellungen werden nicht geraten. Eine bereits getrennt zugewiesene Statusvariable wird nicht durch einen bloßen Namensvorschlag ersetzt; manuelle Zuordnung in EDIT bleibt möglich.
