@@ -164,6 +164,7 @@ final class IAHDiagnosticJournal
         $offset=$same?(int)($cursor['offset']??0):0;
         $discarding=$same&&!empty($cursor['discarding']);
         $lastRaw=(float)($cursor['lastRawAt']??0);$lastAccepted=(float)($cursor['lastAcceptedAt']??0);
+        $addressSet=array_fill_keys($addresses,true);$rejections=[];$outside=[];$forms=[];$normalized=0;
         if (($cursor['file']??'')!=='' && !$same) $gap=true;
         if ($offset>$size||$offset<0) {$offset=0;$gap=true;$discarding=false;}
         $h=@fopen($file,'rb');
@@ -187,16 +188,36 @@ final class IAHDiagnosticJournal
             }
             $offset=ftell($h);$count++;
             $raw=json_decode($line,true);
-            if (!is_array($raw)) {$invalid++;$gap=true;continue;}
+            if (!is_array($raw)) {$invalid++;$gap=true;$rejections['invalid_json']=($rejections['invalid_json']??0)+1;continue;}
             if(is_numeric($raw['unix']??null)) $lastRaw=max($lastRaw,(float)$raw['unix']);
+            $reason=IAHHomeDiagnosticsCore::telegramRejection($raw,$addressSet);
+            if($reason!==null) {
+                $rejections[$reason]=($rejections[$reason]??0)+1;
+                $ga=IAHHomeDiagnosticsCore::canonicalGA($raw['ga']??null);
+                if($reason==='ga_outside_scope'&&$ga!==null) $outside[$ga]=($outside[$ga]??0)+1;
+                elseif($reason==='ga_not_string'||$reason==='ga_invalid_format') {
+                    $v=$raw['ga']??null;
+                    $form=is_string($v)&&strlen($v)<=24&&preg_match('/^[0-9 .\/+:xXa-fA-F-]+$/D',$v)?$v:('type:'.gettype($v));
+                    if(count($forms)<40||isset($forms[$form])) $forms[$form]=($forms[$form]??0)+1;
+                }
+                continue;
+            }
             $row=IAHHomeDiagnosticsCore::telegram($raw,$addresses);
-            if($row!==null) {$rows[]=$row;$lastAccepted=max($lastAccepted,(float)$row['time']);}
+            if($row!==null) {
+                if($raw['ga']!==$row['ga']) $normalized++;
+                $rows[]=$row;$lastAccepted=max($lastAccepted,(float)$row['time']);
+            }
         }
         fclose($h);
-        $cursor=['file'=>$name,'offset'=>$offset,'discarding'=>$discarding,'lastRawAt'=>$lastRaw,'lastAcceptedAt'=>$lastAccepted];
+        arsort($outside,SORT_NUMERIC);arsort($forms,SORT_NUMERIC);
+        $filterRead=$cursor['lastFilterRead']??[];
+        if($count>0||$invalid>0) $filterRead=['at'=>time(),'rawRowsRead'=>$count,'acceptedRows'=>count($rows),
+            'normalizedAddresses'=>$normalized,'rejectedReasons'=>$rejections,'outsideScopeTop'=>array_slice($outside,0,30,true),
+            'invalidGaFormsTop'=>array_slice($forms,0,20,true)];
+        $cursor=['file'=>$name,'offset'=>$offset,'discarding'=>$discarding,'lastRawAt'=>$lastRaw,'lastAcceptedAt'=>$lastAccepted,'lastFilterRead'=>$filterRead];
         return ['rows'=>$rows,'cursor'=>$cursor,'coverage'=>$addresses?'filtered':'no_mapped_addresses','gap'=>$gap,
             'observation'=>['file'=>$name,'fileMtime'=>$mtime?:null,'fileBytes'=>$size,'offset'=>$offset,'pendingBytes'=>max(0,$size-$offset),
                 'rawRowsRead'=>$count,'acceptedRows'=>count($rows),'invalidRows'=>$invalid,'incompleteTail'=>$incomplete,'discarding'=>$discarding,
-                'lastRawAt'=>$lastRaw?:null,'lastAcceptedAt'=>$lastAccepted?:null]];
+                'lastRawAt'=>$lastRaw?:null,'lastAcceptedAt'=>$lastAccepted?:null,'addressFilterCount'=>count($addressSet),'lastFilterRead'=>$filterRead]];
     }
 }

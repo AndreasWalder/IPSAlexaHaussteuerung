@@ -392,10 +392,30 @@ final class IAHHomeDiagnosticsCore
         ][$code]??$code;
     }
 
+    /** Only unambiguous three-level group address strings; normalize whitespace and leading zeros. */
+    public static function canonicalGA(mixed $value): ?string
+    {
+        if(!is_string($value)||!preg_match('/^([0-9]{1,2})\/([0-9])\/([0-9]{1,3})$/D',trim($value),$m)) return null;
+        $a=(int)$m[1];$b=(int)$m[2];$c=(int)$m[3];
+        return $a<=31&&$b<=7&&$c<=255?implode('/',[$a,$b,$c]):null;
+    }
+
+    /** Explain rejected records without exporting unrelated payloads or arbitrary raw fields. */
+    public static function telegramRejection(array $row,array $addressSet): ?string
+    {
+        if(!array_key_exists('ga',$row)||$row['ga']===null) return 'ga_missing';
+        if(!is_string($row['ga'])) return 'ga_not_string';
+        $ga=self::canonicalGA($row['ga']);
+        if($ga===null) return 'ga_invalid_format';
+        if(!is_numeric($row['unix']??null)) return 'timestamp_missing_or_invalid';
+        if(!isset($addressSet[$ga])) return 'ga_outside_scope';
+        return null;
+    }
+
     public static function telegram(array $row,array $addresses): ?array
     {
-        $ga=$row['ga']??null;
-        if (!is_string($ga) || !in_array($ga,$addresses,true)) return null;
+        $ga=self::canonicalGA($row['ga']??null);
+        if ($ga===null || !in_array($ga,$addresses,true)) return null;
         $unix=$row['unix']??null;
         if (!is_numeric($unix)) return null;
         $safe=['kind'=>'knx','time'=>(float)$unix,'ga'=>$ga,'precision'=>'seconds'];

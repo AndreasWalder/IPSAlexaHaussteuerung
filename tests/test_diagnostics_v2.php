@@ -89,6 +89,9 @@ ensure($binding['proposals']===[],'cross-floor and mismatched native device must
 ensure(count($binding['conflicts'])===1&&$binding['conflicts'][0]['ref']==='other','mismatched Hue reported separately');
 $floorRows['eg']['ids']['status']=29;
 $binding=IAHLightingBindings::reviewBindings($floorRows,$floorInventory);
+ensure($binding['proposals']===[],'selected distinct status cannot be reverted to a name-only candidate');
+$floorRows['eg']['ids']['status']=22;
+$binding=IAHLightingBindings::reviewBindings($floorRows,$floorInventory);
 ensure(count($binding['proposals'])===1&&$binding['proposals'][0]['ref']==='eg'&&$binding['proposals'][0]['variableId']===21,'same floor correct status remains candidate');
 
 $dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));
@@ -215,3 +218,28 @@ try {
     ensure($next['observation']['lastAcceptedAt']===$now*1.0,'source event time preserved');
 } finally {if(is_file($file)) unlink($file);rmdir($dir);}
 echo "Build 10 callback-order tolerance, KNX source freshness, oversized and partial row checks passed.\n";
+
+// Build 11: inspect why valid JSON logger rows do not pass the scoped filter.
+ensure(IAHHomeDiagnosticsCore::canonicalGA(' 01/4/042 ')=== '1/4/42','canonicalize unambiguous three-level address');
+ensure(IAHHomeDiagnosticsCore::canonicalGA('1/42')===null&&IAHHomeDiagnosticsCore::canonicalGA('32/4/42')===null,'do not guess alternate or invalid address format');
+$dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));mkdir($dir);
+try {
+    $file=$dir.'/20261220-120000_KNXTrafficLog.jsonl';
+    $raw=[
+        ['ga'=>' 01/4/042 ','unix'=>$now,'payload'=>'81'],
+        ['ga'=>'2/0/1','unix'=>$now,'payload'=>'secret'],
+        ['ga'=>42,'unix'=>$now],['ga'=>'1/42','unix'=>$now],['unix'=>$now],
+        ['ga'=>'1/4/42','unix'=>'invalid']
+    ];
+    file_put_contents($file,implode("\n",array_map([IAHLightingCatalog::class,'json'],$raw))."\n");
+    $result=IAHDiagnosticJournal::readKnx($dir,[],['1/4/42']);
+    $filter=$result['observation']['lastFilterRead'];
+    ensure(count($result['rows'])===1&&$result['rows'][0]['ga']==='1/4/42','normalization preserves scoped event');
+    ensure($filter['normalizedAddresses']===1&&$filter['rawRowsRead']===6&&$filter['acceptedRows']===1,'source counters');
+    foreach(['ga_outside_scope','ga_not_string','ga_invalid_format','ga_missing','timestamp_missing_or_invalid'] as $reason)
+        ensure($filter['rejectedReasons'][$reason]===1,'rejection statistic: '.$reason);
+    ensure($filter['outsideScopeTop']===['2/0/1'=>1]&&!str_contains(IAHLightingCatalog::json($filter),'secret'),'filtered addresses only, no unrelated values exported');
+    $empty=IAHDiagnosticJournal::readKnx($dir,$result['cursor'],['1/4/42']);
+    ensure($empty['observation']['lastFilterRead']===$filter,'retain last meaningful filter result on idle tick');
+} finally {if(is_file($file)) unlink($file);rmdir($dir);}
+echo "Build 11 protected separate feedback and KNX filter rejection classification passed.\n";

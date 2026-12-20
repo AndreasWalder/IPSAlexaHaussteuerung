@@ -147,6 +147,10 @@ final class IAHLightingBindings
                     $other=array_diff(array_keys($owners[$v['id']]??[]),[$row['room']]);
                     if($other) continue;
                     $existing=(int)($row['ids'][$role]??0);
+                    // A distinct, already selected feedback ID must not be superseded by a name-only
+                    // suggestion (e.g. an old proxy with the same name). Manual selection remains possible.
+                    if($role==='status'&&$existing>0&&$existing!==(int)($row['ids']['command']??0)
+                        &&$existing!==(int)($row['ids']['brightness']??0)) continue;
                     $result[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],
                         'field'=>$field,'role'=>$role,'variableId'=>$v['id'],'instance'=>$device['instance'],'source'=>$device['name'],
                         'sourceKind'=>$device['kind'],'module'=>$device['module'],'existingId'=>$existing,
