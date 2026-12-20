@@ -242,8 +242,44 @@ class IPSHomeDiagnostics extends IPSModule
         if (!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('AllowVoiceSummary')) return '{}';
         $report=json_decode((string)$this->GetValue('Report'),true)?:[];
         if (($report['catalogId']??0)!==$catalogId || time()-(int)($report['at']??0)>max(180,$this->ReadPropertyInteger('Interval')*3)) return '{}';
-        return IAHLightingCatalog::json(['count'=>count($report['items']??[]),'findings'=>$report['findingCounts']['review']??count($report['findings']??[]),'information'=>$report['findingCounts']['info']??0,
-            'events'=>count($report['events']??[]),'lighting'=>$report['adaptiveLighting']['counts']??null,'coverage'=>$report['coverage'],'at'=>$report['at']]);
+        // A report from before a PROD catalog edit is not evidence for the current inventory.
+        try { [, $hash]=IAHLightingCatalog::read($catalogId); }
+        catch(Throwable $e){return '{}';}
+        if(($report['catalogHash']??'')!==$hash||($report['deviceActions']??-1)!==0)return '{}';
+        $rooms=[];$refs=[];
+        foreach($report['items']??[] as $item){
+            $key=(string)($item['room']??'');
+            if($key==='')continue;
+            $rooms[$key]??=['name'=>(string)($item['roomLabel']??$key),'count'=>0,'findings'=>0,'codes'=>[],'lighting'=>[]];
+            $rooms[$key]['count']++;
+            $refs[$item['ref']??'']=$key;
+        }
+        $codes=[];
+        foreach($report['findings']??[] as $finding){
+            if(($finding['kind']??'')!=='review')continue;
+            $code=(string)($finding['code']??'unknown');
+            $codes[$code]=($codes[$code]??0)+1;
+            $keys=[];
+            foreach(array_merge([$finding['ref']??''],$finding['refs']??[]) as $ref)
+                if(isset($refs[$ref]))$keys[$refs[$ref]]=true;
+            foreach(array_keys($keys) as $key){
+                $rooms[$key]['findings']++;
+                $rooms[$key]['codes'][$code]=($rooms[$key]['codes'][$code]??0)+1;
+            }
+        }
+        foreach($report['adaptiveLighting']['items']??[] as $item){
+            $key=$item['room']??'';$proposal=(string)($item['proposal']??'unknown');
+            if(isset($rooms[$key]))$rooms[$key]['lighting'][$proposal]=($rooms[$key]['lighting'][$proposal]??0)+1;
+        }
+        $sub=$report['variableObservation']['subscription']??[];
+        $filter=$report['knxObservation']['lastFilterRead']??[];
+        return IAHLightingCatalog::json(['count'=>count($report['items']??[]),
+            'findings'=>$report['findingCounts']['review']??count($report['findings']??[]),
+            'information'=>$report['findingCounts']['info']??0,'codes'=>$codes,'rooms'=>$rooms,
+            'events'=>count($report['events']??[]),'lighting'=>$report['adaptiveLighting']['counts']??null,
+            'coverage'=>$report['coverage'],'registration'=>['active'=>$sub['active']??null,'expected'=>$sub['expected']??null],
+            'knxFilter'=>['accepted'=>$filter['acceptedRows']??null,'read'=>$filter['rawRowsRead']??null],
+            'at'=>$report['at']]);
     }
 
     public function RefreshInventory(): void

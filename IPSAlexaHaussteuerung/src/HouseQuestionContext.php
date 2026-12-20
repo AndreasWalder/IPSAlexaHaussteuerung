@@ -197,6 +197,17 @@ final class IAHHouseQuestionContext
         return null;
     }
 
+    /** A full question can still contain a pronoun referring to the previous room light. */
+    public static function lightHistoryFollowUp(string $text,string $previous): ?string
+    {
+        $q=self::normalize($text);$old=self::normalize($previous);
+        if(!preg_match('/\b(?:licht|beleuchtung)\b/',$old)
+            ||!preg_match('/\b(?:wie lang(?:e)?|wie oft|wie haeufig)\b/',$old)
+            ||!preg_match('/^(?:und )?wie (oft|haeufig|lang|lange) (?:wurde|war|ist) (?:es|sie) (heute|gestern|vorgestern|diese woche|letzte woche|diesen monat(?:e)?|letzten monat(?:e)?) (?:eingeschaltet|eingeschalten|an|ein|aktiv)$/D',$q,$m))
+            return null;
+        return 'Wie '.(in_array($m[1],['oft','haeufig'],true)?'oft wurde':'lange war').' das Licht '.$m[2].' eingeschaltet?';
+    }
+
     public static function timeFollowUp(string $text,string $previous): ?string
     {
         $q=self::normalize($text);
