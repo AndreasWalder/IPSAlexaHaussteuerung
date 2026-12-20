@@ -17,6 +17,8 @@ final class IAHHomeDiagnosticsVoice
         $q=preg_replace('/^frage(?: die haussteuerung)? /','',$q)??$q;
         if(!preg_match('/^(?:gibt es|wie|was|welche|wo|warum|ist|sind)\b/',$q))return null;
         if(preg_match('/\b(?:adaptive heizungsanalyse|heizungsanalyse|heizungsdiagnose|heizkurvenanalyse|heizkurvenempfehlung|heizkurvenstudie|danfoss analyse|danfoss diagnose)\b/',$q))return 'heating';
+        // Narrow, observed Alexa DE transcription; never use fuzzy device/action matching.
+        if(preg_match('/^was meldet (?:die )?(?:allergie fuer )?lichtsteuerung$/D',$q))return 'lighting';
         if(preg_match('/\b(?:lichtautomatik|adaptive lichtsteuerung|lichtanalyse)\b/',$q))return 'lighting';
         if(preg_match('/\b(?:lichtdiagnose|hausdiagnose|knx diagnose|hue diagnose|wled diagnose)\b/',$q)
             ||preg_match('/\b(?:probleme|fehler|pruefhinweise)\b.*\b(?:lichtsteuerung|beleuchtung|licht|knx|hue|wled)\b/',$q))return 'diagnostics';

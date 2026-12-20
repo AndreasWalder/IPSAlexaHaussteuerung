@@ -43,7 +43,9 @@ final class IAHUps
         $q = self::norm($text);
         if (preg_match('/\b(?:stromausfall|stromausfaelle|netzausfall|netzausfaelle|strom ausgefallen)\b/',$q)
             && preg_match('/\b(?:wann|zuletzt|wie oft|wie haeufig|gestern|vorgestern|letzte\w*|historie|verlauf)\b/',$q))return 'history';
-        if (!preg_match('/\b(?:usv|u s v|ups|unterbrechungsfreie[nr]? stromversorgung)\b/', $q)) return null;
+        // Alexa DE recorded "u. s. a. station" for the USV status question.
+        // Do not match the ordinary country name USA, or an arbitrary 'Station'.
+        if (!preg_match('/\b(?:usv|u s v|ups|u s a station|unterbrechungsfreie[nr]? stromversorgung)\b/', $q)) return null;
         if (preg_match('/^(?:schalt\w*|mach\w*|starte?|stop\w*|setze|stell\w*|aktiviere|deaktiviere|fahre)\b/', $q)) return 'command';
         if (preg_match('/\b(?:gestern|zuletzt|wann|wie oft|verlauf|historie|letzte\w*)\b/', $q)) return 'history';
         return match (true) {

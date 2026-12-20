@@ -1567,6 +1567,9 @@ trait IAHVoiceRuleEditorTrait
         bool $dedicatedFollowup=false,bool $readOnly=false): string
     {
         $catalog=IAHVoiceRuleLiteralReader::read($this->getScriptContent($catalogId));
+        if($readOnly && !$dedicatedFollowup && IAHHouseQuestionContext::incompleteReportQuestion($spoken))
+            return self::encodeAlexaVoiceTest(['answer'=>IAHHouseQuestionContext::REPORT_CLARIFICATION,
+                'answerSource'=>'local','reason'=>'incomplete_report_question']);
         if($readOnly && !$dedicatedFollowup && IAHHomeDiagnosticsVoice::kind($spoken)!==null)
             return self::encodeAlexaVoiceTest(['question'=>$spoken]);
         if($readOnly && !$dedicatedFollowup && method_exists($this,'ResolveHouseMemoryCorrection'))

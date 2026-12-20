@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__.'/../IPSAlexaHaussteuerung/src/HouseQuestionContext.php';
 require __DIR__.'/../IPSAlexaHaussteuerung/resources/helpers/ArchiveHistoryEngine.php';
 require __DIR__.'/../IPSAlexaHaussteuerung/src/HomeDiagnosticsVoice.php';
+require __DIR__.'/../IPSAlexaHaussteuerung/resources/helpers/Ups.php';
 require __DIR__.'/../RoomsCatalogConfigurator/libs/DeviceTypeRegistry.php';
 function ck12(bool $test,string $message):void {if(!$test)throw new RuntimeException($message);}
 function IPS_InstanceExists(int $id):bool{return $id===1;}
@@ -57,7 +58,7 @@ ck12($result['roomActivity']['seconds']===180&&$result['roomActivity']['starts']
 ck12(str_contains(iah_archive_safe_answer($result)['answer'],'0 h 3 min'),'voice reports room time not arbitrary first lamp');
 $countArgs=$light;$countArgs['operation']='count_active';
 $result=iah_archive_query($lights,$countArgs,'gestern',1);
-ck12(str_contains(iah_archive_safe_answer($result)['answer'],'1 Einschaltphasen'),'count union');
+ck12(str_contains(iah_archive_safe_answer($result)['answer'],'1 Einschaltphase ('),'count union');
 $lights[]=dev12(6,'Unarchiviertes Licht','light','power');
 $result=iah_archive_query($lights,$countArgs,'gestern',1);
 ck12($result['partial']&&str_contains(iah_archive_safe_answer($result)['answer'],'nicht vollständig belegbar'),'no exact count with missing lamp');
@@ -65,6 +66,29 @@ $ups=iah_archive_local_plan('Wie oft gab es diesen Monat einen Stromausfall?',nu
 ck12($ups['powerFailure']&&$ups['name']==='USV Netzausfall','exact power-failure intent');
 $result=iah_archive_query([dev12(6,'USV Netzausfall','switch','alarm','','usv','archiv')],$ups,'diesen Monat',1);
 ck12(str_contains(iah_archive_safe_answer($result)['answer'],'UtilityFail'),'explicit missing feedback diagnostic');
+// UtilityFail exists, but the selected month has no known start state.
+[$monthStart,$monthEnd]=iah_archive_period('this_month');
+$GLOBALS['archive12'][5]=[['TimeStamp'=>$monthStart+60,'Value'=>false]];
+$upsDevice=dev12(5,'USV Netzausfall','switch','alarm','','usv','archiv');
+$result=iah_archive_query([$upsDevice],$ups,'diesen Monat',1);
+$answer=iah_archive_safe_answer($result);
+ck12($result['partial']&&str_contains($answer['answer'],'kein USV-Netzausfall belegt')
+    &&!str_contains($answer['answer'],'mindestens 0')&&$answer['dataStatus']==='partial','partial zero outage is not a known count');
+ck12(str_contains($answer['displayRows'][0]['value'],'Archiv unvollständig'),'partial zero display is not a count');
+$GLOBALS['archive12'][5][]=['TimeStamp'=>$monthStart+120,'Value'=>true];
+$result=iah_archive_query([$upsDevice],$ups,'diesen Monat',1);
+ck12(str_contains(iah_archive_safe_answer($result)['answer'],'mindestens 1 protokollierter USV-Netzausfall'),'partial positive lower bound');
+$GLOBALS['archive12'][5]=[['TimeStamp'=>$monthStart+60,'Value'=>false]];
+$last=iah_archive_local_plan('Wann war der letzte Stromausfall?',null);
+$result=iah_archive_query([$upsDevice],$last,'Wann war der letzte Stromausfall?',1);
+ck12(str_contains(iah_archive_safe_answer($result)['answer'],'außerhalb der Aufzeichnung'),'no outage claimed outside recording');
+ck12(IAHUps::topic('Wie geht es mit meiner u. s. a. station')==='status','observed USV ASR alias');
+ck12(IAHUps::topic('Wie geht es den USA?')===null,'no country alias');
+ck12(IAHHouseQuestionContext::incompleteReportQuestion('Was meldet die?'),'truncated utterance');
+ck12(!IAHHouseQuestionContext::incompleteReportQuestion('Was meldet die Heizung?'),'complete utterance');
+ck12(IAHHomeDiagnosticsVoice::kind('Was meldet die Allergie für Lichtsteuerung?')==='lighting','observed lighting ASR alias');
+ck12(IAHHomeDiagnosticsVoice::kind('Was meldet die Lichtsteuerung?')==='lighting','short light analysis question');
+ck12(IAHHomeDiagnosticsVoice::kind('Schalte die Lichtsteuerung ein')===null,'no action interception');
 function IPS_GetInstanceListByModuleID(string $id):array{return [1];}
 function IPS_GetObjectIDByIdent(string $ident,int $instance):int{return $ident==='DiagnosticReport'?2:0;}
 function GetValue(int $id):string{return json_encode(['SchemaVersion'=>1,'Module'=>'IPSAdaptiveHeating','ModuleVersion'=>'0.22',
@@ -78,5 +102,7 @@ $heat=IAHHomeDiagnosticsVoice::answer('Was meldet die adaptive Heizungsanalyse?'
 ck12(str_contains($heat['answer'],'15 Räume')&&str_contains($heat['answer'],'Kein nutzbarer'),'heating summary from fresh report');
 $lighting=IAHHomeDiagnosticsVoice::answer('Was meldet die Lichtautomatik im Wohnzimmer?',1);
 ck12(str_contains($lighting['answer'],'1 Einschaltvorschläge'),'lighting scope');
+$aliasLighting=IAHHomeDiagnosticsVoice::answer('Was meldet die Allergie für Lichtsteuerung?',1);
+ck12($aliasLighting['dataStatus']==='observed'&&str_contains($aliasLighting['answer'],'Analysemodus'),'ASR alias reads the actual summary');
 ck12(IAHHomeDiagnosticsVoice::answer('Heizung einschalten',1)===null,'no diagnostic switching');
 echo "Archive and module integration V12 passed.\n";

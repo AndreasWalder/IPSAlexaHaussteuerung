@@ -1653,7 +1653,12 @@ function iah_rc_voice(string $text,array $cfg,?array $previewCatalog=null,?calla
         iah_rc_log('speech.normalized',['reason'=>'who_when_open_state','readOnly'=>true]);
     }
     if(empty($cfg['allow_writes'])){
+        if(IAHHouseQuestionContext::incompleteReportQuestion($text))
+            return iah_rc_present_response(['handled'=>true,'answer'=>IAHHouseQuestionContext::REPORT_CLARIFICATION,
+                'answerSource'=>'local','dataStatus'=>'clarification','contextEligible'=>false],$text);
         $original=$text;
+        if(preg_match('/^(?:wie geht|wie ist|wie steht|wie laeuft|was macht)\b/u',iah_rc_norm($text)))
+            $text=preg_replace('/\bu\s*\.?\s+s\s*\.?\s+a\.?\s+station\b/iu','USV',$text)??$text;
         $text=preg_replace('/\bu\s*\.?\s+s\s*\.?\s+v\.?(?=\s|$)/iu','USV',$text)??$text;
         $text=preg_replace('/\bzum schluss\b/iu','zuletzt',$text)??$text;
         if($original!==$text)iah_rc_log('speech.normalized',['reason'=>'abbreviation_or_time_phrase','readOnly'=>true]);
