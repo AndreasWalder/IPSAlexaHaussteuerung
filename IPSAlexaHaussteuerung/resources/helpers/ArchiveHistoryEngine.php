@@ -117,6 +117,87 @@ function iah_archive_period(string $period): array
     return [$start,$end];
 }
 
+/** Common ASR-tolerant calendar recognition for the planner and the executor. */
+function iah_archive_spoken_period(string $spoken): ?string
+{
+    $q=IAHHouseQuestionContext::normalize($spoken);
+    foreach ([
+        'vorgestern'=>'vorgestern','gestern'=>'gestern','heute'=>'heute',
+        'last_week'=>'letzte[nr]? woche[n]?', 'this_week'=>'diese[nr]? woche[n]?',
+        'last_month'=>'letzte[nr]? monat(?:e|en)?','this_month'=>'diese[nr]? monat(?:e|en)?',
+        '7d'=>'letzten (?:7|sieben) tage[n]?', '30d'=>'letzten (?:30|dreissig) tage[n]?',
+        '90d'=>'letzten (?:90|neunzig) tage[n]?'
+    ] as $period=>$pattern) {
+        if(preg_match('/\b'.$pattern.'\b/',$q))
+            return ['gestern'=>'yesterday','heute'=>'today'][$period]??$period;
+    }
+    return null;
+}
+
+/** Only unambiguous archive questions bypass API planning; never a command. */
+function iah_archive_local_plan(string $spoken,?array $scope): ?array
+{
+    $q=IAHHouseQuestionContext::normalize($spoken);
+    if(!preg_match('/^(?:und )?(?:in welche[rsnm]?|welche[rsnm]?|wann|wie|was|gab es)\b/',$q))return null;
+    $period=iah_archive_spoken_period($spoken);
+    $duration=(bool)preg_match('/\bwie lang(?:e)?\b/',$q);
+    $count=(bool)preg_match('/\bwie (?:oft|haeufig)\b/',$q);
+    $highest=(bool)preg_match('/\b(?:hoechst\w*|waermst\w*)\b/',$q);
+    $lowest=(bool)preg_match('/\b(?:tiefst\w*|niedrigst\w*|kaeltest\w*)\b/',$q);
+    if(preg_match('/\b(?:stromausfall|stromausfaelle|netzausfall|netzausfaelle|strom ausgefallen)\b/',$q)
+        && ($count||$duration||preg_match('/\b(?:wann|zuletzt|letzte[rsn]?)\b/',$q))) {
+        return ['domain'=>'usv','name'=>'USV Netzausfall','property'=>'alarm',
+            'operation'=>$count?'count_active':($duration?'duration_active':'last_active'),
+            'period'=>$period??($count||$duration?'today':'all'),'powerFailure'=>true];
+    }
+    if($period===null)return null;
+    if(!preg_match('/\b(?:aussen|draussen|vorlauf|ruecklauf|boiler|warmwasser|kollektor|solar|solltemperatur|zieltemperatur)\b/',$q)
+        && preg_match('/\b(?:temperatur|raumtemperatur|warm|kalt|waermst\w*|kaeltest\w*)\b/',$q)
+        && (preg_match('/\braum\b/',$q)||in_array($scope['type']??'',['room','floor'],true))
+        && ($period!=='today'||$highest||$lowest||preg_match('/\b(?:war|waren|durchschnitt|minimum|maximum)\b/',$q))) {
+        return ['property'=>'temperature','operation'=>'stats','period'=>$period,
+            'statistic'=>$highest?'max':($lowest?'min':'range'),'roomTemperature'=>true];
+    }
+    if(($duration||$count)&&($scope['type']??'')==='room'
+        && preg_match('/\b(?:licht|beleuchtung)\b/',$q)
+        && !preg_match('/\b(?:vorne|hinten|links|rechts|decke|wand|theke|leselicht|einzeln)\b/',$q)
+        && preg_match('/\b(?:eingeschaltet|eingeschalten|an|ein|aktiv|geleuchtet)\b/',$q)){
+        return ['property'=>'power','operation'=>$count?'count_active':'duration_active','period'=>$period,
+            'roomLighting'=>true,'roomLabel'=>(string)$scope['name']];
+    }
+    return null;
+}
+
+/** Room measurements must be published indoor feedback, not appliance or plant metrics. */
+function iah_archive_room_temperature_devices(array $devices): array
+{
+    return array_filter($devices,static function(array $d):bool{
+        if(empty($d['roomKey'])||($d['roomKey']??'')==='global'||($d['group']??'')==='archiv')return false;
+        if(!in_array($d['type']??'',['heating','temperature','heizung'],true))return false;
+        $location=IAHHouseQuestionContext::normalize((string)($d['floor']??'').' '.(string)($d['room']??'').' '.(string)($d['name']??''));
+        return !preg_match('/\b(?:aussen\w*|garten|dach|wetterstation|terrasse|balkon|freigelaende|kollektor|vorlauf|ruecklauf|boiler|solltemperatur|backofen|gefrierschrank|kuehlschrank)\b/',$location);
+    });
+}
+
+/** Merge overlapping ON intervals; concurrent luminaires must not multiply room time. */
+function iah_archive_room_activity(array $rows,int $start): array
+{
+    $intervals=[];
+    foreach($rows as $row) foreach($row['activeIntervals']??[] as $pair) $intervals[]=$pair;
+    usort($intervals,static fn($a,$b)=>$a[0]<=>$b[0] ?: $a[1]<=>$b[1]);
+    $merged=[];
+    foreach($intervals as [$from,$to]){
+        if($to<=$from)continue;
+        $last=array_key_last($merged);
+        if($last!==null&&$from<=$merged[$last][1])$merged[$last][1]=max($merged[$last][1],$to);
+        else $merged[]=[$from,$to];
+    }
+    $seconds=0;$starts=0;
+    $beforeActive=in_array(true,array_column($rows,'boundaryActive'),true);
+    foreach($merged as [$from,$to]){$seconds+=$to-$from;if($from>$start||($from===$start&&!$beforeActive))$starts++;}
+    return ['seconds'=>$seconds,'starts'=>$starts];
+}
+
 function iah_archive_safe_value(mixed $value): mixed
 {
     if (is_bool($value)||is_int($value)||is_float($value)||$value===null)return $value;
@@ -146,9 +227,9 @@ function iah_archive_activity_state(mixed $value,array $dev,string $property): ?
         &&(IPS_GetVariable($id)['VariableType']??-1)===0) {
         return (is_int($value)||is_float($value))&&in_array((float)$value,[0.0,1.0],true)?(float)$value===1.0:null;
     }
-    foreach (['on'=>true,'off'=>false] as $key=>$state) {
-        $expected=$dev['stateMapping'][$key]??null;
-        if ($expected!==null&&get_debug_type($expected)===get_debug_type($value)&&$expected===$value) return $state;
+    if($id>0&&function_exists('iah_ai_profile_feedback')) {
+        $state=iah_ai_profile_feedback($id,$value);
+        if($state!==null)return $state==='an';
     }
     return null;
 }
@@ -168,7 +249,7 @@ function iah_archive_safe_answer(array $result): ?array
     if(in_array($result['operation']??'',['last_active','last_change'],true)&&empty($result['mostRecent'])){
         $searched=(int)($result['queriedVariables']??0);
         $partial=!empty($result['partial']);
-        $answer=$searched===0?'Für die passende Rückmeldung fehlt eine auswertbare Archivaufzeichnung.':
+        $answer=$searched===0?(!empty($result['powerFailure'])?'Für USV Netzausfall (UtilityFail) fehlt eine auswertbare Archivaufzeichnung. Bitte die Archivierung prüfen.':'Für die passende Rückmeldung fehlt eine auswertbare Archivaufzeichnung.'):
             ($partial?'Im geprüften Teil des Archivs ist kein passendes Ereignis belegt.':
                 'Im angefragten Zeitraum ist kein passendes Ereignis aufgezeichnet.');
         return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data',
@@ -185,6 +266,24 @@ function iah_archive_safe_answer(array $result): ?array
         '30d'=>'Letzte 30 Tage','90d'=>'Letzte 90 Tage','this_week'=>'Diese Woche','last_week'=>'Letzte Woche',
         'this_month'=>'Dieser Monat','last_month'=>'Letzter Monat',default=>'Aufgezeichneter Zeitraum'
     };
+    if(is_array($result['roomActivity']??null)&&!empty($result['shown'])){
+        $activity=$result['roomActivity'];$minutes=intdiv((int)$activity['seconds'],60);
+        $duration=intdiv($minutes,60).' h '.($minutes%60).' min';
+        $answer=$period.': '.$activity['label'].': ';
+        if($operation==='count_active')$answer.=$partial?'Die Anzahl der Einschaltphasen ist nicht vollständig belegbar.':
+            (int)$activity['starts'].' Einschaltphasen (mindestens eine Lampe an).';
+        else $answer.=($partial?'mindestens ':'').$duration.' war mindestens eine Lampe eingeschaltet.';
+        if($partial)$answer.=' Archivabdeckung unvollständig.';
+        $rows=[];
+        foreach($result['devices']??[] as $d){
+            $sec=(int)($d['durationSeconds']??$d['durationLowerBoundSeconds']??0);
+            $m=intdiv($sec,60);$rows[]=['label'=>$d['name'],'value'=>(!isset($d['durationSeconds'])?'Mindestens ':'').intdiv($m,60).' h '.($m%60).' min'];
+        }
+        array_unshift($rows,['label'=>'Raum gesamt','value'=>$operation==='count_active'?($partial?'Nicht vollständig belegbar':(string)$activity['starts']):($partial?'Mindestens ':'').$duration]);
+        return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data','dataStatus'=>$partial?'partial':'read_completed',
+            'contextEligible'=>true,'reportReady'=>true,'displayTitle'=>'Archiv · '.$period,'displayIcon'=>'light','displayRows'=>$rows,
+            'historyDiagnostics'=>['period'=>$result['period'],'partial'=>$partial,'queriedVariables'=>$result['queriedVariables'],'missingCount'=>$result['missingCount']]];
+    }
     $extrema=[];$statistic=$result['statistic']??'range';
     foreach((array)($result['devices']??[]) as $d){
         if(!is_array($d))continue;
@@ -210,7 +309,7 @@ function iah_archive_safe_answer(array $result): ?array
         }
     }
     if($rows===[]){
-        $answer='Für diesen Zeitraum sind keine auswertbaren Archivwerte vorhanden.';
+        $answer=!empty($result['powerFailure'])?'Der USV-Netzausfall wird im ausgewählten Archiv nicht ausreichend aufgezeichnet. Bitte die Archivierung der Rückmeldung Netzausfall (UtilityFail) prüfen.': 'Für diesen Zeitraum sind keine auswertbaren Archivwerte vorhanden.';
         return ['handled'=>true,'answer'=>$answer,'answerSource'=>'archive_data','dataStatus'=>'no_data',
             'displayTitle'=>'Archiv · '.$period,'displayIcon'=>'device',
             'displayRows'=>[['label'=>'Archivprüfung','value'=>$answer]],
@@ -218,7 +317,7 @@ function iah_archive_safe_answer(array $result): ?array
                 'queriedVariables'=>$result['queriedVariables']??0]];
     }
     if($operation==='count_active'){
-        $answer=$period.': '.($partial?'mindestens ':'').$total.' protokollierte aktive Phasen bei '.$count.' ausgewerteten Rückmeldungen.';
+        $answer=$period.': '.($partial?'mindestens ':'').$total.(!empty($result['powerFailure'])?' protokollierte USV-Netzausfälle.':' protokollierte aktive Phasen bei '.$count.' ausgewerteten Rückmeldungen.');
     }elseif($operation==='stats'&&in_array($statistic,['min','max'],true)&&$extrema!==[]
         &&$extrema[0]['unit']!==''&&count(array_unique(array_column($extrema,'unit')))===1){
         $values=array_column($extrema,$statistic);
@@ -256,7 +355,7 @@ function iah_archive_safe_latest_answer(array $result): ?array
             'open'=>$name.' wurde zuletzt '.$when.' als offen protokolliert.',
             'motion'=>'Bei '.$name.' wurde zuletzt '.$when.' Bewegung erkannt.',
             'power'=>$name.' wurde zuletzt '.$when.' als eingeschaltet protokolliert.',
-            default=>'Der letzte protokollierte aktive Zustand bei '.$name.' war '.$when.'.'
+            default=>!empty($result['powerFailure'])?'Der zuletzt protokollierte USV-Netzausfall war '.$when.'.':'Der letzte protokollierte aktive Zustand bei '.$name.' war '.$when.'.'
         };
     }
     $rows=[];
@@ -401,13 +500,7 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
     $period=(string)($args['period']??'');
     if (!in_array($period,['all','today','yesterday','vorgestern','7d','30d','90d','this_week','last_week','this_month','last_month'],true))
         $period=in_array($op,['count_active','duration_active'],true)?'today':'all';
-    if(preg_match('/\bvorgestern\b/ui',$spoken))$period='vorgestern';
-    elseif(preg_match('/\bgestern\b/ui',$spoken))$period='yesterday';
-    elseif(preg_match('/\bheute\b/ui',$spoken))$period='today';
-    elseif(preg_match('/\bletzte[nr]? woche\b/ui',$spoken))$period='last_week';
-    elseif(preg_match('/\bdiese[rn]? woche\b/ui',$spoken))$period='this_week';
-    elseif(preg_match('/\bletzte[nr]? monat\b/ui',$spoken))$period='last_month';
-    elseif(preg_match('/\bdiese[nr]? monat\b/ui',$spoken))$period='this_month';
+    $period=iah_archive_spoken_period($spoken)??$period;
     [$start,$end]=iah_archive_period($period);
     $statistic=(string)($args['statistic']??'range');
     if(!in_array($statistic,['min','max','range'],true))$statistic='range';
@@ -424,6 +517,13 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
         if (preg_match('/temperatur|frost|kalt|warm/ui',$spoken))$property='temperature';
         elseif (preg_match('/licht|lampe|beleuchtung/ui',$spoken))$property='power';
         elseif (preg_match('/fenster|tür|tuer/ui',$spoken))$property='open';
+    }
+    if(!empty($args['roomTemperature'])) {
+        $devices=iah_archive_room_temperature_devices($devices);
+        // Keep only actual room values; the statistic is over published rooms.
+    }
+    if(!empty($args['roomLighting'])) {
+        $devices=array_filter($devices,static fn($d)=>($d['domain']??'')==='licht'&&in_array($d['type']??'',['light','dimmer','switches','dimmers','status'],true));
     }
     $found=iah_rc_find($devices,$filters);
     $candidateCount=count($found);
@@ -449,12 +549,15 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
             unset($found[$key]);continue;
         }
         $id=(int)($device['reads'][$role]??0);
+        if($id<=0&&$role==='power'&&!empty($args['roomLighting'])&&empty($device['typed'])
+            && in_array($device['group']??'',['switches','status'],true))$id=(int)($device['read']??0);
+        if ($id<=0&&$role==='temperature'&&!empty($device['legacyTemperatureRead']))$id=(int)($device['read']??0);
         if ($id<=0&&$role==='motion') $id=iah_archive_discover_source((int)($device['archiveSourceId']??0),$role,$inventory);
         if ($id<=0&&$role==='state')$id=(int)($device['read']??0);
         if ($id<=0&&$role==='status'&&($device['type']??'')==='motion')$id=(int)($device['reads']['motion']??0);
         if ($id<=0) {
             // Unrelated devices are not missing archive sources in a broad property query.
-            if(!empty($filters['name'])||!empty($filters['deviceKey'])||!empty($filters['type']))
+            if(!empty($args['roomLighting'])||!empty($args['roomTemperature'])||!empty($filters['name'])||!empty($filters['deviceKey'])||!empty($filters['type']))
                 $notArchived[]=['name'=>$device['name'],'reason'=>'feedback_role_missing'];
             unset($found[$key]);continue;
         }
@@ -465,9 +568,9 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
             unset($found[$key]);
         }
     }
-    if ($found===[] && $filters!==[])
+    if ($found===[] && ($filters!==[]||!empty($args['roomTemperature'])||!empty($args['roomLighting'])))
         return ['ok'=>true,'operation'=>$op,'property'=>$property,'period'=>$period,
-            'statistic'=>$statistic,'queriedVariables'=>0,'missingCount'=>count($notArchived),
+            'statistic'=>$statistic,'powerFailure'=>!empty($args['powerFailure']),'queriedVariables'=>0,'missingCount'=>count($notArchived),
             'candidateDevices'=>$candidateCount,'matchedDevices'=>0,'foundHistory'=>0,
             'missing'=>$notArchived,'partial'=>$notArchived!==[],
             'message'=>$notArchived!==[]?'Für passende freigegebene Geräte fehlt die Archivaufzeichnung.':'Kein entsprechend für KI-Lesezugriff freigegebenes Gerät im RoomsCatalog gefunden.'];
@@ -489,6 +592,9 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
             continue;
         }
         $variableId=(int)($dev['reads'][$role]??0);
+        if($variableId<=0&&$role==='power'&&!empty($args['roomLighting'])&&empty($dev['typed'])
+            && in_array($dev['group']??'',['switches','status'],true))$variableId=(int)($dev['read']??0);
+        if ($variableId<=0 && $role==='temperature'&&!empty($dev['legacyTemperatureRead']))$variableId=(int)($dev['read']??0);
         if ($variableId<=0 && $role==='motion')
             $variableId=iah_archive_discover_source(
                 (int)($dev['archiveSourceId']??0),$role,$inventory);
@@ -504,7 +610,7 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
         }
         $searched++;
         $dev['reads'][$role]=$variableId;
-        $entry=['deviceKey'=>$dev['id'],'name'=>$dev['name'],'room'=>$dev['room'],
+        $entry=['deviceKey'=>$dev['id'],'name'=>!empty($args['roomTemperature'])?$dev['room']:$dev['name'],'room'=>$dev['room'],
             'property'=>$role,'unit'=>(string)($dev['archiveUnit']??match($role){
                 'temperature'=>'°C','humidity','batteryLevel','soilMoisture','brightness','position'=>'%',
                 'powerWatts'=>'W','energy'=>'kWh','illuminance'=>'lx',default=>''
@@ -537,6 +643,13 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                     $pageEnd=$earliest-1;
                 }
                 $agg=array_values($agg);
+                if(!empty($args['roomTemperature'])&&$start>0){
+                    $days=[];$zone=new DateTimeZone('Europe/Vienna');
+                    foreach($agg as $day)$days[(new DateTimeImmutable('@'.(int)$day['TimeStamp']))->setTimezone($zone)->format('Y-m-d')]=true;
+                    for($date=(new DateTimeImmutable('@'.$start))->setTimezone($zone)->setTime(0,0);$date->getTimestamp()<=$end;$date=$date->modify('+1 day')){
+                        if(!isset($days[$date->format('Y-m-d')])){$partial=true;$entry['incomplete']=true;break;}
+                    }
+                }
                 if (!is_array($agg) || $agg===[]) {
                     $missing[]=['name'=>$dev['name'],'reason'=>'no_statistics'];continue;
                 }
@@ -592,12 +705,13 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                     || ($op==='last_active' && !$sawMatch && $rowsScanned>=1000)) {
                     $entry['incomplete']=true;$partial=true;
                 }
-                if ($op==='duration_active') {
+                if ($op==='duration_active'||!empty($args['roomLighting'])) {
                     // Duration from archived transitions and a confirmed boundary state.
                     // Unknown coverage is not assumed to be inactive.
                     $before=$start>0?AC_GetLoggedValues($archiveId,$variableId,0,$start-1,1):[];
                     $previous=isset($before[0])?iah_archive_activity_state($before[0]['Value']??null,$dev,$role):null;
-                    $cursor=$start;$seconds=0;$incomplete=$start<=0||$previous===null
+                    $entry['boundaryActive']=$previous;
+                    $cursor=$start;$seconds=0;$activeIntervals=[];$incomplete=$start<=0||$previous===null
                         ||$rowsScanned>=(10 * 1000)||!empty($entry['incomplete']);
                     ksort($countSamples,SORT_NUMERIC);
                     if($rowsScanned>=(10 * 1000)&&$countSamples!==[]){
@@ -605,15 +719,17 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                     }
                     foreach($countSamples as $at=>$samples){
                         $at=(int)$at;
-                        if($previous===true&&$cursor>0)$seconds+=max(0,$at-$cursor);
+                        if($previous===true&&$cursor>0&&$at>$cursor){$seconds+=$at-$cursor;$activeIntervals[]=[$cursor,$at];}
                         $states=array_map(static fn($v)=>iah_archive_activity_state($v,$dev,$role),$samples);
                         $previous=in_array(null,$states,true)||count(array_unique($states,SORT_REGULAR))!==1?null:(bool)reset($states);
                         if($previous===null)$incomplete=true;
                         $cursor=$at;
                     }
-                    if($previous===true&&$cursor>0)$seconds+=max(0,$end-$cursor);
+                    $intervalEnd=in_array($period,['yesterday','vorgestern','last_week','last_month'],true)?$end+1:$end;
+                    if($previous===true&&$cursor>0&&$intervalEnd>$cursor){$seconds+=$intervalEnd-$cursor;$activeIntervals[]=[$cursor,$intervalEnd];}
                     // A disabled logger or unknown initial state cannot establish complete duration.
-                    if(empty($entry['loggingActive'])){$incomplete=true;$seconds=0;}
+                    if(empty($entry['loggingActive'])){$incomplete=true;$seconds=0;$activeIntervals=[];}
+                    if(!empty($args['roomLighting']))$entry['activeIntervals']=$activeIntervals;
                     $entry['durationSeconds']=$incomplete?null:$seconds;
                     $entry['durationLowerBoundSeconds']=$seconds;
                     if($incomplete){$entry['incomplete']=true;$partial=true;}
@@ -621,13 +737,13 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                     // Count distinct documented active phases, never repeated active updates.
                     $before=$start>0?AC_GetLoggedValues($archiveId,$variableId,0,$start-1,1):[];
                     $previous=is_array($before)&&isset($before[0])?iah_archive_activity_state($before[0]['Value']??null,$dev,$role):null;
-                    $incomplete=$rowsScanned>=(10 * 1000)||($start>0&&$previous===null&&$countSamples!==[]&&min(array_keys($countSamples))>$start);
+                    $incomplete=$rowsScanned>=(10 * 1000)||empty($entry['loggingActive'])||!empty($entry['incomplete'])||($start>0&&$previous===null);
                     $count=0;ksort($countSamples,SORT_NUMERIC);
                     foreach ($countSamples as $at=>$samples) {
                         $states=array_map(static fn($v)=>iah_archive_activity_state($v,$dev,$role),$samples);
                         if(in_array(null,$states,true)||count(array_unique($states,SORT_REGULAR))!==1){$previous=null;$incomplete=true;continue;}
                         $active=(bool)reset($states);
-                        if($active&&($previous===false||($previous===null&&$count===0)))$count++;
+                        if($active&&($previous===false||($previous===null&&$start===0&&$count===0&&empty($args['powerFailure']))))$count++;
                         $previous=$active;
                     }
                     $entry['count']=$incomplete?null:$count;
@@ -646,9 +762,17 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
             $partial=true;$missing[]=['name'=>$dev['name'],'reason'=>'archive_read_failed','errorType'=>get_class($err)];
         }
     }
+    $roomActivity=null;
+    if(!empty($args['roomLighting'])) {
+        $roomActivity=iah_archive_room_activity($rows,$start);
+        $roomActivity['label']=(string)($args['roomLabel']??'Raum');
+        foreach($rows as &$row)unset($row['activeIntervals'],$row['boundaryActive']);
+        unset($row);
+    }
     // No IPS IDs or raw token-like strings are transmitted to OpenAI.
     return ['ok'=>true,'archiveConfigured'=>true,'operation'=>$op,
         'property'=>$property,'period'=>$period,'statistic'=>$statistic,
+        'powerFailure'=>!empty($args['powerFailure']),'roomActivity'=>$roomActivity,
         'candidateDevices'=>$candidateCount,'matchedDevices'=>count($found),'queriedVariables'=>$searched,
         'shown'=>count($rows),'foundHistory'=>count(array_filter($rows,
             static fn(array $r):bool=>!empty($r['events']) || !empty($r['dailyAggregates'])

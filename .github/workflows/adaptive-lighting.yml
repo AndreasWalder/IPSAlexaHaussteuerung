@@ -28,6 +28,7 @@ jobs:
           php tests/test_adaptive_lighting_diagnostics.php
           php tests/test_lighting_editor.php
           php tests/test_diagnostics_v2.php
+          php tests/test_archive_module_integration_v12.php
       - name: Existing catalog and voice regressions (compare existing failures to PR base)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

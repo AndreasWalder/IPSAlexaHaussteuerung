@@ -1,47 +1,199 @@
 <?php
 declare(strict_types=1);
 
+/** Read-only adapters for the published diagnostic reports, not a second device inventory. */
 final class IAHHomeDiagnosticsVoice
 {
-    /** Narrow, explicitly read-only voice routes. Never intercept switching commands. */
+    private static function norm(string $text): string
+    {
+        return trim(preg_replace('/[^a-z0-9]+/u',' ',strtr(mb_strtolower($text,'UTF-8'),
+            ['ä'=>'ae','ö'=>'oe','ü'=>'ue','ß'=>'ss']))??'');
+    }
+
+    /** Explicit questions only: no switches, plans to apply or other commands. */
     public static function kind(string $question): ?string
     {
-        $q=trim(str_replace(['ä','ö','ü','ß'],['ae','oe','ue','ss'],mb_strtolower($question,'UTF-8'))," \t\n\r?!."); 
-        $q=preg_replace('/^(frage|frage die haussteuerung) /','',$q);
-        if (preg_match('/^(?:gibt es (?:aktuell )?(?:probleme|fehler) (?:mit der |bei der )?(?:lichtsteuerung|beleuchtung)|wie ist der status der lichtdiagnose|wie sieht die lichtdiagnose aus|was meldet die lichtdiagnose|wie viele pruefhinweise gibt es beim licht)$/D',$q)) return 'diagnostics';
-        if (preg_match('/^(?:wie funktioniert die lichtautomatik momentan|wie ist der status der lichtautomatik|was wuerde die lichtautomatik (?:jetzt )?machen|was meldet die lichtautomatik)$/D',$q)) return 'lighting';
+        $q=self::norm($question);
+        $q=preg_replace('/^frage(?: die haussteuerung)? /','',$q)??$q;
+        if(!preg_match('/^(?:gibt es|wie|was|welche|wo|warum|ist|sind)\b/',$q))return null;
+        if(preg_match('/\b(?:adaptive heizungsanalyse|heizungsanalyse|heizungsdiagnose|heizkurvenanalyse|heizkurvenempfehlung|heizkurvenstudie|danfoss analyse|danfoss diagnose)\b/',$q))return 'heating';
+        if(preg_match('/\b(?:lichtautomatik|adaptive lichtsteuerung|lichtanalyse)\b/',$q))return 'lighting';
+        if(preg_match('/\b(?:lichtdiagnose|hausdiagnose|knx diagnose|hue diagnose|wled diagnose)\b/',$q)
+            ||preg_match('/\b(?:probleme|fehler|pruefhinweise)\b.*\b(?:lichtsteuerung|beleuchtung|licht|knx|hue|wled)\b/',$q))return 'diagnostics';
         return null;
+    }
+
+    private static function reply(string $title,string $answer,array $rows,string $status='observed'): array
+    {
+        return ['handled'=>true,'answer'=>$answer,'answerSource'=>'local','displayTitle'=>$title,
+            'displayIcon'=>$title==='Heizungsanalyse'?'temperature':'light','displayRows'=>$rows,
+            'dataStatus'=>$status,'reportReady'=>true,'localHouseQuery'=>true];
+    }
+
+    /** The external heating module is optional. Exact module and variable ident, no tree scan. */
+    private static function heating(string $question): array
+    {
+        $title='Heizungsanalyse';$reports=[];
+        if(function_exists('IPS_GetInstanceListByModuleID')&&function_exists('IPS_GetObjectIDByIdent')&&function_exists('GetValue')){
+            foreach(IPS_GetInstanceListByModuleID('{D3C9DDB1-3DC9-4517-A478-1049E405B4BB}') as $instance){
+                try{
+                    $id=@IPS_GetObjectIDByIdent('DiagnosticReport',$instance);
+                    if(!$id||!IPS_VariableExists($id))continue;
+                    $raw=GetValue($id);
+                    if(!is_string($raw)||strlen($raw)>2*1024*1024)continue;
+                    $r=json_decode($raw,true);
+                    if(is_array($r)&&($r['Module']??'')==='IPSAdaptiveHeating'&&($r['SchemaVersion']??0)===1
+                        &&($r['WriteEnabled']??null)===false&&is_array($r['Summary']??null))$reports[]=$r;
+                }catch(Throwable $e){continue;}
+            }
+        }
+        if(count($reports)!==1)return self::reply($title,'Es liegt keine eindeutig zugeordnete Heizungsanalyse vor.',[],'partial');
+        $r=$reports[0];$summary=$r['Summary'];$a=$r['Analysis']??[];
+        $at=strtotime((string)($r['GeneratedAt']??''));
+        if($at===false||$at>time()+60||time()-$at>90*60)
+            return self::reply($title,'Die letzte Heizungsanalyse ist nicht aktuell. Bitte im Heizungsmodul aktualisieren.',[],'partial');
+        $comfort=$a['RoomComfortSummary']??[];
+        $rows=[
+            ['label'=>'Stand','value'=>(new DateTimeImmutable('@'.$at))->setTimezone(new DateTimeZone('Europe/Vienna'))->format('d.m. H:i')],
+            ['label'=>'Modus','value'=>'Analyse, keine Schreibzugriffe'],
+            ['label'=>'Analysierte Räume','value'=>(string)($summary['AnalyzedRooms']??'unbekannt')],
+            ['label'=>'Priorisierte Hinweise','value'=>(string)($summary['PrioritizedIssueCount']??'unbekannt')],
+            ['label'=>'Archivzuordnungen prüfen','value'=>(string)($summary['ArchiveChecklistCount']??'unbekannt')],
+            ['label'=>'Wochenplan','value'=>'Entwurf, nicht angewendet']
+        ];
+        foreach(['WithinHalfK'=>'Im Entwurfsziel ±0,5 K','AboveHalfK'=>'Über Entwurfsziel','BelowHalfK'=>'Unter Entwurfsziel',
+            'UnknownOrStale'=>'Messwerte unbekannt/veraltet','BelowMinimum'=>'Unter Mindestziel'] as $key=>$label)
+            if(isset($comfort[$key])&&is_numeric($comfort[$key]))$rows[]=['label'=>$label,'value'=>(string)(int)$comfort[$key]];
+        $return=(string)($summary['ReturnSensorState']??'Unknown');
+        $returnText=match($return){
+            'Disabled','DisabledByConfig','DisabledByConfiguration','NotConfigured','Excluded','Missing'=>'Nicht für die Analyse verfügbar',
+            'KnownInvalidSource','InvalidReading','WrongCircuit','ConstantValueReview'=>'Sensorzuordnung oder Messwert prüfen',
+            default=>$return==='Unknown'?'Unbekannt':'Status: '.$return
+        };
+        $rows[]=['label'=>'Rücklauf','value'=>$returnText];
+        $rows[]=['label'=>'Fußbodentemperatur','value'=>'Nicht gemessen; keine direkte Aussage möglich'];
+        $ext=$a['Danfoss']['ExtendedAnalysis']??[];
+        if(isset($summary['PlantFlowEpisodes'])&&is_numeric($summary['PlantFlowEpisodes']))
+            $rows[]=['label'=>'Vorlauf-Episoden (Archiv)','value'=>(string)(int)$summary['PlantFlowEpisodes']];
+        if(isset($summary['StationEnergyWindowKWh'])&&is_numeric($summary['StationEnergyWindowKWh']))
+            $rows[]=['label'=>'Stationsenergie (Analysefenster, nicht FBH allein)',
+                'value'=>number_format((float)$summary['StationEnergyWindowKWh'],1,',','.').' kWh'];
+        if(isset($summary['PlantIndependentWeeks']))
+            $rows[]=['label'=>'Unabhängige belegte Wochen der Heizkurvenstudie','value'=>(string)(int)$summary['PlantIndependentWeeks']];
+        foreach(array_slice((array)($a['PrioritizedIssues']??[]),0,5) as $issue){
+            // Only the vetted issue category and room label, no raw configuration/IDs.
+            if(!is_array($issue))continue;
+            $label=match($issue['Code']??''){
+                'MINIMUM_REVIEW'=>'Mindestziel prüfen','LIVE_DATA_REVIEW'=>'Messwerte prüfen',
+                'SCHEDULE_REVIEW','CONSTANT_PLAN_REVIEW'=>'Zeitplan prüfen','CONSTANT_SENSOR'=>'Konstanten Sensor prüfen',
+                'ARCHIVE_REVIEW'=>'Archivierung prüfen','RETURN_SOURCE_REVIEW','RETURN_REVIEW'=>'Rücklauf prüfen',
+                'PUMP_EXPECTED_ON_REVIEW','PUMP_CONTINUOUS'=>'Pumpenstatus prüfen',default=>null};
+            if($label!==null)$rows[]=['label'=>$label,'value'=>mb_substr((string)($issue['Scope']??''),0,60)];
+        }
+        $answer='Die Heizungsanalyse ist nur lesend. '.(int)($summary['AnalyzedRooms']??0).' Räume wurden ausgewertet, '
+            .(int)($summary['PrioritizedIssueCount']??0).' priorisierte Prüfhinweise. Die Wochenpläne sind Entwürfe.';
+        if(isset($comfort['AboveHalfK'],$comfort['BelowHalfK']))
+            $answer.=' '.(int)$comfort['AboveHalfK'].' Räume über und '.(int)$comfort['BelowHalfK'].' unter dem Entwurfsziel.';
+        $q=self::norm($question);
+        if(preg_match('/\b(?:heizkurve|heizkurvenanalyse|heizkurvenempfehlung|heizkurvenstudie)\b/',$q)){
+            $study=$ext['HeatingCurveStudy']??[];
+            $recommendation=match($study['State']??''){
+                'ManualReviewCandidate'=>'Eine vorsichtige Optimierung der Heizkurve kann fachlich geprüft werden. Keine automatische Änderung.',
+                'ObserveMixedEvidence'=>'Die belegten Zeiträume zeigen gemischte Ergebnisse. Keine pauschale Heizkurvenänderung ableitbar.',
+                'CollectIndependentWeeks'=>'Die Heizungsanalyse braucht mindestens zwei getrennte, ausreichend belegte Sieben-Tage-Fenster.',
+                default=>'Es liegt keine belastbare Heizkurvenempfehlung vor.'};
+            $answer=$recommendation;
+            $rows[]=['label'=>'Heizkurvenstudie','value'=>$recommendation];
+        }elseif(preg_match('/\b(?:danfoss|vorlauf|ruecklauf)\b/',$q)){
+            $d=$a['Danfoss']??[];
+            $demand=$d['RoomDemand']??[];
+            $answer='Die Danfoss-Auswertung ist rein beobachtend.';
+            if(isset($demand['FreshRooms'],$demand['ZeroDemandRooms']))
+                $answer.=' '.(int)$demand['ZeroDemandRooms'].' von '.(int)$demand['FreshRooms'].' Räumen mit frischen Daten melden keine Heizanforderung.';
+            if(isset($summary['PlantFlowEpisodes'])&&is_numeric($summary['PlantFlowEpisodes']))
+                $answer.=' '.(int)$summary['PlantFlowEpisodes'].' Vorlauf-Episoden im Analysefenster.';
+            if(($d['FloorCircuit']['MappingConfirmed']??false)!==true)$answer.=' Heizkreiszuordnung nicht bestätigt.';
+            $rows[]=['label'=>'Führungskreis und Fußbodenheizkreis','value'=>'Getrennte Auswertung; keine Rückschlüsse auf FBH-Wärmeverbrauch ohne geeignete Messung'];
+        }else{
+            $matched=[];
+            foreach($a['Rooms']??[] as $room){
+                $label=(string)($room['Room']??'');$normalized=self::norm($label);
+                if($normalized!==''&&preg_match('/\b'.preg_quote($normalized,'/').'\b/',$q))$matched[]=$room;
+            }
+            if(count($matched)===1){
+                $room=$matched[0];$answer=(string)$room['Room'].': ';
+                $temp=$room['CurrentTemperature']??null;$target=$room['AutomaticWeeklyPlan']['CurrentTarget']??null;
+                if(!empty($room['Fresh'])&&is_numeric($temp)){
+                    $answer.='Zum Analysezeitpunkt '.number_format((float)$temp,1,',','.').' Grad.';
+                    $rows[]=['label'=>'Raumtemperatur im Analysebericht','value'=>number_format((float)$temp,1,',','.').' °C'];
+                }else $answer.='Keine frische Raumtemperatur im Analysebericht.';
+                if(is_numeric($target)){
+                    $answer.=' Entwurfsziel '.number_format((float)$target,1,',','.').' Grad.';
+                    $rows[]=['label'=>'Entwurfsziel','value'=>number_format((float)$target,1,',','.').' °C'];
+                }
+            }
+        }
+        $answer.=' Die Bodentemperatur wird nicht gemessen.';
+        if(in_array($return,['KnownInvalidSource','Disabled','NotConfigured','WrongCircuit'],true))$answer.=' Kein nutzbarer Fußbodenheizungs-Rücklauf.';
+        return self::reply($title,$answer,$rows,'observed');
     }
 
     public static function answer(string $question,int $catalogId): ?array
     {
         $kind=self::kind($question);
-        if ($kind===null||$catalogId<=0) return null;
+        if($kind===null||$catalogId<=0)return null;
+        if($kind==='heating')return self::heating($question);
         $summary=[];
-        if (function_exists('IHD_GetVoiceSummary')&&function_exists('IPS_GetInstanceListByModuleID')) {
+        if(function_exists('IHD_GetVoiceSummary')&&function_exists('IPS_GetInstanceListByModuleID')){
             $matches=[];
-            foreach (IPS_GetInstanceListByModuleID('{42B3C9C9-59A7-4DBB-A412-301C06A09CC2}') as $id) {
-                try {
+            foreach(IPS_GetInstanceListByModuleID('{42B3C9C9-59A7-4DBB-A412-301C06A09CC2}') as $id){
+                try{
                     $s=json_decode(IHD_GetVoiceSummary($id,$catalogId),true);
-                    if (is_array($s)&&isset($s['at'],$s['findings'])) $matches[]=$s;
-                } catch(Throwable $e) {continue;}
+                    if(is_array($s)&&isset($s['at'],$s['findings'])&&$s['at']<=time()+60&&time()-$s['at']<=180)$matches[]=$s;
+                }catch(Throwable $e){continue;}
             }
-            if(count($matches)===1) $summary=$matches[0];
+            if(count($matches)===1)$summary=$matches[0];
         }
         $title=$kind==='lighting'?'Lichtautomatik':'Lichtdiagnose';
-        $coverage=$summary['coverage']??[];
-        $knxState=$coverage['knxObservation']??null;
-        $knxPartial=($coverage['knx']??'')!=='filtered'||!empty($coverage['knxGap'])||($knxState!==null&&$knxState!=='recent_sample');
-        if (!$summary) $answer='Es liegt keine aktuelle, freigegebene Lichtdiagnose vor.';
-        elseif ($kind==='lighting') {
-            $lighting=$summary['lighting']??null;
-            $answer=is_array($lighting)?'Die Lichtautomatik ist im Analysemodus. '.(int)($lighting['would_on']??0).' Einschaltvorschlaege, '.(int)($lighting['disabled']??0).' noch nicht konfiguriert. Sie schaltet nichts.':'Es liegt keine aktuelle Lichtautomatik-Analyse vor.';
-        } else {
-            $answer='Die Lichtdiagnose meldet '.(int)$summary['findings'].' Pruefhinweise bei '.(int)$summary['count'].' Katalogeintraegen. Das ist kein Nachweis eines Defekts.';
-            if ($knxState==='logger_max_lines_reached') $answer.=' Der KNX Traffic Logger hat sein Zeilenlimit erreicht. Die KNX-Aufzeichnung ist unterbrochen.';
-            elseif ($knxPartial) $answer.=' Die KNX-Aufzeichnung ist unvollstaendig.';
+        if(!$summary)return self::reply($title,'Es liegt keine aktuelle, freigegebene Lichtdiagnose vor.',[],'partial');
+        // If a room is explicitly named, use only that report's room entries.
+        $q=self::norm($question);$rooms=[];
+        foreach($summary['rooms']??[] as $room){
+            $name=self::norm((string)($room['name']??''));
+            if($name!==''&&preg_match('/\b'.preg_quote($name,'/').'\b/',$q))$rooms[$name]=$room;
         }
-        return ['handled'=>true,'answer'=>$answer,'answerSource'=>'local','displayTitle'=>$title,
-            'dataStatus'=>(!$summary||($kind==='lighting'&&!is_array($summary['lighting']??null))||($kind==='diagnostics'&&$knxPartial))?'partial':'observed'];
+        if(count($rooms)>1)return self::reply($title,'Welchen Raum meinst du?',[],'partial');
+        $room=$rooms!==[]?reset($rooms):null;
+        $scope=$room??$summary;
+        $name=$room?(string)$room['name'].': ':'';
+        $rows=[];
+        if($kind==='lighting'){
+            $lighting=$scope['lighting']??null;
+            if(!is_array($lighting)||($room&&$lighting===[]))
+                return self::reply($title,'Es liegt keine aktuelle Lichtautomatik-Analyse für diesen Bereich vor.',[],'partial');
+            $answer=$name.'Die Lichtautomatik ist im Analysemodus. '.(int)($lighting['would_on']??0).' Einschaltvorschläge, '
+                .(int)($lighting['disabled']??0).' noch nicht konfiguriert. Sie schaltet nichts.';
+            foreach(['would_on'=>'Einschaltvorschläge','blocked'=>'Gesperrt','keep'=>'Beibehalten','observe'=>'Beobachten',
+                'unknown'=>'Unklar','disabled'=>'Nicht konfiguriert','linked'=>'Verknüpft'] as $key=>$label)
+                $rows[]=['label'=>$label,'value'=>(string)(int)($lighting[$key]??0)];
+            return self::reply($title,$answer,$rows);
+        }
+        $answer=$name.'Die Lichtdiagnose meldet '.(int)$scope['findings'].' Prüfhinweise bei '.(int)$scope['count'].' Katalogeinträgen. Das ist kein Nachweis eines Defekts.';
+        $knxState=$summary['coverage']['knxObservation']??null;
+        $partial=($summary['coverage']['knx']??'')!=='filtered'||!empty($summary['coverage']['knxGap'])
+            ||($knxState!==null&&$knxState!=='recent_sample')
+            ||in_array($summary['coverage']['variableObservation']??'',['registrations_missing','metadata_ahead_of_observations','callback_without_journal'],true);
+        if($knxState==='logger_max_lines_reached')$answer.=' Der KNX Traffic Logger hat sein Zeilenlimit erreicht. Die KNX-Aufzeichnung ist unterbrochen.';
+        elseif($partial)$answer.=' Die Beobachtung ist unvollständig.';
+        foreach(['status_missing'=>'Rückmeldung fehlt','variable_unavailable'=>'Variable nicht verfügbar','status_never_updated'=>'Rückmeldung nie aktualisiert',
+            'observed_status_mismatch'=>'Abweichende Rückmeldung','no_observed_status_update'=>'Keine beobachtete Rückmeldungsänderung',
+            'knx_emulated_status'=>'KNX-Status prüfen','online_false'=>'Offline gemeldet'] as $key=>$label)
+            if(!empty($scope['codes'][$key]))$rows[]=['label'=>$label,'value'=>(string)(int)$scope['codes'][$key]];
+        if(isset($summary['registration']['active'],$summary['registration']['expected']))
+            $rows[]=['label'=>'Registrierte Beobachtungsvariablen','value'=>(int)$summary['registration']['active'].' / '.(int)$summary['registration']['expected']];
+        if(isset($summary['knxFilter']['accepted'],$summary['knxFilter']['read']))
+            $rows[]=['label'=>'KNX-Filter: übernommen / gelesen','value'=>(int)$summary['knxFilter']['accepted'].' / '.(int)$summary['knxFilter']['read']];
+        $rows[]=['label'=>'Modus','value'=>'Passiv, keine Geräteaktionen'];
+        return self::reply($title,$answer,$rows,$partial?'partial':'observed');
     }
 }

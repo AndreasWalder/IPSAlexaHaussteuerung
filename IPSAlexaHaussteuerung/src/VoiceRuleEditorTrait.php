@@ -1428,6 +1428,12 @@ trait IAHVoiceRuleEditorTrait
     {
         if (!class_exists('IAHHomeConnect', false)) require_once __DIR__.'/../resources/helpers/HomeConnect.php';
         $entry=$key!==''?($this->houseQuestionContexts()[$key]??[]):[];
+        $lightQuestion=IAHHouseQuestionContext::lightHistoryFollowUp($spoken,(string)($entry['question']??''));
+        if($lightQuestion!==null){
+            $saved=is_array($entry['scope']??null)?$entry['scope']:null;
+            $scope=$saved!==null?IAHHouseQuestionContext::validateChoiceScope($saved,$catalog):null;
+            if(($scope['type']??'')==='room')return ['question'=>$lightQuestion,'scope'=>$scope];
+        }
         $timeQuestion=IAHHouseQuestionContext::timeFollowUp($spoken,(string)($entry['question']??''));
         if ($timeQuestion!==null) {
             $saved=is_array($entry['scope']??null)?$entry['scope']:null;

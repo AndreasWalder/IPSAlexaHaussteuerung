@@ -363,6 +363,14 @@ function iah_rc_index_catalog(array $rooms,bool $includeArchiveOnly=false,bool $
                     };
                     $reads = [];
                     $writeRoles = [];
+                    // The shared RoomsCatalog lighting rule can contain independently verified KNX/Hue/WLED
+                    // feedback. Feedback is an override for reads only, never for a command binding.
+                    $lightingRule=is_array($dev['lighting']??null)?$dev['lighting']:[];
+                    $isLight=$domain==='licht'&&($typed?in_array($type,['light','dimmer'],true):in_array($group,['switches','dimmers','status'],true));
+                    $feedbackOverride=$isLight?(int)($lightingRule['statusFeedbackId']??0):0;
+                    $feedbackValid=$feedbackOverride>0&&IPS_VariableExists($feedbackOverride)
+                        &&(IPS_GetVariable($feedbackOverride)['VariableType']??-1)===0;
+
                     if ($typed) {
                         $mapped = [];
                         foreach ($knownTypes[$type] as $role) {
@@ -380,6 +388,18 @@ function iah_rc_index_catalog(array $rooms,bool $includeArchiveOnly=false,bool $
                                 $mapped[$role]=$variableId;
                         foreach ($mapped as $role => $variableId)
                             if (!in_array($role,['action','control'],true)) $reads[$role] = $variableId;
+                        if($feedbackOverride>0){
+                            unset($reads['power'],$reads['status']);
+                            if($feedbackValid)$reads=['power'=>$feedbackOverride]+$reads;
+                        }
+                        if($isLight){
+                            $brightness=(int)($lightingRule['brightnessFeedbackId']??0);
+                            if($brightness>0){
+                                unset($reads['brightness']);
+                                if(IPS_VariableExists($brightness)&&in_array(IPS_GetVariable($brightness)['VariableType']??-1,[1,2],true))
+                                    $reads['brightness']=$brightness;
+                            }
+                        }
                         // Vorhandene, ausdrueckliche Legacy-Heizungswerte nicht verlieren,
                         // wenn der additive ai-Block noch keine Temperaturrolle enthaelt.
                         // Ausschliesslich lesend; keine neue Schreibberechtigung.
@@ -411,6 +431,12 @@ function iah_rc_index_catalog(array $rooms,bool $includeArchiveOnly=false,bool $
                             $readId = (int)$dev[$field]; break;
                         }
                     }
+                    if(!$typed&&$isLight&&$feedbackOverride>0){
+                        $readId=$feedbackValid?$feedbackOverride:0;
+                        if($feedbackValid)$reads['power']=$feedbackOverride;
+                    }
+                    // If the explicitly selected independent status disappears, do not silently
+                    // read the old command object instead.
                     if (($readId <= 0 || !IPS_VariableExists($readId))
                         && !($includeUnknownWindows && $typed && $type==='window')
                         && !($includeArchiveOnly && $typed
@@ -438,7 +464,7 @@ function iah_rc_index_catalog(array $rooms,bool $includeArchiveOnly=false,bool $
                         'archiveSourceId' => (int)($dev['discoverySourceId']??0),
                         'shellyDevice' => $typed && !empty($shellyRoles),
                         'archiveOnly' => $reads===[],
-                        'stateMapping' => $typed && is_array($ai['stateMapping'] ?? null) ? $ai['stateMapping'] : [],
+                        'stateMapping' => $feedbackOverride<=0 && $typed && is_array($ai['stateMapping'] ?? null) ? $ai['stateMapping'] : [],
                         'setpoint' => (int)($dev['eingestellt'] ?? $dev['soll'] ?? 0),
                         'legacyTemperatureRead' => !$typed && $group==='heizung'
                             && $readId===(int)($dev['ist']??0),
@@ -1874,8 +1900,8 @@ function iah_rc_voice_engine(
     $started=microtime(true);$deadline=$started+max(2,min(7,(int)($cfg['timeout_seconds']??6)));
     if(isset($cfg['_deadline']))$deadline=min($deadline,(float)$cfg['_deadline']);
     $archiveId=(int)($cfg['archive_control_id']??0);
-    $wantsArchive=$archiveId>0 && (bool)preg_match(
-        '/\b(wann|zuletzt|letzte[rsn]?|wie oft|wie haeufig|wie häufig|wie lange|seit wann|archiv|archivdaten|verlauf|historie|ereignisse|gestern|vorgestern|pro tag|in den letzten|vorletzte|letzten monat|letzte woche|diese woche|diesen monat|durchschnitt|minimum|maximum)\b/ui',$text);
+    $wantsArchive=$archiveId>0 && (in_array(iah_archive_spoken_period($text),['this_month','last_month','this_week','last_week','7d','30d','90d'],true) || (bool)preg_match(
+        '/\b(wann|zuletzt|letzte[rsn]?|wie oft|wie haeufig|wie häufig|wie lange|seit wann|archiv|archivdaten|verlauf|historie|ereignisse|gestern|vorgestern|pro tag|in den letzten|vorletzte|letzten monat|letzte woche|diese woche|diesen monat|durchschnitt|minimum|maximum)\b/ui',$text));
     $scope=is_array($cfg['question_scope']??null)?$cfg['question_scope']:null;
     // Keep Alexa summaries long enough to finish a sentence and include their key values.
     $maxWords=max(28,min(45,(int)($cfg['max_words']??32)));
@@ -1933,6 +1959,33 @@ function iah_rc_voice_engine(
             $scope=IAHHouseQuestionContext::initialScope($text,$catalog);
         $allowWrites=!$preview&&$scope===null&&(bool)($cfg['allow_writes']??false);
         $localText=$scope===null?$text:IAHHouseQuestionContext::withoutLocation($text,$catalog);
+        // The narrow deterministic archive planner executes before the AI and before any
+        // live-status fallback. All devices still come from the published read-only catalog.
+        if(!$allowWrites){
+            $archivePlan=iah_archive_local_plan($text,$scope);
+            if($archivePlan!==null){
+                if(!iah_archive_valid($archiveId)){
+                    return $costFinish(['handled'=>true,'answer'=>'Für diese historische Frage ist kein gültiges Archiv ausgewählt.',
+                        'answerSource'=>'archive_data','dataStatus'=>'no_data','contextEligible'=>false]);
+                }
+                $historyDevices=iah_rc_index_catalog($catalog,true);
+                if(!empty($archivePlan['powerFailure']))
+                    $historyDevices=IAHSystemHistory::devices($catalog);
+                $historyDevices=iah_rc_scope_devices($historyDevices,$scope);
+                $lastArchiveResult=iah_archive_query($historyDevices,$archivePlan,$text,$archiveId,$deadline);
+                $readDetails=[['tool'=>'query_archive','result'=>$lastArchiveResult]];
+                $readSucceeded=(int)($lastArchiveResult['foundHistory']??0)>0;
+                iah_rc_log('archive.local_plan',['operation'=>$archivePlan['operation'],'period'=>$archivePlan['period'],
+                    'roomTemperature'=>!empty($archivePlan['roomTemperature']),'roomLighting'=>!empty($archivePlan['roomLighting']),
+                    'powerFailure'=>!empty($archivePlan['powerFailure']),'queriedVariables'=>$lastArchiveResult['queriedVariables']??0,
+                    'missing'=>$lastArchiveResult['missing']??[],'partial'=>$lastArchiveResult['partial']??true]);
+                $safeArchive=iah_archive_safe_answer($lastArchiveResult);
+                if($safeArchive!==null)return $costFinish($safeArchive);
+                return $costFinish(['handled'=>true,'answer'=>'Für diese historische Frage sind keine verlässlichen Archivdaten verfügbar.',
+                    'answerSource'=>'archive_data','dataStatus'=>'no_data','contextEligible'=>false]);
+            }
+        }
+
         if(!$apiFirst){
         $archiveChoices=IAHHouseQuestionContext::archiveChoices($catalog);
         if (count($archiveChoices)>1) $locationPrompt=array_replace(IAHHomeConnect::clarification($archiveChoices,'Welche Anlage oder welchen Bereich meinst du?'),[
