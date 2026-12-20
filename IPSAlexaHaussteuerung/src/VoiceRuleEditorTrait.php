@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/HomeDiagnosticsVoice.php';
 
 /** V3.7 – UI/EDIT/PROD for user-defined voice scenes and answers. */
 trait IAHVoiceRuleEditorTrait
@@ -1301,6 +1302,8 @@ trait IAHVoiceRuleEditorTrait
                 if($configuredCatalog<=0 || $configuredCatalog!==$catalogId)
                     return '{"handled":false,"error":"house_query_catalog_not_available"}';
             }
+            $diagnostics=IAHHomeDiagnosticsVoice::answer($question,$catalogId);
+            if ($diagnostics!==null) return self::encodeAlexaVoiceTest($diagnostics);
             if (!function_exists('iah_rc_voice')) {
             require_once __DIR__.'/../resources/helpers/KIHouseController.php';
         }
@@ -1558,6 +1561,8 @@ trait IAHVoiceRuleEditorTrait
         bool $dedicatedFollowup=false,bool $readOnly=false): string
     {
         $catalog=IAHVoiceRuleLiteralReader::read($this->getScriptContent($catalogId));
+        if($readOnly && !$dedicatedFollowup && IAHHomeDiagnosticsVoice::kind($spoken)!==null)
+            return self::encodeAlexaVoiceTest(['question'=>$spoken]);
         if($readOnly && !$dedicatedFollowup && method_exists($this,'ResolveHouseMemoryCorrection'))
             $spoken=$this->ResolveHouseMemoryCorrection($catalogId,$spoken);
         $plan=$this->planHouseQuestion($spoken,$catalog??[],

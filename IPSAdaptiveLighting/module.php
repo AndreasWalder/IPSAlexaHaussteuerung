@@ -1,0 +1,76 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../libs/AdaptiveLightingCore.php';
+
+class IPSAdaptiveLighting extends IPSModule
+{
+    public function Create()
+    {
+        parent::Create();
+        $this->RegisterPropertyBoolean('Active',false);
+        $this->RegisterPropertyInteger('CatalogScriptID',0);
+        $this->RegisterPropertyInteger('Interval',10);
+        $this->RegisterAttributeString('Memory','{}');
+        $this->RegisterVariableString('Summary','Zusammenfassung','',0);
+        $this->RegisterVariableString('Analysis','Lichtanalyse JSON','',1);
+        $this->RegisterTimer('Analyse',0,'IAL_Tick($_IPS["TARGET"]);');
+    }
+
+    public function ApplyChanges()
+    {
+        parent::ApplyChanges();
+        $this->SetTimerInterval('Analyse',$this->ReadPropertyBoolean('Active')?max(5,min(60,$this->ReadPropertyInteger('Interval')))*1000:0);
+        if (!$this->ReadPropertyBoolean('Active')) {
+            $this->WriteAttributeString('Memory','{}');
+            $this->SetValue('Summary','Analyse deaktiviert. Keine Geraeteaktionen.');
+            $this->SetValue('Analysis','{}');
+        }
+    }
+
+    public function Tick(): void
+    {
+        if (!$this->ReadPropertyBoolean('Active')) return;
+        try {
+            $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
+            [$catalog,$hash]=IAHLightingCatalog::read($id);
+            $stored=json_decode($this->ReadAttributeString('Memory'),true)?:[];
+            $result=IAHAdaptiveLightingCore::evaluate(IAHLightingCatalog::rows($catalog),
+                [IAHLightingCatalog::class,'value'],time(),($stored['hash']??'')===$hash?($stored['memory']??[]):[]);
+            $this->WriteAttributeString('Memory',IAHLightingCatalog::json(['hash'=>$hash,'memory'=>$result['memory']]));
+            unset($result['memory']);
+            $counts=array_count_values(array_column($result['items'],'proposal'));
+            $result+=['schema'=>1,'mode'=>'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'counts'=>$counts];
+            $summary=count($result['items']).' Lampen; '.($counts['would_on']??0).' Einschaltvorschlaege; '.($counts['disabled']??0).' noch nicht konfiguriert. Keine Geraeteaktionen.';
+            $this->SetValue('Analysis',IAHLightingCatalog::json($result));
+            $this->SetValue('Summary',$summary);
+        } catch(Throwable $e) {
+            $this->SetValue('Analysis','{}');
+            $this->SetValue('Summary','Analyse nicht verfuegbar: '.$e->getMessage());
+        }
+    }
+
+    public function GetReport(): string
+    {
+        return $this->ReadPropertyBoolean('Active')?(string)$this->GetValue('Analysis'):'{}';
+    }
+
+    public function GetConfigurationForm(): string
+    {
+        $report=json_decode((string)$this->GetValue('Analysis'),true)?:[];
+        $values=[];
+        foreach (($report['items']??[]) as $item) $values[]=array_intersect_key($item,array_flip(['room','title','period','proposal','reason','brightness','color','scene']));
+        $columns=[];
+        foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','proposal'=>'Vorschlag','reason'=>'Begruendung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene'] as $name=>$caption)
+            $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
+        return IAHLightingCatalog::json(['elements'=>[
+            ['type'=>'Label','caption'=>'Ausschliesslich Analyse. Regeln werden nur im RoomsCatalog-Konfigurator (EDIT) gepflegt.'],
+            ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
+            ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
+            ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>5,'maximum'=>60],
+        ],'actions'=>[
+            ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id); echo "Analyse abgeschlossen. Neu laden.";'],
+            ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
+            ['type'=>'List','name'=>'LightingAnalysisRows','caption'=>'Lichtanalyse','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>$columns,'values'=>$values]
+        ]]);
+    }
+}

@@ -4,8 +4,8 @@
   "author": "Andreas Walder",
   "url": "https://github.com/andreaswalder/IPSAlexaHaussteuerung",
   "version": "1.0",
-  "build": 5,
-  "date": 20261214,
+  "build": 6,
+  "date": 20261220,
   "compatibility": {
     "version": "6.0"
   }

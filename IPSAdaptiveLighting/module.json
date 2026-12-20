@@ -1,0 +1,11 @@
+{
+  "id": "{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}",
+  "name": "IPSAdaptiveLighting",
+  "type": 3,
+  "vendor": "Andreas Walder",
+  "aliases": ["Adaptive Lichtsteuerung (Analysemodus)"],
+  "parentRequirements": [],
+  "childRequirements": [],
+  "implemented": [],
+  "prefix": "IAL"
+}
