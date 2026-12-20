@@ -34,29 +34,42 @@ final class IAHDiagnosticJournal
             while(count($files)>5) { $old=array_shift($files); if (!unlink($old)) throw new RuntimeException('Journal-Rotation fehlgeschlagen.'); }
         } finally {flock($lock,LOCK_UN);fclose($lock);}
     }
-    /** Filter before the result cap, scanning the retained ring only on an explicit room export. */
-    public function recent(int $limit=500,?callable $filter=null,bool $deep=false): array
+    /** Bounded scan by event time, not append order. Historic traces must not displace live rows. */
+    public function recentByKind(array $limits,?callable $filter=null,bool $deep=false): array
     {
-        $rows=[];$limit=max(1,min(2000,$limit));
+        $rows=[];foreach($limits as $kind=>$n) {$limits[$kind]=max(1,min(2000,(int)$n));$rows[$kind]=[];}
+        $newest=static fn($a,$b)=>($b['time']??0)<=>($a['time']??0);
         foreach (array_reverse($this->files()) as $file) {
             $h=@fopen($file,'rb');if (!$h) continue;
-            $size=filesize($file);
+            clearstatcache(true,$file);$size=filesize($file);
             if (!$deep&&$size>256*1024) {fseek($h,-256*1024,SEEK_END);fgets($h);}
-            $part=[];
             while (($line=fgets($h))!==false) {
                 if(substr($line,-1)!=="\n") break;
                 $row=json_decode($line,true);
-                if (is_array($row)&&($filter===null||$filter($row))) $part[]=$row;
-                if(count($part)>2*$limit) $part=array_slice($part,-$limit);
+                if(!is_array($row)||($filter!==null&&!$filter($row))) continue;
+                $kind=isset($limits['*'])?'*':($row['kind']??'');
+                if(!isset($limits[$kind])) continue;
+                $rows[$kind][]=$row;
+                if(count($rows[$kind])>2*$limits[$kind]) {usort($rows[$kind],$newest);$rows[$kind]=array_slice($rows[$kind],0,$limits[$kind]);}
             }
             fclose($h);
-            $rows=array_merge(array_slice($part,-$limit),$rows);
-            if(count($rows)>=$limit&&!$deep) break;
-            usort($rows,static fn($a,$b)=>($b['time']??0)<=>($a['time']??0));
-            $rows=array_slice($rows,0,$limit);
         }
-        usort($rows,static fn($a,$b)=>($b['time']??0)<=>($a['time']??0));
-        return array_reverse(array_slice($rows,0,$limit));
+        foreach($rows as $kind=>&$part) {usort($part,$newest);$part=array_reverse(array_slice($part,0,$limits[$kind]));}
+        unset($part);
+        return $rows;
+    }
+
+    public function recent(int $limit=500,?callable $filter=null,bool $deep=false): array
+    {
+        return $this->recentByKind(['*'=>$limit],$filter,$deep)['*'];
+    }
+
+    public static function exportByKind(array $samples,array $limits): array
+    {
+        $out=[];
+        foreach($limits as $kind=>$n) $out=array_merge($out,array_slice($samples[$kind]??[],-$n));
+        usort($out,static fn($a,$b)=>($a['time']??0)<=>($b['time']??0));
+        return $out;
     }
 
     /** Incrementally aggregate retained JSONL rows. Cursor is per file and retained across rotations. */
@@ -92,8 +105,8 @@ final class IAHDiagnosticJournal
                 if(!is_array($row)||($filter!==null&&!$filter($row))) continue;
                 $kind=$row['kind']??'';
                 if(!in_array($kind,['knx','variable','trace'],true)) continue;
-                // Traces are retained rows, including historic observations; count by actual observation timestamp.
-                $timestamp=(float)($kind==='trace'?($row['observedAt']??$row['time']??0):($row['time']??0));
+                // Count events by their original event time, not when a historic trace was fetched.
+                $timestamp=(float)($row['time']??0);
                 if($timestamp<$now-24*3600||$timestamp>$now+60) continue;
                 $hour=(int)floor($timestamp/3600);
                 if(!isset($hours[$hour])) $hours[$hour]=['counts'=>[],'keys'=>[],'first'=>$timestamp,'last'=>$timestamp];
@@ -134,7 +147,7 @@ final class IAHDiagnosticJournal
         arsort($byKey,SORT_NUMERIC);
         return ['window'=>'24h_hour_buckets','startedAt'=>$state['startedAt']??$now,'firstEvent'=>$keys===null?$first:null,'lastEvent'=>$keys===null?$last:null,
             'lastGapAt'=>$state['lastGapAt']??0,'catchingUp'=>$state['pending']??false,
-            'coverage'=>'best_effort_retained_journal','note'=>'Stundenblöcke (ältester Block ggf. teilweise außerhalb 24h); Zählung beobachteter Zeilen, keine vollständige Busstatistik. Raumstatistik ohne Trace-Zählung.',
+            'coverage'=>'best_effort_retained_journal','note'=>'Stundenblöcke (ältester Block ggf. teilweise außerhalb 24h); Zählung erfasster Zeilen nach Ereigniszeit (Trace-Zeilen sind keine eindeutigen Busereignisse), keine vollständige Busstatistik. Raumstatistik ohne Trace-Zählung.',
             'totals'=>$totals,'hourly'=>$hourly,'topKeys'=>array_slice($byKey,0,40,true)];
     }
 

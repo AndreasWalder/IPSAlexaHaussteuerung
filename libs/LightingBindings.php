@@ -70,44 +70,97 @@ final class IAHLightingBindings
         return array_merge(array_slice($out,0,300),array_slice($knx,0,500));
     }
 
-    /** Existing mapped property of the same instance is strong evidence; exact name without it remains review only. */
-    public static function proposals(array $rows,array $inventory): array
+    /** Recognize explicit floor labels only; never infer a floor from a generic room name. */
+    public static function floor(string $s): string
     {
-        $result=[];
+        $s=self::norm($s);
+        if(preg_match('/^(eg|erdgeschoss|erdgescho(ss|s))(?: |$)/',$s)) return 'eg';
+        if(preg_match('/^(og|obergeschoss|obergescho(ss|s))(?: |$)/',$s)) return 'og';
+        if(preg_match('/^(kg|ug|keller|kellergeschoss|untergeschoss)(?: |$)/',$s)) return 'kg';
+        if(preg_match('/^(dg|dachgeschoss|dachgescho(ss|s)|dachboden)(?: |$)/',$s)) return 'dg';
+        return '';
+    }
+
+    private static function cleanName(string $name,bool $knx=false): string
+    {
+        $s=self::norm($name);
+        if($knx) {
+            $s=trim(preg_replace('/^(eg|og|kg|ug|dg|erdgeschoss|obergeschoss|kellergeschoss|dachgeschoss) /','',$s)??'');
+            return trim(preg_replace('/ (status|rueckmeldung)$/','',$s)??'');
+        }
+        $s=trim(preg_replace('/ (grouped light|light)$/','',$s)??'');
+        return trim(preg_replace('/^wled /','',$s)??'');
+    }
+
+    /** Name + floor + ownership must agree. Name conflicts are not selectable proposals. */
+    public static function reviewBindings(array $rows,array $inventory): array
+    {
+        $result=[];$conflicts=[];$owners=[];$roomsByName=[];$sourcesByName=[];
+        foreach($rows as $ref=>$row) {
+            if(($row['kind']??'')!=='light') continue;
+            foreach(array_filter($row['ids']) as $id) $owners[$id][$row['room']]=true;
+            $name=self::cleanName($row['title'],true);
+            if($name!=='') $roomsByName[$name][$row['room']]=true;
+        }
+        foreach($inventory as $device) if(($device['kind']??'')==='knx_status') {
+            $name=self::cleanName($device['name'],true);
+            if($name!=='') $sourcesByName[$name][$device['instance']]=true;
+        }
         foreach($rows as $ref=>$row) {
             if(($row['kind']??'')!=='light') continue;
             $ids=array_filter($row['ids']);
             $name=self::norm($row['title']);
+            $floor=self::floor((string)($row['floor']??''))?:self::floor($row['roomLabel']??'')?:self::floor($row['room'])?:self::floor($row['title']);
             foreach($inventory as $device) {
                 if(!in_array($device['kind']??'',['light','group','knx_status'],true)) continue;
                 $known=[];
                 foreach($device['properties']??[] as $props) foreach($props as $prop) $known[]=$prop['id'];
-                $same=(bool)array_intersect($ids,$known);
-                // No fuzzy cross-room names. Exact normalized name or explicit same-instance property only.
-                $sourceName=trim(preg_replace('/ (grouped light|light)$/','',self::norm($device['name']))??'');
-                $sourceName=trim(preg_replace('/^wled /','',$sourceName)??'');
+                $shared=array_values(array_intersect($ids,$known));$same=(bool)$shared;
+                $sourceName=self::cleanName($device['name']);
                 $exact=$name!==''&&($name===$sourceName||$name===self::norm(($row['roomLabel']??$row['room']).' '.$sourceName));
                 if(($device['kind']??'')==='knx_status') {
-                    $clean=static fn(string $n)=>trim(preg_replace('/ (status|rueckmeldung)$/','',preg_replace('/^(eg|og|kg|dg) /','',$n))??'');
-                    $exact=$clean($name)===$clean($sourceName)&&$clean($name)!=='';
+                    $clean=self::cleanName($row['title'],true);$candidate=self::cleanName($device['name'],true);
+                    $sourceFloor=self::floor($device['name']);
+                    $exact=$clean!==''&&$clean===$candidate;
+                    if($floor!==''&&$sourceFloor!==''&&$floor!==$sourceFloor) $exact=false;
+                    // If one floor is unknown, only a globally unambiguous exact name can be suggested.
+                    if(($floor===''||$sourceFloor==='')&&
+                        (count($roomsByName[$clean]??[])!==1||count($sourcesByName[$candidate]??[])!==1)) $exact=false;
                 }
-                if(!$same&&!$exact) continue;
+                // Use existing device-level ownership, not only the proposed property's owner.
+                $sourceRooms=[];
+                foreach($known as $id) foreach($owners[$id]??[] as $key=>$unused) $sourceRooms[$key]=true;
+                if(!$same&&$sourceRooms&&!isset($sourceRooms[$row['room']])) $exact=false;
+                if(!$same&&($device['kind']??'')!=='knx_status'&&count($roomsByName[self::cleanName($row['title'],true)]??[])>1&&!isset($sourceRooms[$row['room']])) $exact=false;
+                if(!$exact) {
+                    if($same&&($device['kind']??'')!=='knx_status') $conflicts[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],
+                        'title'=>$row['title'],'source'=>$device['name'],'sourceKind'=>$device['kind'],'instance'=>$device['instance'],
+                        'mappedIds'=>$shared,'note'=>'Vorhandene Instanzzuordnung, aber abweichender Gerätename. Erst physisch prüfen; Zusatzvariablen nicht automatisch vorschlagen.'];
+                    continue;
+                }
                 foreach(self::FIELDS as $field=>$role) {
                     $options=$device['properties'][$role]??[];
                     if(count($options)!==1) continue;
                     $v=$options[0];
                     if((int)($row['rule'][$field]??0)>0 || (int)($row['ids'][$role]??0)===(int)$v['id']) continue;
-                    // Do not suggest replacing a distinct mapped status or brightness automatically.
+                    // Another room already owns this variable: never offer it as a new association.
+                    $other=array_diff(array_keys($owners[$v['id']]??[]),[$row['room']]);
+                    if($other) continue;
                     $existing=(int)($row['ids'][$role]??0);
                     $result[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],
                         'field'=>$field,'role'=>$role,'variableId'=>$v['id'],'instance'=>$device['instance'],'source'=>$device['name'],
                         'sourceKind'=>$device['kind'],'module'=>$device['module'],'existingId'=>$existing,
                         'confidence'=>$same?'same_instance_check_name':'exact_name_review',
-                        'note'=>$same?'Vorhandene Zuordnung zur Instanz; physischen Bezug trotzdem pruefen.':'Namensvorschlag; physische Zuordnung pruefen.'];
+                        'note'=>$same?'Vorhandene Zuordnung zur Instanz; physischen Bezug trotzdem prüfen.':'Eindeutiger Namensvorschlag; physische Zuordnung prüfen.'];
                 }
             }
         }
-        return array_slice($result,0,600);
+        return ['proposals'=>array_slice($result,0,600),'conflicts'=>array_slice($conflicts,0,200)];
+    }
+
+    public static function proposals(array $rows,array $inventory): array
+    {
+        return self::reviewBindings($rows,$inventory)['proposals'];
     }
 
     public static function groups(array $rows): array

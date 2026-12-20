@@ -279,14 +279,24 @@ final class IAHHomeDiagnosticsCore
             $groups[$key]['times'][]=(float)$e['time'];
         }
         foreach($groups as $g) {
-            $times=$g['times'];sort($times,SORT_NUMERIC);$n=count($times);
+            // Same-second writes have insufficient temporal resolution for recurrence.
+            $times=array_values(array_unique($g['times'],SORT_REGULAR));sort($times,SORT_NUMERIC);$n=count($times);
             if($n<3) continue;
-            $delta=[];for($i=1;$i<$n;$i++) $delta[]=$times[$i]-$times[$i-1];
+            $runStart=0;$bestStart=0;$bestEnd=0;$reference=0.0;
+            for($i=1;$i<$n;$i++) {
+                $delta=$times[$i]-$times[$i-1];
+                if($delta<2||$delta>300) {$runStart=$i;$reference=0.0;continue;}
+                if($reference<=0) {$runStart=$i-1;$reference=$delta;}
+                elseif(abs($delta-$reference)>max(2,$reference*0.15)) {$runStart=$i-1;$reference=$delta;}
+                if(($i-$runStart)>($bestEnd-$bestStart)) {$bestStart=$runStart;$bestEnd=$i;}
+            }
+            $count=$bestEnd-$bestStart+1;
+            if($count<3) continue;
+            $delta=[];for($i=$bestStart+1;$i<=$bestEnd;$i++) $delta[]=$times[$i]-$times[$i-1];
             sort($delta,SORT_NUMERIC);$median=$delta[(int)floor(count($delta)/2)];
-            if($median<2||$median>300||max($delta)-min($delta)>max(2,$median*0.15)) continue;
             unset($g['times']);
-            $out[]=$g+['count'=>$n,'intervalSeconds'=>$median,'first'=>$times[0],'last'=>$times[$n-1],
-                'note'=>'Regelmäßiges Telegramm beobachtet; kann zyklisch konfiguriert sein.'];
+            $out[]=$g+['count'=>$count,'intervalSeconds'=>$median,'first'=>$times[$bestStart],'last'=>$times[$bestEnd],'totalDistinctTimes'=>$n,
+                'note'=>'Regelmäßige Sequenz beobachtet; kann zyklisch konfiguriert sein.'];
         }
         return $out;
     }
@@ -298,7 +308,7 @@ final class IAHHomeDiagnosticsCore
             'shared_status_command'=>'Befehl und Status identisch','knx_emulated_status'=>'KNX-Status-Emulation',
             'online_false'=>'Erreichbarkeit meldet AUS','no_observed_status_update'=>'Keine Statusaktualisierung beobachtet',
             'observed_status_mismatch'=>'Abweichender Status beobachtet','repeated_command_variable_update'=>'Wiederholte Variablenaktualisierung',
-            'invalid_group_link'=>'Ungültige Lichtverknüpfung'
+            'invalid_group_link'=>'Ungültige Lichtverknüpfung','binding_name_conflict'=>'Abweichender Gerätename bei Zuordnung'
         ][$code]??$code;
     }
 

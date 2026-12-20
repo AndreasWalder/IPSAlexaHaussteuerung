@@ -78,22 +78,25 @@ class IPSHomeDiagnostics extends IPSModule
             $this->WriteAttributeInteger('TraceBoot',$boot);
         }
         $seen=array_fill_keys(json_decode($this->ReadAttributeString('TraceSeen'),true)?:[],true);
-        $rows=[];$budget=60;
+        $rows=[];$budget=30;$minTime=time()-15*60;
         $count=count($ids);
         $cursor=$count?($this->ReadAttributeInteger('TraceCursor')%$count):0;
         $visit=array_merge(array_slice($ids,$cursor),array_slice($ids,0,$cursor));
         foreach (array_slice($visit,0,120) as $id) {
-            if ($budget<=0) break;
+            if ($budget<=0||count($rows)>=100) break;
             $cursor++;
             try {
-                foreach (array_reverse((array)IPS_GetTraceIDList($id)) as $traceId) {
-                    if ($budget<=0) break;
+                foreach (array_slice(array_reverse((array)IPS_GetTraceIDList($id)),0,20) as $traceId) {
+                    if ($budget<=0||count($rows)>=100) break;
                     if (!is_int($traceId) || isset($seen[$traceId])) continue;
                     $budget--;
                     $list=IPS_GetTraceList($traceId);
                     $seen[$traceId]=true;
                     foreach (array_slice((array)$list,0,30) as $entry) {
                         if (!is_array($entry)) continue;
+                        // Historic Insight entries must not occupy the live journal.
+                        if(!is_int($entry['TimeStamp']??null)||$entry['TimeStamp']<$minTime||$entry['TimeStamp']>time()+60) continue;
+                        if(count($rows)>=100) break;
                         $row=['kind'=>'trace','time'=>is_int($entry['TimeStamp']??null)?(float)$entry['TimeStamp']:microtime(true),'observedAt'=>microtime(true),'observedFor'=>$id,'traceId'=>$traceId,'precision'=>is_int($entry['TimeStamp']??null)?'seconds':'observation'];
                         foreach (['ObjectID','ParentID','TraceID','SenderID','TimeStamp','Timestamp','Message'] as $key)
                             if (is_int($entry[$key]??null)||is_float($entry[$key]??null)) $row[$key]=$entry[$key];
@@ -111,7 +114,7 @@ class IPSHomeDiagnostics extends IPSModule
         }
         $this->WriteAttributeString('TraceSeen',IAHLightingCatalog::json(array_slice(array_keys($seen),-3000)));
         $this->WriteAttributeInteger('TraceCursor',$count?$cursor%$count:0);
-        return ['coverage'=>'bounded_best_effort','rows'=>$rows];
+        return ['coverage'=>'recent_bounded_best_effort','rows'=>$rows];
     }
 
     public function Tick(): void
@@ -138,7 +141,10 @@ class IPSHomeDiagnostics extends IPSModule
             $knx['addresses']=array_values(array_unique(array_merge($mappedAddresses,$inventory['addresses']??[],$inventory['ets']['addresses']??[])));
             $result['discovery']=$inventory;
             $result['mappedAddresses']=$mappedAddresses;
-            $result['lightingBindings']=IAHLightingBindings::proposals($rows,$inventory['lightingSources']??[]);
+            $bindings=IAHLightingBindings::reviewBindings($rows,$inventory['lightingSources']??[]);
+            $result['lightingBindings']=$bindings['proposals'];
+            $result['bindingConflicts']=$bindings['conflicts'];
+            foreach($bindings['conflicts'] as $problem) $result['findings'][]=['kind'=>'review','code'=>'binding_name_conflict','ref'=>$problem['ref'],'id'=>$problem['mappedIds'][0]??0,'note'=>$problem['note'].' Quelle: '.$problem['source']];
             $result['groupSuggestions']=IAHLightingBindings::groups($rows);
             $journal=new IAHDiagnosticJournal($this->InstanceID);
             $logger=$this->ReadPropertyInteger('KnxLoggerInstance');
@@ -158,17 +164,22 @@ class IPSHomeDiagnostics extends IPSModule
             $trace=$this->traces($result['variables']);
             $journal->append($trace['rows']);
             $scope=self::eventFilter($result['variables'],$knx['addresses']);
-            $recent=$journal->recent(500,$scope);
+            $now=time();
+            $fresh=static fn(array $e):bool=>$scope($e)&&($e['time']??0)>=$now-(($e['kind']??'')==='trace'?15*60:3600);
+            $samples=$journal->recentByKind(['knx'=>1200,'variable'=>1200,'trace'=>100],$fresh);
+            $recent=IAHDiagnosticJournal::exportByKind($samples,['knx'=>220,'variable'=>220,'trace'=>60]);
+            $result['analysisSampleCounts']=array_map('count',$samples);
+            $result['exportSampleCounts']=array_count_values(array_column($recent,'kind'));
             $aggregate=json_decode($this->ReadAttributeString('AggregateState'),true)?:[];
-            $scopeHash=hash('sha256',IAHLightingCatalog::json([$hash,$group,$knx['addresses']]));
+            $scopeHash=hash('sha256',IAHLightingCatalog::json([2,$hash,$group,$knx['addresses']]));
             $state=($aggregate['hash']??'')===$scopeHash?($aggregate['state']??[]):[];
             $state=$journal->aggregate($state,time(),(bool)($knxData['gap']??false),1024*1024,$scope);
             $this->WriteAttributeString('AggregateState',IAHLightingCatalog::json(['hash'=>$scopeHash,'state'=>$state]));
             $result['statistics']=IAHDiagnosticJournal::statistics($state,time());
             $this->SetValue('Statistics',IAHLightingCatalog::json($result['statistics']));
-            $feedback=IAHHomeDiagnosticsCore::feedback($result['items'],$knx['instances'],$recent);
+            $feedback=IAHHomeDiagnosticsCore::feedback($result['items'],$knx['instances'],$samples['knx']);
             $result['feedback']=$feedback['byRef'];
-            $result['periodicTelegramPatterns']=IAHHomeDiagnosticsCore::recurringTelegrams($recent);
+            $result['periodicTelegramPatterns']=IAHHomeDiagnosticsCore::recurringTelegrams($samples['knx']);
             $result['findings']=array_merge($result['findings'],$feedback['findings']);
             $lighting=[];
             if (function_exists('IAL_GetReport')) {
@@ -179,15 +190,15 @@ class IPSHomeDiagnostics extends IPSModule
                 }
             }
             $result['adaptiveLighting']=count($lighting)===1?$lighting[0]:null;
-            $result['findings']=array_merge($result['findings'],IAHHomeDiagnosticsCore::correlations($rows,$recent,time(),$result['items']));
+            $result['findings']=array_merge($result['findings'],IAHHomeDiagnosticsCore::correlations($rows,$samples['variable'],time(),$result['items']));
             $unmapped=[];
-            foreach($recent as $event) if(($event['kind']??'')==='knx'&&!in_array($event['ga'],$mappedAddresses,true)) $unmapped[$event['ga']]=true;
+            foreach($samples['knx'] as $event) if(($event['kind']??'')==='knx'&&!in_array($event['ga'],$mappedAddresses,true)) $unmapped[$event['ga']]=true;
             $result['observedUnmappedKnxAddresses']=array_keys($unmapped);
             $result['findingCounts']=array_count_values(array_column($result['findings'],'kind'));
             $result+=['schema'=>2,'mode'=>'passive','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'deviceActions'=>0,
                 'protocols'=>$knx,'multipleTriggers'=>$triggers,'events'=>$recent,
                 'coverage'=>['knx'=>$knxData['coverage'],'knxGap'=>$knxData['gap'],'loggerActive'=>$knxData['loggerActive']??null,
-                    'trace'=>$trace['coverage'],'variableUpdates'=>defined('VM_UPDATE'),'eventExportLimit'=>500]];
+                    'trace'=>$trace['coverage'],'variableUpdates'=>defined('VM_UPDATE'),'eventExportLimit'=>500,'eventSourceLimits'=>['knx'=>220,'variable'=>220,'trace'=>60],'analysisWindowSeconds'=>3600,'traceWindowSeconds'=>15*60]];
             $this->SetValue('Report',IAHLightingCatalog::json($result));
             $this->SetValue('Summary',count($result['items']).' Katalogeintraege, '.($result['findingCounts']['review']??0).' zu prüfen, '.($result['findingCounts']['info']??0).' Informationen, '.count($recent).' Ereignisse. Keine Geraeteaktionen.');
             $this->WriteAttributeString('CatalogHash',$hash);
@@ -240,7 +251,10 @@ class IPSHomeDiagnostics extends IPSModule
         $ga=array_values($ga);$ids=array_values($ids);
         $filter=self::eventFilter($ids,$ga);
         $journal=new IAHDiagnosticJournal($this->InstanceID);
-        $events=$journal->recent(1000,$filter,true);
+        $now=time();
+        $fresh=static fn(array $e):bool=>$filter($e)&&($e['time']??0)>=$now-(($e['kind']??'')==='trace'?15*60:24*3600);
+        $samples=$journal->recentByKind(['knx'=>1200,'variable'=>1200,'trace'=>100],$fresh,true);
+        $events=IAHDiagnosticJournal::exportByKind($samples,['knx'=>450,'variable'=>450,'trace'=>100]);
         $findings=array_values(array_filter($report['findings']??[],static function($f)use($refs,$ids) {
             if(isset($refs[$f['ref']??''])) return true;
             foreach($f['refs']??[] as $r) if(isset($refs[$r])) return true;
@@ -254,11 +268,12 @@ class IPSHomeDiagnostics extends IPSModule
             'protocols'=>$protocols,'feedback'=>array_intersect_key($report['feedback']??[],$refs),
             'multipleTriggers'=>array_values(array_filter($report['multipleTriggers']??[],static fn($t)=>in_array($t['id'],$ids,true))),
             'lightingBindings'=>array_values(array_filter($report['lightingBindings']??[],static fn($p)=>isset($refs[$p['ref']]))),
+            'bindingConflicts'=>array_values(array_filter($report['bindingConflicts']??[],static fn($p)=>isset($refs[$p['ref']]))),
             'groupSuggestions'=>array_values(array_filter($report['groupSuggestions']??[],static fn($p)=>isset($refs[$p['ref']]))),
             'adaptiveLighting'=>array_values(array_filter($report['adaptiveLighting']['items']??[],static fn($a)=>isset($refs[$a['ref']]))),
-            'periodicTelegramPatterns'=>IAHHomeDiagnosticsCore::recurringTelegrams($events),'events'=>$events,
+            'periodicTelegramPatterns'=>IAHHomeDiagnosticsCore::recurringTelegrams($samples['knx']),'events'=>$events,'analysisSampleCounts'=>array_map('count',$samples),'exportSampleCounts'=>array_count_values(array_column($events,'kind')),
             'statistics'=>IAHDiagnosticJournal::statistics($aggregate['state']??[],time(),$keys),
-            'coverage'=>['eventExportLimit'=>1000,'filter'=>'catalog_room_ids_and_ga','note'=>'Nur zugeordnete Variablen/Gruppenadressen; gemeinsam genutzte Adressen können mehreren Räumen gehören. Nicht zugeordnete Adressen fehlen.']];
+            'coverage'=>['eventExportLimit'=>1000,'eventSourceLimits'=>['knx'=>450,'variable'=>450,'trace'=>100],'filter'=>'catalog_room_ids_and_ga','note'=>'Nur zugeordnete Variablen/Gruppenadressen; gemeinsam genutzte Adressen können mehreren Räumen gehören. Nicht zugeordnete Adressen fehlen.']];
         $json=IAHLightingCatalog::json($data);$this->SetValue('RoomReport',$json);
         return $json;
     }
@@ -325,6 +340,7 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'if ($ReportRoom !== "") { IHD_ExportRoom($id, $ReportRoom); echo "Raumdiagnose JSON Export aktualisiert."; } else { echo "Bitte einen Raum auswählen."; }'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'KNX: '.($report['coverage']['knx']??'unbekannt').' | Trace: '.($report['coverage']['trace']??'unbekannt').' | ETS: '.($report['discovery']['ets']['coverage']??'unbekannt')],
+            ['type'=>'Label','caption'=>'Analyse-Stichprobe: KNX '.($report['analysisSampleCounts']['knx']??0).' | Variable '.($report['analysisSampleCounts']['variable']??0).' | Trace '.($report['analysisSampleCounts']['trace']??0).'. Getrennte Kontingente.'],
             ['type'=>'Label','caption'=>'24h (Stundenblöcke, erfasste Zeilen): KNX '.($stat['knx']??0).' | Variable '.($stat['variable']??0).' | Trace '.($stat['trace']??0).'. Keine vollständige Busstatistik.'],
             ['type'=>'List','name'=>'FindingPreview','caption'=>'Diagnosehinweise','rowCount'=>12,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['severity'=>'Bewertung','code'=>'Prüfung','room'=>'Raum','device'=>'Gerät','object'=>'Objekt-ID','note'=>'Hinweis']),'values'=>$findings],

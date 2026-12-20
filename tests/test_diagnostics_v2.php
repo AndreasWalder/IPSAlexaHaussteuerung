@@ -72,3 +72,47 @@ try {
     }
 }
 echo "Diagnostics v2 feedback, triggers, groups, bindings, correlation, periodic traffic and rolling stats passed.\n";
+
+// Regression: identical names on different storeys plus a mismatched Hue device.
+$floorRows=[
+    'eg'=>['kind'=>'light','room'=>'eg_wc','roomLabel'=>'EG WC','title'=>'WC Spiegel','floor'=>'EG','ids'=>['status'=>21,'command'=>22],'rule'=>[],'group'=>'switches'],
+    'og'=>['kind'=>'light','room'=>'og_wc','roomLabel'=>'OG WC','title'=>'WC Spiegel','floor'=>'Obergeschoss','ids'=>['status'=>23,'command'=>24],'rule'=>[],'group'=>'switches'],
+    'other'=>['kind'=>'light','room'=>'kueche','roomLabel'=>'Küche','title'=>'Küche Anrichte','ids'=>['brightness'=>25,'status'=>26],'rule'=>[],'group'=>'dimmers']
+];
+$floorInventory=[
+    ['kind'=>'knx_status','module'=>'KNX DPT 1','instance'=>15,'name'=>'EG WC Spiegel Status','properties'=>['status'=>[['id'=>21]]]],
+    ['kind'=>'knx_status','module'=>'KNX DPT 1','instance'=>16,'name'=>'OG WC Spiegel Status','properties'=>['status'=>[['id'=>23]]]],
+    ['kind'=>'light','module'=>'HUE Light','instance'=>17,'name'=>'Küche Theke vorne Light','properties'=>['brightness'=>[['id'=>25]],'color'=>[['id'=>27]],'status'=>[['id'=>28]]]]
+];
+$binding=IAHLightingBindings::reviewBindings($floorRows,$floorInventory);
+ensure($binding['proposals']===[],'cross-floor and mismatched native device must not be selectable');
+ensure(count($binding['conflicts'])===1&&$binding['conflicts'][0]['ref']==='other','mismatched Hue reported separately');
+$floorRows['eg']['ids']['status']=29;
+$binding=IAHLightingBindings::reviewBindings($floorRows,$floorInventory);
+ensure(count($binding['proposals'])===1&&$binding['proposals'][0]['ref']==='eg'&&$binding['proposals'][0]['variableId']===21,'same floor correct status remains candidate');
+
+$dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));
+$j=new IAHDiagnosticJournal(8);
+try {
+    $live=[['kind'=>'variable','id'=>12,'time'=>$now-1,'value'=>true],['kind'=>'knx','time'=>$now-2,'ga'=>'1/2/3','payload'=>'81']];
+    $j->append($live);
+    $history=[];
+    for($i=0;$i<700;$i++) $history[]=['kind'=>'trace','time'=>$now-5*24*3600-$i,'observedAt'=>$now,'traceId'=>$i];
+    $j->append($history);
+    $samples=$j->recentByKind(['knx'=>20,'variable'=>20,'trace'=>20],null,true);
+    ensure(count($samples['knx'])===1&&count($samples['variable'])===1,'historic traces do not displace live sources');
+    ensure($j->recent(1,null,true)[0]['kind']==='variable','latest event time not latest append');
+    $fresh=$j->recentByKind(['knx'=>20,'variable'=>20,'trace'=>20],static fn($e)=>$e['time']>=$now-3600,true);
+    ensure($fresh['trace']===[],'historical trace excluded from live sample');
+    $state=$j->aggregate([],$now);
+    ensure(!isset(IAHDiagnosticJournal::statistics($state,$now)['totals']['trace']),'historic traces excluded from 24h event time counts');
+    $series=IAHHomeDiagnosticsCore::recurringTelegrams(array_merge($knx,[['kind'=>'knx','time'=>$now-600,'ga'=>'1/2/3','pa'=>'1.1.4','apci'=>'GroupValueWrite','payload'=>'00']]));
+    ensure($series[0]['count']===3&&$series[0]['intervalSeconds']===20.0,'regular subsequence survives unrelated historic gap');
+} finally {
+    if(is_dir($dir)) {
+        $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+        foreach($it as $file) $file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());
+        rmdir($dir);
+    }
+}
+echo "Build 8 floor isolation, native name conflicts, trace flood isolation, event-time statistics and cyclic run tests passed.\n";
