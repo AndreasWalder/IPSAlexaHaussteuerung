@@ -50,10 +50,13 @@ check(IAHHomeDiagnosticsCore::correlations($rows,$events,$night)===[],'observed 
 
 function IPS_GetInstanceListByModuleID(string $id):array {return [7];}
 function IHD_GetVoiceSummary(int $instance,int $catalog):string {
+    if($catalog===3) return json_encode(['at'=>time(),'findings'=>2,'count'=>3,'coverage'=>['knx'=>'filtered','knxGap'=>false,'knxObservation'=>'logger_max_lines_reached']]);
     return $catalog===1?json_encode(['at'=>time(),'findings'=>2,'count'=>3,'coverage'=>['knx'=>'filtered','knxGap'=>false],
         'lighting'=>['would_on'=>1,'disabled'=>2]]):'{}';
 }
 check(IAHHomeDiagnosticsVoice::answer('Gibt es Probleme mit der Lichtsteuerung?',1)['dataStatus']==='observed','read-only summary available');
 check(IAHHomeDiagnosticsVoice::answer('Was meldet die Lichtautomatik?',2)['dataStatus']==='partial','no cross-catalog summary');
 check(IAHHomeDiagnosticsVoice::answer('Schalte das Licht ein',1)===null,'no command route');
+$stoppedAnswer=IAHHomeDiagnosticsVoice::answer('Gibt es Probleme mit der Lichtsteuerung?',3);
+check($stoppedAnswer['dataStatus']==='partial'&&str_contains($stoppedAnswer['answer'],'Zeilenlimit'),'voice reports source stop despite filtered coverage');
 echo "Adaptive lighting and diagnostics tests passed.\n";

@@ -287,6 +287,7 @@ final class IAHHomeDiagnosticsCore
         $mtime=(int)($health['fileMtime']??0);
         $coverage=$data['coverage']??'unknown';
         if(($data['loggerActive']??null)===false) $state='logger_inactive';
+        elseif(!empty($health['activeLineLimit'])) $state='logger_max_lines_reached';
         elseif($coverage!=='filtered') $state=$coverage;
         elseif(!empty($health['discarding'])||!empty($health['incompleteTail'])) $state='incomplete_or_oversized_line';
         elseif(($health['pendingBytes']??0)>0) $state='pending_input';

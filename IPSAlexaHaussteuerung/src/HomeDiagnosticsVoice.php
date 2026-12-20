@@ -29,15 +29,19 @@ final class IAHHomeDiagnosticsVoice
             if(count($matches)===1) $summary=$matches[0];
         }
         $title=$kind==='lighting'?'Lichtautomatik':'Lichtdiagnose';
+        $coverage=$summary['coverage']??[];
+        $knxState=$coverage['knxObservation']??null;
+        $knxPartial=($coverage['knx']??'')!=='filtered'||!empty($coverage['knxGap'])||($knxState!==null&&$knxState!=='recent_sample');
         if (!$summary) $answer='Es liegt keine aktuelle, freigegebene Lichtdiagnose vor.';
         elseif ($kind==='lighting') {
             $lighting=$summary['lighting']??null;
             $answer=is_array($lighting)?'Die Lichtautomatik ist im Analysemodus. '.(int)($lighting['would_on']??0).' Einschaltvorschlaege, '.(int)($lighting['disabled']??0).' noch nicht konfiguriert. Sie schaltet nichts.':'Es liegt keine aktuelle Lichtautomatik-Analyse vor.';
         } else {
             $answer='Die Lichtdiagnose meldet '.(int)$summary['findings'].' Pruefhinweise bei '.(int)$summary['count'].' Katalogeintraegen. Das ist kein Nachweis eines Defekts.';
-            if (($summary['coverage']['knx']??'')!=='filtered'||!empty($summary['coverage']['knxGap'])) $answer.=' Die KNX-Aufzeichnung ist unvollstaendig.';
+            if ($knxState==='logger_max_lines_reached') $answer.=' Der KNX Traffic Logger hat sein Zeilenlimit erreicht. Die KNX-Aufzeichnung ist unterbrochen.';
+            elseif ($knxPartial) $answer.=' Die KNX-Aufzeichnung ist unvollstaendig.';
         }
         return ['handled'=>true,'answer'=>$answer,'answerSource'=>'local','displayTitle'=>$title,
-            'dataStatus'=>(!$summary||($kind==='lighting'&&!is_array($summary['lighting']??null))||($kind==='diagnostics'&&(($summary['coverage']['knx']??'')!=='filtered'||!empty($summary['coverage']['knxGap']))))?'partial':'observed'];
+            'dataStatus'=>(!$summary||($kind==='lighting'&&!is_array($summary['lighting']??null))||($kind==='diagnostics'&&$knxPartial))?'partial':'observed'];
     }
 }

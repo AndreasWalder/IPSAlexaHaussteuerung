@@ -44,3 +44,7 @@ Die Diagnose weist den letzten rohen und akzeptierten Logger-Zeitstempel, Dateis
 ## Build 11 – KNX-Filterdiagnose und Schutz vorhandener Rückmeldungen
 
 Der zuletzt nichtleere Logger-Leselauf weist die Anzahl akzeptierter und abgelehnter Zeilen getrennt aus, inklusive fehlender oder ungültiger GA, ungültiger Zeitstempel und Adressen außerhalb des Filters. Nur begrenzte Adress-/Formatzähler, keine fremden Telegrammwerte. Gültige dreistufige Gruppenadressen werden von Leerzeichen und führenden Nullen bereinigt; andere Darstellungen werden nicht geraten. Eine bereits getrennt zugewiesene Statusvariable wird nicht durch einen bloßen Namensvorschlag ersetzt; manuelle Zuordnung in EDIT bleibt möglich.
+
+## Build 12 – Traffic Logger Zeilenlimit
+
+KNXDeviceTools Traffic Logger schreibt bei erreichtem `MaxLinesPerFile` Systemzeilen mit `type: system` und `event: max_lines_reached`. Diese zählen weder als Telegramm noch als fehlende GA. Die Hausdiagnose erkennt den Stopp anhand der Systemmeldung, zeigt das konfigurierte Limit und markiert die Datenlücke. Der Zustand bleibt über leere Leseläufe erhalten und endet bei einem neuen Logdateinamen oder dem nächsten gültigen Telegramm (auch außerhalb des Lichtfilters). Andere Systemmeldungen werden getrennt und ohne beliebige Nutzdaten gezählt. Der Logger wird nicht automatisch umkonfiguriert oder rotiert. Das Limit im KNX Traffic Logger passend zum tatsächlichen Tagesverkehr und Speicherplatz einstellen; ggf. die Rotation im Logger manuell auslösen. Fehlende Telegramme können nicht rekonstruiert werden.
