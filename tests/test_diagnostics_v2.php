@@ -155,7 +155,12 @@ class IPSModule {
     public function UnregisterMessage(int $id,int $message):void{$this->messages[$id]=array_values(array_diff($this->messages[$id]??[],[$message]));}
     public function ReadAttributeString(string $name):string{return $this->attributes[$name]??'';}
     public function WriteAttributeString(string $name,string $value):void{$this->attributes[$name]=$value;}
-    public function ReadPropertyBoolean(string $name):bool{return true;}
+    public array $properties=[],$values=[];
+    public function ReadPropertyBoolean(string $name):bool{return (bool)($this->properties[$name]??true);}
+    public function ReadPropertyString(string $name):string{return (string)($this->properties[$name]??'');}
+    public function ReadPropertyInteger(string $name):int{return (int)($this->properties[$name]??20);}
+    public function GetValue(string $name):mixed{return $this->values[$name]??'';}
+    public function SetValue(string $name,mixed $value):void{$this->values[$name]=$value;}
     public function SetBuffer(string $name,string $value):void{$this->buffers[$name]=$value;}
     public function GetBuffer(string $name):string{return $this->buffers[$name]??'';}
     public function SendDebug(string $message,string $data,int $format):void{}
@@ -290,3 +295,63 @@ ensure(!isset($evidence[1]['observation'])&&$evidence[2]['observation']['ga']===
 $excluded=IAHHomeDiagnosticsCore::bindingEvidence($candidates,$protocols,$events,[],static fn()=>['available'=>true,'value'=>false,'updated'=>0]);
 ensure($excluded[0]['observation']['lastValueTelegram']===null&&!$excluded[0]['observation']['initialized'],'no out-of-scope evidence or initialized default');
 echo "Build 14 passive status proposal evidence passed.\n";
+
+// Build 17: saved room selection and additional name-associated KNX evidence.
+$items=[
+    ['room'=>'bad','roomLabel'=>'Bad','title'=>'Bad Deckenlicht','ref'=>'bath','ids'=>['status'=>11,'command'=>12]],
+    ['room'=>'office','roomLabel'=>'Büro','title'=>'Büro Licht','ref'=>'off','ids'=>['status'=>13]],
+    ['room'=>'guest','roomLabel'=>'Bad Gäste','title'=>'Bad Gäste Licht','ref'=>'guest','ids'=>['status'=>14]]
+];
+$protocols=[['id'=>11,'ga'=>['1/4/43']],['id'=>13,'ga'=>['1/4/44']]];
+$inventory=[
+    'addresses'=>['1/6/20','1/6/21','1/6/22','1/6/23','1/4/44','1/7/8'],
+    'ets'=>['addresses'=>['1/6/20','1/6/21','1/6/22','1/6/23','1/4/44'],
+        'names'=>['1/6/20'=>'Bad Deckenlicht schalten alle','1/6/21'=>'EG Büro Licht','1/6/22'=>'Bad Gäste Licht','1/6/23'=>'Badezimmer Licht','1/4/44'=>'Bad Licht','1/6/99'=>'Bad außer Scope']],
+    'candidates'=>[['name'=>'OG Bad Deckenlicht BWM sperren','ga'=>['1/7/8']],['name'=>'OG Büro Licht','ga'=>['1/6/21']]]
+];
+$extra=IAHHomeDiagnosticsCore::roomKnxCandidates('bad',$items,$inventory,$protocols);
+ensure(array_column($extra,'ga')===['1/6/20','1/7/8'],'room prefix, floor, scope, mapped room exclusion and longest room match');
+$ambiguous=$items;$ambiguous[]=['room'=>'bad2','roomLabel'=>'EG Bad','ids'=>[]];
+ensure(IAHHomeDiagnosticsCore::roomKnxCandidates('bad',$ambiguous,$inventory,$protocols)===[],'ambiguous room name is not used to infer GAs');
+$conflict=$inventory;$conflict['candidates'][]=['name'=>'Büro Licht','ga'=>['1/6/20']];
+ensure(array_column(IAHHomeDiagnosticsCore::roomKnxCandidates('bad',$items,$conflict,$protocols),'ga')===['1/7/8'],'conflicting named owners excluded');
+
+$dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));
+try {
+    $module=new IPSHomeDiagnostics();
+    ensure(str_contains($module->ExportSelectedRoom(),'Raum auswählen'),'missing selection handled without calling typed export');
+    $module->properties['ReportRoom']='bad';
+    $module->properties['Active']=false;
+    ensure(str_contains($module->ExportSelectedRoom(),'deaktiviert'),'disabled diagnosis is not reported as export success');
+    $module->properties['Active']=true;
+    ensure(str_contains($module->ExportSelectedRoom(),'Diagnose aktualisieren'),'stale report handled');
+    $now=time();
+    $report=['items'=>$items,'protocols'=>['instances'=>$protocols],'discovery'=>$inventory,'catalogId'=>1,'catalogHash'=>'fixture','at'=>$now];
+    $module->values['Report']=IAHLightingCatalog::json($report);
+    $journal=new IAHDiagnosticJournal($module->InstanceID);
+    $journal->append([
+        ['kind'=>'knx','time'=>$now-5,'ga'=>'1/4/43','payload'=>'80'],
+        ['kind'=>'knx','time'=>$now-4,'ga'=>'1/7/8','payload'=>'80'],
+        ['kind'=>'knx','time'=>$now-3,'ga'=>'1/6/20','payload'=>'80'],
+        ['kind'=>'knx','time'=>$now-2,'ga'=>'1/6/21','payload'=>'80'],
+        ['kind'=>'variable','time'=>$now-1,'id'=>11,'value'=>false]
+    ]);
+    ensure($module->ExportSelectedRoom()==='Raumdiagnose JSON Export aktualisiert.','saved selection exports room');
+    $export=json_decode($module->values['RoomReport'],true,512,JSON_THROW_ON_ERROR);
+    ensure($export['room']==='bad'&&$export['deviceActions']===0&&count($export['items'])===1,'selected catalog room exported passively');
+    ensure(array_column($export['supplementaryKnxAddresses'],'ga')===['1/6/20','1/7/8'],'supplementary addresses disclosed separately');
+    $knx=array_values(array_filter($export['events'],static fn($e)=>$e['kind']==='knx'));
+    ensure(array_column($knx,'ga')===['1/4/43','1/7/8','1/6/20'],'export includes additional already retained control events, excludes unrelated GAs');
+    $form=json_decode($module->GetConfigurationForm(),true,512,JSON_THROW_ON_ERROR);
+    $buttons=array_column($form['actions'],'onClick','caption');
+    ensure($buttons['JSON für ausgewählten Raum erzeugen']==='echo IHD_ExportSelectedRoom($id);','form action has no undefined property variable');
+    $module->properties['ReportRoom']='unknown';
+    ensure(str_contains($module->ExportSelectedRoom(),'nicht im aktuellen Diagnosebericht'),'invalid room handled');
+} finally {
+    if(is_dir($dir)) {
+        $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+        foreach($it as $file) $file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());
+        rmdir($dir);
+    }
+}
+echo "Build 17 saved room export and scoped supplemental KNX evidence passed.\n";
