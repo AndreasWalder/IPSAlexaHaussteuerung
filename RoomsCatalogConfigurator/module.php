@@ -11,6 +11,7 @@ require_once __DIR__ . '/libs/KnxGroupAddressDiscovery.php';
 require_once __DIR__ . '/../IPSAlexaHaussteuerung/src/SymconScriptSource.php';
 require_once __DIR__ . '/libs/ModuleDataSources.php';
 require_once __DIR__ . '/libs/DataSourceEditor.php';
+require_once __DIR__ . '/libs/MarkedDeletion.php';
 require_once __DIR__ . '/libs/DataSourceEditorTrait.php';
 require_once __DIR__ . '/libs/SystemTreeDiscovery.php';
 require_once __DIR__ . '/libs/SystemTreeEditorTrait.php';
@@ -759,7 +760,10 @@ class RoomsCatalogConfigurator extends IPSModule
     private function bulkSelectionSummary(array $rows): string
     {
         $selected = array_values(array_filter($rows,static fn($row): bool=>is_array($row) && !empty($row['selected'])));
-        if ($selected === []) return 'Keine Geraete markiert. Zuerst in der Tabelle markieren oder die Auswahlbuttons benutzen.';
+        $sourceSelection=json_decode($this->ReadAttributeString('OverviewSourceSelections'),true)?:[];
+        $sourceCount=count(array_filter($sourceSelection));
+        $extra=$sourceCount>0?' '.$sourceCount.' Datenquellen-Eintraege fuer Loeschen markiert (nicht fuer die Geraete-Sammelbearbeitung).':'';
+        if ($selected === []) return ($sourceCount>0?'Keine normalen Geraete markiert.':'Keine Geraete markiert. Zuerst in der Tabelle markieren oder die Auswahlbuttons benutzen.').$extra;
         $common = [];
         foreach (['roomKey'=>'Raum','domain'=>'Bereich','group'=>'Gruppe','aiType'=>'Geraetetyp',
             'kiEnabled'=>'Mit KI','kiReadOnly'=>'Nur abfragen'] as $field=>$label) {
@@ -769,7 +773,7 @@ class RoomsCatalogConfigurator extends IPSModule
             if (count($values)===1 && (string)$values[0]!=='') $common[] = $label . '=' . $values[0];
         }
         return count($selected) . ' Geraete markiert (auch ausserhalb des sichtbaren Filters moeglich). '
-            . ($common!==[] ? 'Gemeinsam: ' . implode(', ',$common) . '.' : 'Gemischte Eigenschaften.');
+            . ($common!==[] ? 'Gemeinsam: ' . implode(', ',$common) . '.' : 'Gemischte Eigenschaften.').$extra;
     }
 
     public function SetBulkOption(string $field,string $value): void
@@ -4907,52 +4911,61 @@ class RoomsCatalogConfigurator extends IPSModule
     }
 
     /**
-     * Löscht alle markierten Zeilen aus RuntimeEntries.
+     * Löscht markierte Geräte und Datenquellen gezielt im EDIT-Katalog.
      */
     public function DeleteSelectedEntries(): void
     {
-        $editScriptId = $this->ReadPropertyInteger('RoomsCatalogEditScriptID');
-        if ($editScriptId <= 0 || !IPS_ScriptExists($editScriptId)) {
-            $this->logDebug('DeleteSelectedEntries: RoomsCatalogEditScriptID ungültig: ' . $editScriptId);
-            return;
-        }
-
-        $entries = $this->getRuntimeEntries();
-        if ($entries === []) {
-            $this->logDebug('DeleteSelectedEntries: keine Entries vorhanden');
-            return;
-        }
-
-        $remaining = [];
-        $deleted   = 0;
-
-        foreach ($entries as $row) {
-            if (!is_array($row)) {
-                continue;
+        try {
+            $editId=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');
+            $prodId=$this->ReadPropertyInteger('RoomsCatalogScriptID');
+            if($editId<=0||$prodId<=0||$editId===$prodId||!IPS_ScriptExists($editId)||!IPS_ScriptExists($prodId))
+                throw new RuntimeException('EDIT und PROD muessen verschiedene gueltige Skripte sein.');
+            $originalEdit=(string)IPS_GetScriptContent($editId);
+            $originalProd=(string)IPS_GetScriptContent($prodId);
+            // Reject stale marks rather than deleting an entry changed by a parallel editor.
+            if($this->ReadAttributeString('RuntimeEditHash')!==hash('sha256',$originalEdit)){
+                $this->WriteAttributeString('OverviewSourceSelections','{}');
+                $this->reloadAllFromCatalog();
+                $this->RefreshVisibleLists();
+                throw new RuntimeException('EDIT wurde geaendert. Auswahl neu markieren.');
             }
-            if (!empty($row['selected'])) {
-                $deleted++;
-                continue;
+            $catalog=IAHVoiceRuleLiteralReader::read($originalEdit);
+            if(!is_array($catalog)||!RCCDeviceTechnicalAudit::isLiteralArraySource($originalEdit))
+                throw new RuntimeException('EDIT ist kein statischer Array-Katalog. Keine Aenderung.');
+            $devices=array_values(array_filter($this->getRuntimeEntries(),
+                static fn($row):bool=>is_array($row)&&!empty($row['selected'])));
+            $sourceMarks=json_decode($this->ReadAttributeString('OverviewSourceSelections'),true)?:[];
+            $sources=array_values(array_filter($this->overviewSourceRows($catalog),
+                static fn($row):bool=>!empty($row['selected'])));
+            if(count(array_filter($sourceMarks))!==count($sources))
+                throw new RuntimeException('Datenquellen-Markierung veraltet. Bitte Auswahl aufheben und neu markieren.');
+            if($devices===[]&&$sources===[]){
+                echo 'Keine Eintraege markiert. Bitte in der Spalte Markiert auswaehlen.';
+                return;
             }
-            $remaining[] = $row;
+            $result=RCCMarkedDeletion::apply($catalog,$devices,$sources);
+            $next=$result['catalog'];
+            // Also permitted to delete the final device: the empty room and metadata stay intact.
+            $encoded=$this->encodeVerifiedStaticCatalog($next);
+            $backup=$this->replaceEditWithVerifiedSnapshot(
+                $editId,$prodId,$originalEdit,$originalProd,$encoded,$next,'DeleteMarked');
+            $message=$result['devices'].' Geraete und '.$result['sources'].' Datenquellen-Eintraege aus EDIT entfernt. '
+                .'PROD und IP-Symcon-Geraete unveraendert. Backup #'.$backup.'.';
+            try {
+                $this->WriteAttributeString('OverviewSourceSelections','{}');
+                foreach(['BulkPreview','AutoRepairPreview','PartialProdPublishPreview','SinglePositionProdPreview'] as $attr)
+                    $this->WriteAttributeString($attr,'{}');
+                $this->reloadAllFromCatalog();
+                $this->RefreshVisibleLists();
+            } catch(Throwable $refreshError) {
+                $this->logDebug('DeleteSelectedEntries refresh: '.$refreshError->getMessage());
+                $message.=' EDIT wurde gespeichert. Bitte Konfigurator neu laden: '.$refreshError->getMessage();
+            }
+            echo $message;
+        } catch(Throwable $error) {
+            $this->logDebug('DeleteSelectedEntries: '.$error->getMessage());
+            echo 'LOESCHEN ABGEBROCHEN: '.$error->getMessage();
         }
-
-        if ($deleted === 0) {
-            $this->logDebug('DeleteSelectedEntries: keine markierten Zeilen gefunden');
-            return;
-        }
-
-        $this->WriteAttributeString('RuntimeEntries', json_encode($remaining));
-
-        $existingEdit = $this->loadRoomsCatalog($editScriptId, 'EDIT');
-        $newCatalog   = $this->rebuildRoomsCatalogFromEntries($remaining, $existingEdit);
-        $php          = "<?php\nreturn " . var_export($newCatalog, true) . ";\n";
-        IPS_SetScriptContent($editScriptId, $php);
-
-        $this->logDebug('DeleteSelectedEntries: gelöschte Zeilen=' . $deleted);
-
-        $this->reloadAllFromCatalog();
-        $this->RefreshVisibleLists();
     }
 
 
@@ -6408,7 +6421,7 @@ class RoomsCatalogConfigurator extends IPSModule
                                 [
                                     'type'    => 'Button',
                                     'caption' => 'MARKIERTE LÖSCHEN',
-                                    'confirm' => 'Markierte Eintraege im EDIT-Katalog wirklich loeschen?',
+                                    'confirm' => 'Alle markierten Geraete und Datenquellen (auch gefilterte) wirklich aus EDIT entfernen? PROD und IP-Symcon-Objekte bleiben unveraendert.',
                                     'onClick' => 'RCC_DeleteSelectedEntries($id);'
                                 ],
                                 [
@@ -7559,6 +7572,14 @@ class RoomsCatalogConfigurator extends IPSModule
             $row['editable']=!$removed;
             $row['rowColor']=$removed?'#FFCCCC':($new?'#DDFFDD':'#FFF1C4');
             $rows[]=$this->decorateIpsIds($row);
+        }
+        // Show removed singleton provider rows in the pending list too (USV has its own existing diff).
+        foreach(RCCDataSourceEditor::sourceRows($prodCatalog) as $row){
+            $sourceKey=(string)($row['sourceKey']??'');
+            if($sourceKey===''||isset($editCatalog['dataSources'][$sourceKey]))continue;
+            if(!in_array($prodCatalog['dataSources'][$sourceKey]['provider']??'',['HuaweiPV','ObjectTreeIrrigation'],true))continue;
+            $row['changeKind']='Entfernt';$row['changeDetails']='Datenquelle aus EDIT entfernt';
+            $row['editable']=false;$row['rowColor']='#FFCCCC';$rows[]=$row;
         }
         return array_merge($rows,RCCHouseholdCatalog::pendingRows($editCatalog,$prodCatalog),RCCWeatherStationCatalog::pendingRows($editCatalog,$prodCatalog),RCCXSenseCatalog::pendingRows($editCatalog,$prodCatalog),RCCDataSourceEditor::pendingUpsRows($editCatalog,$prodCatalog));
     }
