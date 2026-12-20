@@ -228,6 +228,54 @@ final class IAHHomeDiagnosticsCore
         return ['coverage'=>$root?'ets_xml':'invalid_xml','addresses'=>array_keys($addresses),'missing'=>array_values($missing),'names'=>$names];
     }
 
+    /** Include already recorded, name-associated KNX addresses in a room export.
+     * These are search candidates, not verified bindings; never expand the logger scope. */
+    public static function roomKnxCandidates(string $room,array $items,array $inventory,array $protocols): array
+    {
+        $normalize=static function(string $name):string {
+            $name=trim((string)preg_replace('/[^\p{L}\p{N}]+/u',' ',mb_strtolower($name,'UTF-8')));
+            return (string)preg_replace('/^(?:eg|erdgeschoss|og|obergeschoss|kg|ug|keller|dg|dachgeschoss) +/u','',$name);
+        };
+        $labels=[];$idRooms=[];
+        foreach($items as $item) {
+            $key=(string)($item['room']??'');
+            $label=$normalize((string)($item['roomLabel']??$key));
+            if($key!==''&&$label!=='') $labels[$label][$key]=true;
+            foreach($item['ids']??[] as $id) if($id>0) $idRooms[$id][$key]=true;
+        }
+        $owner=static function(string $name)use($normalize,$labels):?string {
+            $name=$normalize($name);$best='';$keys=[];
+            foreach($labels as $label=>$rooms) {
+                if($name!==$label&&!str_starts_with($name,$label.' ')) continue;
+                if(strlen($label)>strlen($best)) {$best=$label;$keys=$rooms;}
+            }
+            return count($keys)===1?(string)array_key_first($keys):null;
+        };
+        // Do not infer a new association for GAs known to belong to any catalog room.
+        $mapped=[];
+        foreach($protocols as $p) if(isset($idRooms[$p['id']??0]))
+            foreach($p['ga']??[] as $ga) $mapped[$ga]=true;
+        $scope=array_fill_keys(array_merge($inventory['addresses']??[],$inventory['ets']['addresses']??[]),true);
+        $names=[];
+        foreach($inventory['ets']['names']??[] as $ga=>$name)
+            if(is_string($name)&&$name!=='') $names[$ga][]=['source'=>'ets','name'=>$name];
+        foreach($inventory['candidates']??[] as $candidate)
+            foreach($candidate['ga']??[] as $ga)
+                if(!empty($candidate['name'])) $names[$ga][]=['source'=>'symcon','name'=>$candidate['name']];
+        $out=[];
+        foreach($names as $ga=>$entries) {
+            if(!isset($scope[$ga])||isset($mapped[$ga])||self::canonicalGA($ga)!==$ga) continue;
+            $matches=[];$conflicting=false;
+            foreach($entries as $entry) {
+                $key=$owner((string)$entry['name']);
+                if($key===$room) $matches[]=$entry;
+                elseif($key!==null) $conflicting=true;
+            }
+            if($matches&&!$conflicting) $out[]=['ga'=>$ga,'matches'=>$matches,'classification'=>'name_candidate'];
+        }
+        return $out;
+    }
+
     /** Report configured emulation separately from physical telegram evidence. */
     public static function feedback(array $items,array $protocols,array $events): array
     {
