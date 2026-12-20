@@ -75,7 +75,7 @@ final class IAHHomeDiagnosticsCore
      * A recent telegram or matching name is not proof of the physical association. */
     public static function bindingEvidence(array $proposals,array $protocols,array $sample,array $scope,callable $read): array
     {
-        $byId=array_column($protocols,'','id');
+        $byId=array_column($protocols,null,'id');
         $inScope=array_fill_keys($scope,true);$latest=[];
         foreach($sample as $e) {
             if(($e['kind']??'')!=='knx'||!in_array($e['apci']??null,['write','response'],true)||!isset($e['ga'],$e['time'])) continue;
