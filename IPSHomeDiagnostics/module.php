@@ -308,6 +308,20 @@ class IPSHomeDiagnostics extends IPSModule
         };
     }
 
+    /** The console button uses the saved property, not a transient form variable. */
+    public function ExportSelectedRoom(): string
+    {
+        $room=trim($this->ReadPropertyString('ReportRoom'));
+        if($room==='') return 'Bitte einen Raum auswählen, übernehmen und neu öffnen.';
+        if(!$this->ReadPropertyBoolean('Active')) return 'Diagnose ist deaktiviert.';
+        try {
+            $this->ExportRoom($room);
+            return 'Raumdiagnose JSON Export aktualisiert.';
+        } catch(RuntimeException $e) {
+            return $e->getMessage();
+        }
+    }
+
     /** Explicit room export reads the retained journal before imposing the event cap. */
     public function ExportRoom(string $room): string
     {
@@ -320,7 +334,9 @@ class IPSHomeDiagnostics extends IPSModule
         $ids=[];foreach($items as $item) foreach($item['ids'] as $id) if($id>0) $ids[$id]=$id;
         $protocols=array_values(array_filter($report['protocols']['instances']??[],static fn($p)=>isset($ids[$p['id']])));
         $ga=[];foreach($protocols as $p) foreach($p['ga']??[] as $address) $ga[$address]=$address;
+        $supplementary=IAHHomeDiagnosticsCore::roomKnxCandidates($room,$report['items']??[],$report['discovery']??[],$report['protocols']['instances']??[]);
         $ga=array_values($ga);$ids=array_values($ids);
+        $ga=array_values(array_unique(array_merge($ga,array_column($supplementary,'ga'))));
         $filter=self::eventFilter($ids,$ga);
         $journal=new IAHDiagnosticJournal($this->InstanceID);
         $now=time();
@@ -337,7 +353,7 @@ class IPSHomeDiagnostics extends IPSModule
         foreach($ga as $address) $keys['knx:'.$address]=true;
         $data=['schema'=>2,'mode'=>'passive','catalogId'=>$report['catalogId'],'catalogHash'=>$report['catalogHash'],'at'=>time(),
             'room'=>$room,'roomLabel'=>$items[0]['roomLabel']??$room,'deviceActions'=>0,'items'=>$items,'findings'=>$findings,
-            'protocols'=>$protocols,'feedback'=>array_intersect_key($report['feedback']??[],$refs),
+            'protocols'=>$protocols,'supplementaryKnxAddresses'=>$supplementary,'feedback'=>array_intersect_key($report['feedback']??[],$refs),
             'multipleTriggers'=>array_values(array_filter($report['multipleTriggers']??[],static fn($t)=>in_array($t['id'],$ids,true))),
             'lightingBindings'=>array_values(array_filter($report['lightingBindings']??[],static fn($p)=>isset($refs[$p['ref']]))),
             'bindingConflicts'=>array_values(array_filter($report['bindingConflicts']??[],static fn($p)=>isset($refs[$p['ref']]))),
@@ -347,7 +363,7 @@ class IPSHomeDiagnostics extends IPSModule
             'variableObservationHousewide'=>array_diff_key($report['variableObservation']??[],['metadataAheadIds'=>true]),
             'periodicTelegramPatterns'=>IAHHomeDiagnosticsCore::recurringTelegrams($samples['knx']),'events'=>$events,'analysisSampleCounts'=>array_map('count',$samples),'exportSampleCounts'=>array_count_values(array_column($events,'kind')),
             'statistics'=>IAHDiagnosticJournal::statistics($aggregate['state']??[],time(),$keys),
-            'coverage'=>['eventExportLimit'=>1000,'eventSourceLimits'=>['knx'=>450,'variable'=>450,'trace'=>100],'filter'=>'catalog_room_ids_and_ga','note'=>'Nur zugeordnete Variablen/Gruppenadressen; gemeinsam genutzte Adressen können mehreren Räumen gehören. Nicht zugeordnete Adressen fehlen.']];
+            'coverage'=>['eventExportLimit'=>1000,'eventSourceLimits'=>['knx'=>450,'variable'=>450,'trace'=>100],'filter'=>'catalog_room_ids_ga_and_name_candidates','note'=>'Katalogvariablen und zugeordnete KNX-Adressen plus bereits erfasste KNX-Namenskandidaten. Namenskandidaten sind keine bestätigten Zuordnungen; weitere Adressen können fehlen. Gemeinsam genutzte Adressen können mehreren Räumen gehören.']];
         $json=IAHLightingCatalog::json($data);$this->SetValue('RoomReport',$json);
         return $json;
     }
@@ -432,7 +448,7 @@ class IPSHomeDiagnostics extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); echo "Diagnose abgeschlossen. Neu laden.";'],
             ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); echo "Passive Registrierung erneuert. Neu laden.";'],
-            ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'if ($ReportRoom !== "") { IHD_ExportRoom($id, $ReportRoom); echo "Raumdiagnose JSON Export aktualisiert."; } else { echo "Bitte einen Raum auswählen."; }'],
+            ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'echo IHD_ExportSelectedRoom($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'KNX: '.($report['coverage']['knx']??'unbekannt').' | Trace: '.($report['coverage']['trace']??'unbekannt').' | ETS: '.($report['discovery']['ets']['coverage']??'unbekannt')],
             ['type'=>'Label','caption'=>'KNX-Quellenprüfung: '.$knxStatus.' | Letztes Telegramm: '.(!empty($knxHealth['lastSampleAt'])?date('d.m. H:i:s',(int)$knxHealth['lastSampleAt']):'keines').' | Dateistand: '.(!empty($knxHealth['fileMtime'])?date('d.m. H:i:s',(int)$knxHealth['fileMtime']):'unbekannt').' | Restbytes: '.($knxHealth['pendingBytes']??0)],
