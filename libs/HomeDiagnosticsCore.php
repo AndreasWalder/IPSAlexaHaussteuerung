@@ -43,8 +43,16 @@ final class IAHHomeDiagnosticsCore
                     if (!preg_match('/^(?:Group)?Address[0-9]*$/i',(string)$key) || !is_string($value)) continue;
                     if (preg_match('/^\d{1,2}\/\d\/\d{1,3}$/D',$value)) {$data['ga'][]=$value;$addresses[$value]=true;}
                 }
-                if (isset($cfg['Address1'],$cfg['Address2'],$cfg['Address3']) && is_int($cfg['Address1']) && is_int($cfg['Address2']) && is_int($cfg['Address3'])) {
-                    $ga=$cfg['Address1'].'/'.$cfg['Address2'].'/'.$cfg['Address3'];
+                foreach($cfg as $key=>$v) {
+                    if(!preg_match('/^(.*Address)1$/D',(string)$key,$m)) continue;
+                    $parts=[];
+                    foreach([1,2,3] as $n) {
+                        $x=$cfg[$m[1].$n]??null;
+                        if(!is_int($x)&&!(is_string($x)&&ctype_digit($x))) {$parts=[];break;}
+                        $parts[]=(int)$x;
+                    }
+                    if(count($parts)!==3||$parts===[0,0,0]) continue;
+                    $ga=implode('/',$parts);
                     $data['ga'][]=$ga;$addresses[$ga]=true;
                 }
                 foreach (['CapabilityRead','CapabilityReceive','CapabilityTransmit','CapabilityWrite'] as $cap)
@@ -107,6 +115,46 @@ final class IAHHomeDiagnosticsCore
             if($children) $out[]=['instance'=>$instanceId,'name'=>IPS_GetName($instanceId),'module'=>$module,'ga'=>$ga,'unmappedVariables'=>$children];
         }
         return ['candidates'=>array_slice($out,0,300),'addresses'=>array_keys($addresses),'truncated'=>count($out)>300];
+    }
+
+    public static function ets(int $catalogId,int $mainGroup,array $configured): array
+    {
+        if($mainGroup<0) return ['coverage'=>'disabled','addresses'=>[],'missing'=>[]];
+        if(!class_exists(XMLReader::class)) return ['coverage'=>'xmlreader_unavailable','addresses'=>[],'missing'=>[]];
+        $owners=[];
+        foreach(IPS_GetInstanceListByModuleID('{0AD6D448-0E89-4F15-AC66-2B6698E5AA60}') as $instance)
+            if((int)IPS_GetProperty($instance,'RoomsCatalogScriptID')===$catalogId) $owners[]=$instance;
+        if(count($owners)!==1) return ['coverage'=>'catalog_configurator_ambiguous','addresses'=>[],'missing'=>[]];
+        $xml='';
+        try {
+            $encoded=(string)IPS_GetProperty($owners[0],'KnxGroupAddressExportFile');
+            if(strlen($encoded)>14*1024*1024) return ['coverage'=>'export_too_large','addresses'=>[],'missing'=>[]];
+            if($encoded!=='') $xml=base64_decode($encoded,true);
+            else {
+                $path=(string)IPS_GetProperty($owners[0],'KnxGroupAddressExportPath');
+                if($path!==''&&is_file($path)&&is_readable($path)&&filesize($path)<=10*1024*1024) $xml=file_get_contents($path);
+            }
+        } catch(Throwable $e) {return ['coverage'=>'export_unavailable','addresses'=>[],'missing'=>[]];}
+        if(!is_string($xml)||$xml===''||strlen($xml)>10*1024*1024||stripos($xml,'<!DOCTYPE')!==false)
+            return ['coverage'=>'no_supported_ets_export','addresses'=>[],'missing'=>[]];
+        $reader=new XMLReader();$addresses=[];$missing=[];$root=false;
+        try {
+            if(!@$reader->XML($xml,null,LIBXML_NONET|LIBXML_NOBLANKS)) throw new RuntimeException('XML');
+            while(@$reader->read()) {
+                if($reader->nodeType!==XMLReader::ELEMENT) continue;
+                if(!$root) {
+                    if($reader->localName!=='GroupAddress-Export'||!str_contains($reader->namespaceURI,'knx.org/xml/ga-export/')) throw new RuntimeException('XML root');
+                    $root=true;
+                }
+                if($reader->localName!=='GroupAddress') continue;
+                $ga=(string)$reader->getAttribute('Address');
+                if(!preg_match('/^(\d{1,2})\/(\d)\/(\d{1,3})$/D',$ga,$m)||(int)$m[1]!==$mainGroup||(int)$m[2]>7||(int)$m[3]>255) continue;
+                $addresses[$ga]=true;
+                if(!in_array($ga,$configured,true)) $missing[$ga]=['ga'=>$ga,'name'=>mb_substr((string)$reader->getAttribute('Name'),0,100),'dpt'=>mb_substr((string)$reader->getAttribute('DPTs'),0,40)];
+            }
+        } catch(Throwable $e) {return ['coverage'=>'invalid_xml','addresses'=>[],'missing'=>[]];}
+        finally {$reader->close();}
+        return ['coverage'=>$root?'ets_xml':'invalid_xml','addresses'=>array_keys($addresses),'missing'=>array_values($missing)];
     }
 
     /** Compare observed variable changes only; a variable update is not a physical command. */

@@ -10,6 +10,25 @@ final class IAHAdaptiveLightingCore
         return (int)$m[1]*60+(int)$m[2];
     }
 
+    public static function power(array $row,array $status): ?bool
+    {
+        if (!($status['available']??false)) return null;
+        $value=$status['value'];
+        $mapping=$row['stateMapping']??[];
+        if (array_key_exists('on',$mapping)&&array_key_exists('off',$mapping)) {
+            if ($value===$mapping['on']) return true;
+            if ($value===$mapping['off']) return false;
+            if (!is_bool($value)&&is_numeric($value)) {
+                if (is_numeric($mapping['on'])&&(float)$value===(float)$mapping['on']) return true;
+                if (is_numeric($mapping['off'])&&(float)$value===(float)$mapping['off']) return false;
+            }
+            if ($row['group']!=='dimmers') return null;
+        }
+        if (is_bool($value)) return $value;
+        if ($row['group']==='dimmers'&&is_numeric($value)&&(float)$value>=0) return (float)$value>0;
+        return null;
+    }
+
     public static function evaluate(array $rows, callable $read, int $now, array $previous): array
     {
         $items=[]; $next=[];
@@ -28,6 +47,7 @@ final class IAHAdaptiveLightingCore
             $luxSensor=$rows[$luxRef]??null;
             $lux=$luxSensor && $luxSensor['kind']==='lux' ? $read((int)$luxSensor['ids']['lux']) : ['available'=>false];
             $status=$read((int)($row['ids']['status']??0));
+            $power=self::power($row,$status);
             $hold=max(5,min(3600,(int)($r['holdSeconds']??120)));
             $last=(int)($previous[$ref]['lastMotion']??0);
             if (($motion['available']??false) && $motion['value']===true) $last=$now;
@@ -43,18 +63,18 @@ final class IAHAdaptiveLightingCore
             elseif ($period==='unknown') {$reason='Ungueltige Zeitgrenzen';}
             elseif (!$allowed) {$action='blocked';$reason='Zeitprofil sperrt Automatik';}
             elseif (!($motion['available']??false) || !is_bool($motion['value'])) {$reason='Keine eindeutige Bewegungsrueckmeldung';}
-            elseif (!($status['available']??false)) {$reason='Kein lesbarer Lichtstatus';}
+            elseif ($power===null) {$reason='Kein eindeutig interpretierbarer Lichtstatus';}
             elseif (!empty($r['luxLimit']) && (!($lux['available']??false) || !is_numeric($lux['value']))) {$reason='Luxgrenze ohne lesbaren Sensor';}
             elseif (!empty($r['luxLimit']) && $lux['value']>(float)$r['luxLimit']) {$action='blocked';$reason='Ausreichend Tageslicht';}
             elseif ($motion['value'] || ($last>0 && $now-$last<$hold)) {
-                $action=($status['value']===true || $status['value']>0)?'keep':'would_on';
+                $action=$power?'keep':'would_on';
                 $reason='Bewegung/Nachlauf; nur Vorschlag, manueller Vorrang nicht nachweisbar';
             } else {
                 // A manual or legacy script activation must never be treated as ours.
                 $action='observe';$reason='Keine Bewegung; Ausschalten erst nach Nachweis einer Automatik-Sitzung';
             }
             $items[]=['ref'=>$ref,'room'=>$row['room'],'title'=>$row['title'],'period'=>$period,'proposal'=>$action,
-                'reason'=>$reason,'brightness'=>$brightness,'color'=>$color,'scene'=>$scene,'motion'=>$motion,'lux'=>$lux,'status'=>$status];
+                'reason'=>$reason,'brightness'=>$brightness,'color'=>$color,'scene'=>$scene,'power'=>$power,'motion'=>$motion,'lux'=>$lux,'status'=>$status];
         }
         return ['items'=>$items,'memory'=>$next,'deviceActions'=>0];
     }

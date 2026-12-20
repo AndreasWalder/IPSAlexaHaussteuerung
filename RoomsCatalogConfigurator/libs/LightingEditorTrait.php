@@ -73,7 +73,7 @@ trait RCCLightingEditorTrait
                 ['type'=>'Label','caption'=>'Szenennamen kommagetrennt (nur Vorschlaege); Farbe z.B. #FFAA66. Gruppen/Dimmer koennen dieselbe physische Lampe repraesentieren.']
             ]];
         } catch(Throwable $e) {
-            return ['type'=>'ExpansionPanel','caption'=>'Adaptive Lichtsteuerung','items'=>[['type'=>'Label','caption'=>$e->getMessage()]]];
+            return ['type'=>'ExpansionPanel','caption'=>'Adaptive Lichtsteuerung','expanded'=>false,'items'=>[['type'=>'Label','caption'=>$e->getMessage()]]];
         }
     }
 

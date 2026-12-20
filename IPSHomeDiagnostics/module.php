@@ -19,6 +19,8 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterAttributeString('Subscribed','[]');
         $this->RegisterAttributeString('KnxCursor','{}');
         $this->RegisterAttributeString('TraceSeen','[]');
+        $this->RegisterAttributeInteger('TraceCursor',0);
+        $this->RegisterAttributeInteger('TraceBoot',0);
         $this->RegisterAttributeString('CatalogHash','');
         $this->RegisterVariableString('Summary','Diagnose Zusammenfassung','',0);
         $this->RegisterVariableString('Report','Diagnose JSON Export','',1);
@@ -64,10 +66,19 @@ class IPSHomeDiagnostics extends IPSModule
     {
         if (!$this->ReadPropertyBoolean('UseTrace')) return ['coverage'=>'disabled','rows'=>[]];
         if (!function_exists('IPS_GetTraceIDList')||!function_exists('IPS_GetTraceList')) return ['coverage'=>'unavailable','rows'=>[]];
+        $boot=function_exists('IPS_GetKernelStartTime')?(int)IPS_GetKernelStartTime():0;
+        if ($boot!==$this->ReadAttributeInteger('TraceBoot')) {
+            $this->WriteAttributeString('TraceSeen','[]');
+            $this->WriteAttributeInteger('TraceBoot',$boot);
+        }
         $seen=array_fill_keys(json_decode($this->ReadAttributeString('TraceSeen'),true)?:[],true);
         $rows=[];$budget=60;
-        foreach (array_slice($ids,0,120) as $id) {
+        $count=count($ids);
+        $cursor=$count?($this->ReadAttributeInteger('TraceCursor')%$count):0;
+        $visit=array_merge(array_slice($ids,$cursor),array_slice($ids,0,$cursor));
+        foreach (array_slice($visit,0,120) as $id) {
             if ($budget<=0) break;
+            $cursor++;
             try {
                 foreach (array_reverse((array)IPS_GetTraceIDList($id)) as $traceId) {
                     if ($budget<=0) break;
@@ -77,16 +88,23 @@ class IPSHomeDiagnostics extends IPSModule
                     $seen[$traceId]=true;
                     foreach (array_slice((array)$list,0,30) as $entry) {
                         if (!is_array($entry)) continue;
-                        $row=['kind'=>'trace','time'=>microtime(true),'observedFor'=>$id,'traceId'=>$traceId,'timeIsObservation'=>true];
+                        $row=['kind'=>'trace','time'=>is_int($entry['TimeStamp']??null)?(float)$entry['TimeStamp']:microtime(true),'observedAt'=>microtime(true),'observedFor'=>$id,'traceId'=>$traceId,'precision'=>is_int($entry['TimeStamp']??null)?'seconds':'observation'];
                         foreach (['ObjectID','ParentID','TraceID','SenderID','TimeStamp','Timestamp','Message'] as $key)
                             if (is_int($entry[$key]??null)||is_float($entry[$key]??null)) $row[$key]=$entry[$key];
                         if (is_string($entry['Sender']??null)&&preg_match('/^[A-Za-z_]{1,32}$/D',$entry['Sender'])) $row['Sender']=$entry['Sender'];
-                        if (count($row)>5) $rows[]=$row;
+                        $safeData=[];
+                        foreach (['VariableID','ActionID','EventID','ScriptID','InstanceID','SenderID','Value','OldValue'] as $key) {
+                            $v=$entry['Data'][$key]??null;
+                            if (is_int($v)||is_float($v)||is_bool($v)) $safeData[$key]=$v;
+                        }
+                        if($safeData) $row['numericData']=$safeData;
+                        if(isset($row['ObjectID'],$row['Sender'])) $rows[]=$row;
                     }
                 }
             } catch(Throwable $e) { continue; }
         }
-        $this->WriteAttributeString('TraceSeen',IAHLightingCatalog::json(array_slice(array_keys($seen),-1000)));
+        $this->WriteAttributeString('TraceSeen',IAHLightingCatalog::json(array_slice(array_keys($seen),-3000)));
+        $this->WriteAttributeInteger('TraceCursor',$count?$cursor%$count:0);
         return ['coverage'=>'bounded_best_effort','rows'=>$rows];
     }
 
@@ -106,10 +124,11 @@ class IPSHomeDiagnostics extends IPSModule
             $inventory=json_decode($this->ReadAttributeString('Inventory'),true)?:[];
             if (($inventory['hash']??'')!==$hash||($inventory['group']??-2)!==$group||time()-(int)($inventory['at']??0)>600) {
                 $inventory=IAHHomeDiagnosticsCore::candidates($result['variables'],$group)+['hash'=>$hash,'group'=>$group,'at'=>time()];
+                $inventory['ets']=IAHHomeDiagnosticsCore::ets($id,$group,array_values(array_unique(array_merge($knx['addresses'],$inventory['addresses']??[]))));
                 $this->WriteAttributeString('Inventory',IAHLightingCatalog::json($inventory));
             }
             $mappedAddresses=$knx['addresses'];
-            $knx['addresses']=array_values(array_unique(array_merge($mappedAddresses,$inventory['addresses']??[])));
+            $knx['addresses']=array_values(array_unique(array_merge($mappedAddresses,$inventory['addresses']??[],$inventory['ets']['addresses']??[])));
             $result['discovery']=$inventory;
             $result['mappedAddresses']=$mappedAddresses;
             foreach($knx['instances'] as $protocol) if($protocol['emulated']===true)
@@ -173,6 +192,14 @@ class IPSHomeDiagnostics extends IPSModule
 
     public function GetConfigurationForm(): string
     {
+        $report=json_decode((string)$this->GetValue('Report'),true)?:[];
+        $titles=[];
+        foreach($report['items']??[] as $item) $titles[$item['ref']]=$item['title'];
+        $findings=[];
+        foreach($report['findings']??[] as $finding) $findings[]=[
+            'code'=>$finding['code']??'','device'=>$titles[$finding['ref']??'']??'',
+            'object'=>(int)($finding['id']??$finding['commandId']??0),'note'=>$finding['note']??''
+        ];
         return IAHLightingCatalog::json(['elements'=>[
             ['type'=>'Label','caption'=>'Passiv: keine KNX-Lese-/Schreibtelegramme, keine Schaltbefehle. Lokal, maximal 5 Journaldateien.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Diagnose aktivieren'],
@@ -185,6 +212,14 @@ class IPSHomeDiagnostics extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose aktualisieren','onClick'=>'IHD_Tick($id); echo "Diagnose abgeschlossen. Neu laden.";'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
+            ['type'=>'Label','caption'=>'KNX: '.($report['coverage']['knx']??'unbekannt').' | Trace: '.($report['coverage']['trace']??'unbekannt').' | ETS: '.($report['discovery']['ets']['coverage']??'unbekannt')],
+            ['type'=>'List','name'=>'FindingPreview','caption'=>'Pruefhinweise (keine bestaetigten Fehler)','rowCount'=>12,'add'=>false,'delete'=>false,
+                'columns'=>[
+                    ['name'=>'code','caption'=>'Pruefung','width'=>'220px','save'=>false],
+                    ['name'=>'device','caption'=>'Geraet','width'=>'180px','save'=>false],
+                    ['name'=>'object','caption'=>'Objekt-ID','width'=>'90px','save'=>false],
+                    ['name'=>'note','caption'=>'Hinweis','width'=>'auto','save'=>false]
+                ],'values'=>$findings],
             ['type'=>'Label','caption'=>'JSON aus der Variable Diagnose JSON Export kopieren. Enthaelt lokale Geraetenamen, IDs und gefilterte Ereignisse.']
         ]]);
     }

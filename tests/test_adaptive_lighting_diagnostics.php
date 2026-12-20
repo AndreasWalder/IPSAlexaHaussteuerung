@@ -40,4 +40,12 @@ check(IAHHomeDiagnosticsCore::telegram(['ga'=>'2/0/1','unix'=>2,'payload'=>'01']
 check(IAHHomeDiagnosticsCore::telegram(['ga'=>'1/0/1','unix'=>2,'payload'=>'01','secret'=>'x'],['1/0/1'])===['kind'=>'knx','time'=>2.0,'ga'=>'1/0/1','precision'=>'seconds','payload'=>'01'],'allowlisted telegram');
 check(IAHHomeDiagnosticsVoice::kind('Gibt es Probleme mit der Lichtsteuerung?')==='diagnostics','voice query');
 check(IAHHomeDiagnosticsVoice::kind('Schalte das Licht ein')===null,'do not intercept switch');
+$inverted=$rows[$light];$inverted['stateMapping']=['on'=>false,'off'=>true];
+check(IAHAdaptiveLightingCore::power($inverted,['available'=>true,'value'=>false])===true,'explicit inverted mapping');
+check(IAHAdaptiveLightingCore::power($rows[$light],['available'=>true,'value'=>42])===null,'unknown numeric switch cannot be guessed');
+$events=[['kind'=>'variable','time'=>$night-10,'id'=>2,'value'=>true]];
+check(IAHHomeDiagnosticsCore::correlations($rows,$events,$night)[0]['code']==='no_observed_status_update','bounded status correlation');
+$events[]=['kind'=>'variable','time'=>$night-9,'id'=>1,'value'=>true];
+check(IAHHomeDiagnosticsCore::correlations($rows,$events,$night)===[],'observed feedback not reported missing');
+
 echo "Adaptive lighting and diagnostics tests passed.\n";

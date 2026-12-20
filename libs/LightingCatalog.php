@@ -67,6 +67,7 @@ final class IAHLightingCatalog
                         $result[$ref] = ['ref'=>$ref,'entity'=>(string)(($device['entityId'] ?? '') ?: $ref),'path'=>$path,
                             'room'=>(string)$room,'roomLabel'=>(string)($r['display']??$room),'title'=>(string)($device['title'] ?? $device['name'] ?? $key),
                             'kind'=>$light?'light':($motion?'motion':'lux'),'group'=>$group,'ids'=>$ids,'rule'=>$rule,
+                            'stateMapping'=>(array)($ai['stateMapping']??[]),
                             'effective'=>array_replace((array)($catalog['global']['lighting'] ?? []),(array)($r['lighting'] ?? []),$rule)];
                     }
                 }
