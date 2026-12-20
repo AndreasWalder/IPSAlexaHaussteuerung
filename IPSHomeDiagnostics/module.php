@@ -44,28 +44,48 @@ class IPSHomeDiagnostics extends IPSModule
         }
     }
 
-    private function subscribe(array $ids): void
+    private function subscribe(array $ids): array
     {
-        $old=json_decode($this->ReadAttributeString('Subscribed'),true)?:[];
-        $ids=array_values(array_filter($ids,static fn($id)=>IPS_VariableExists($id)));
-        if (!defined('VM_UPDATE')) $ids=[];
-        if (defined('VM_UPDATE')) {
-            foreach (array_diff($old,$ids) as $id) $this->UnregisterMessage($id,VM_UPDATE);
-            foreach (array_diff($ids,$old) as $id) $this->RegisterMessage($id,VM_UPDATE);
+        $ids=array_values(array_unique(array_map('intval',array_filter($ids,static fn($id)=>IPS_VariableExists($id)))));
+        if (!defined('VM_UPDATE')) {
+            $this->WriteAttributeString('Subscribed','[]');
+            return ['expected'=>count($ids),'active'=>0,'missing'=>count($ids),'repaired'=>0,'available'=>false];
         }
+        // Persist desired sender filter first, then reconcile the actual SDK message registrations.
         $this->WriteAttributeString('Subscribed',IAHLightingCatalog::json($ids));
+        $plan=IAHHomeDiagnosticsCore::subscriptionPlan($ids,$this->GetMessageList(),VM_UPDATE);
+        foreach($plan['remove'] as $id) $this->UnregisterMessage($id,VM_UPDATE);
+        foreach($plan['add'] as $id) $this->RegisterMessage($id,VM_UPDATE);
+        $verified=IAHHomeDiagnosticsCore::subscriptionPlan($ids,$this->GetMessageList(),VM_UPDATE);
+        return ['expected'=>count($ids),'active'=>count(array_intersect($ids,$verified['active'])),
+            'missing'=>count($verified['add']),'repaired'=>count(array_diff($plan['add'],$verified['add'])),'available'=>true];
     }
 
     public function MessageSink($TimeStamp,$SenderID,$Message,$Data)
     {
-        if (!$this->ReadPropertyBoolean('Active') || !defined('VM_UPDATE') || $Message!==VM_UPDATE) return;
-        if (!in_array((int)$SenderID,json_decode($this->ReadAttributeString('Subscribed'),true)?:[],true)) return;
+        if (!$this->ReadPropertyBoolean('Active') || !defined('VM_UPDATE') || (int)$Message!==VM_UPDATE) return;
+        $id=(int)$SenderID;
+        if (!in_array($id,json_decode($this->ReadAttributeString('Subscribed'),true)?:[],true)) return;
+        $this->SetBuffer('VmLastReceived',(string)time());
+        $this->SetBuffer('VmReceived',(string)((int)$this->GetBuffer('VmReceived')+1));
         try {
-            $value=IAHLightingCatalog::value((int)$SenderID);
+            $value=IAHLightingCatalog::value($id);
             if (!($value['available']??false)) return;
-            (new IAHDiagnosticJournal($this->InstanceID))->append([['kind'=>'variable','time'=>microtime(true),'id'=>(int)$SenderID,
+            (new IAHDiagnosticJournal($this->InstanceID))->append([['kind'=>'variable','time'=>microtime(true),'id'=>$id,
                 'value'=>(is_bool($Data[0]??null)||is_int($Data[0]??null)||is_float($Data[0]??null))?$Data[0]:$value['value'],'changed'=>is_bool($Data[1]??null)?$Data[1]:null,'updated'=>$value['updated']]]);
-        } catch(Throwable $e) { $this->SendDebug('Passive observation','Journal update failed',0); }
+            $this->SetBuffer('VmLastWritten',(string)time());
+        } catch(Throwable $e) {
+            $this->SetBuffer('VmWriteErrors',(string)((int)$this->GetBuffer('VmWriteErrors')+1));
+            $this->SendDebug('Passive observation','Journal update failed',0);
+        }
+    }
+
+    /** Rebuild only this instance's passive message subscriptions. No device I/O. */
+    public function ReconnectVariableObservation(): void
+    {
+        if(!$this->ReadPropertyBoolean('Active')) return;
+        $this->subscribe([]);
+        $this->Tick();
     }
 
     private function traces(array $ids): array
@@ -126,7 +146,7 @@ class IPSHomeDiagnostics extends IPSModule
             $rows=IAHLightingCatalog::rows($catalog);
             $result=IAHHomeDiagnosticsCore::inspect($rows,[IAHLightingCatalog::class,'value']);
             // Only observe catalog-derived lighting/sensor variables.
-            $this->subscribe($result['variables']);
+            $subscription=$this->subscribe($result['variables']);
             $knx=IAHHomeDiagnosticsCore::knx($result['variables']);
             $triggers=IAHHomeDiagnosticsCore::triggers($result['variables']);
             $group=max(-1,min(31,$this->ReadPropertyInteger('KnxLightingMainGroup')));
@@ -170,6 +190,9 @@ class IPSHomeDiagnostics extends IPSModule
             $recent=IAHDiagnosticJournal::exportByKind($samples,['knx'=>220,'variable'=>220,'trace'=>60]);
             $result['analysisSampleCounts']=array_map('count',$samples);
             $result['exportSampleCounts']=array_count_values(array_column($recent,'kind'));
+            $result['variableObservation']=IAHHomeDiagnosticsCore::variableCoverage($result['items'],$samples['variable'],$now,$this->ReadPropertyInteger('Interval'),$subscription,[
+                'lastReceivedAt'=>(int)$this->GetBuffer('VmLastReceived'),'lastWrittenAt'=>(int)$this->GetBuffer('VmLastWritten'),
+                'received'=>(int)$this->GetBuffer('VmReceived'),'errors'=>(int)$this->GetBuffer('VmWriteErrors')]);
             $aggregate=json_decode($this->ReadAttributeString('AggregateState'),true)?:[];
             $scopeHash=hash('sha256',IAHLightingCatalog::json([2,$hash,$group,$knx['addresses']]));
             $state=($aggregate['hash']??'')===$scopeHash?($aggregate['state']??[]):[];
@@ -190,7 +213,8 @@ class IPSHomeDiagnostics extends IPSModule
                 }
             }
             $result['adaptiveLighting']=count($lighting)===1?$lighting[0]:null;
-            $result['findings']=array_merge($result['findings'],IAHHomeDiagnosticsCore::correlations($rows,$samples['variable'],time(),$result['items']));
+            if(!in_array($result['variableObservation']['state'],['registrations_missing','metadata_ahead_of_observations','callback_without_journal'],true))
+                $result['findings']=array_merge($result['findings'],IAHHomeDiagnosticsCore::correlations($rows,$samples['variable'],time(),$result['items']));
             $unmapped=[];
             foreach($samples['knx'] as $event) if(($event['kind']??'')==='knx'&&!in_array($event['ga'],$mappedAddresses,true)) $unmapped[$event['ga']]=true;
             $result['observedUnmappedKnxAddresses']=array_keys($unmapped);
@@ -198,7 +222,7 @@ class IPSHomeDiagnostics extends IPSModule
             $result+=['schema'=>2,'mode'=>'passive','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'deviceActions'=>0,
                 'protocols'=>$knx,'multipleTriggers'=>$triggers,'events'=>$recent,
                 'coverage'=>['knx'=>$knxData['coverage'],'knxGap'=>$knxData['gap'],'loggerActive'=>$knxData['loggerActive']??null,
-                    'trace'=>$trace['coverage'],'variableUpdates'=>defined('VM_UPDATE'),'eventExportLimit'=>500,'eventSourceLimits'=>['knx'=>220,'variable'=>220,'trace'=>60],'analysisWindowSeconds'=>3600,'traceWindowSeconds'=>15*60]];
+                    'trace'=>$trace['coverage'],'variableUpdates'=>defined('VM_UPDATE'),'variableObservation'=>$result['variableObservation']['state'],'eventExportLimit'=>500,'eventSourceLimits'=>['knx'=>220,'variable'=>220,'trace'=>60],'analysisWindowSeconds'=>3600,'traceWindowSeconds'=>15*60]];
             $this->SetValue('Report',IAHLightingCatalog::json($result));
             $this->SetValue('Summary',count($result['items']).' Katalogeintraege, '.($result['findingCounts']['review']??0).' zu prüfen, '.($result['findingCounts']['info']??0).' Informationen, '.count($recent).' Ereignisse. Keine Geraeteaktionen.');
             $this->WriteAttributeString('CatalogHash',$hash);
@@ -271,6 +295,7 @@ class IPSHomeDiagnostics extends IPSModule
             'bindingConflicts'=>array_values(array_filter($report['bindingConflicts']??[],static fn($p)=>isset($refs[$p['ref']]))),
             'groupSuggestions'=>array_values(array_filter($report['groupSuggestions']??[],static fn($p)=>isset($refs[$p['ref']]))),
             'adaptiveLighting'=>array_values(array_filter($report['adaptiveLighting']['items']??[],static fn($a)=>isset($refs[$a['ref']]))),
+            'variableObservationHousewide'=>array_diff_key($report['variableObservation']??[],['metadataAheadIds'=>true]),
             'periodicTelegramPatterns'=>IAHHomeDiagnosticsCore::recurringTelegrams($samples['knx']),'events'=>$events,'analysisSampleCounts'=>array_map('count',$samples),'exportSampleCounts'=>array_count_values(array_column($events,'kind')),
             'statistics'=>IAHDiagnosticJournal::statistics($aggregate['state']??[],time(),$keys),
             'coverage'=>['eventExportLimit'=>1000,'eventSourceLimits'=>['knx'=>450,'variable'=>450,'trace'=>100],'filter'=>'catalog_room_ids_and_ga','note'=>'Nur zugeordnete Variablen/Gruppenadressen; gemeinsam genutzte Adressen können mehreren Räumen gehören. Nicht zugeordnete Adressen fehlen.']];
@@ -325,6 +350,10 @@ class IPSHomeDiagnostics extends IPSModule
                 'events'=>implode(', ',array_column($t['events'],'event')),'note'=>$t['note']];
         }
         $stat=$report['statistics']['totals']??[];
+        $vm=$report['variableObservation']??[];$vmStatus=match($vm['state']??'') {
+            'registrations_missing'=>'Registrierungen fehlen','metadata_ahead_of_observations'=>'Live-Werte neuer als Aufzeichnung',
+            'callback_without_journal'=>'Nachrichten empfangen, Journal hinkt nach','recent_observation'=>'Aktuelle Beobachtungen',
+            'no_recent_observation'=>'Keine aktuelle Beobachtung',default=>'Noch unbekannt'};
         return IAHLightingCatalog::json(['elements'=>[
             ['type'=>'Label','caption'=>'Passiv: keine KNX-Lese-/Schreibtelegramme, keine Schaltbefehle. Lokal, maximal 5 Journaldateien.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Diagnose aktivieren'],
@@ -337,9 +366,11 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (übernehmen und neu öffnen)','options'=>$options]
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); echo "Diagnose abgeschlossen. Neu laden.";'],
+            ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); echo "Passive Registrierung erneuert. Neu laden.";'],
             ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'if ($ReportRoom !== "") { IHD_ExportRoom($id, $ReportRoom); echo "Raumdiagnose JSON Export aktualisiert."; } else { echo "Bitte einen Raum auswählen."; }'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'KNX: '.($report['coverage']['knx']??'unbekannt').' | Trace: '.($report['coverage']['trace']??'unbekannt').' | ETS: '.($report['discovery']['ets']['coverage']??'unbekannt')],
+            ['type'=>'Label','caption'=>'Variablenbeobachtung: '.$vmStatus.' | Registrierung '.($vm['subscription']['active']??0).'/'.($vm['subscription']['expected']??0).' | Letztes Journal: '.(!empty($vm['lastJournalEvent'])?date('d.m. H:i:s',(int)$vm['lastJournalEvent']):'keines').' | Neuere Metadaten: '.($vm['metadataAheadCount']??0)],
             ['type'=>'Label','caption'=>'Analyse-Stichprobe: KNX '.($report['analysisSampleCounts']['knx']??0).' | Variable '.($report['analysisSampleCounts']['variable']??0).' | Trace '.($report['analysisSampleCounts']['trace']??0).'. Getrennte Kontingente.'],
             ['type'=>'Label','caption'=>'24h (Stundenblöcke, erfasste Zeilen): KNX '.($stat['knx']??0).' | Variable '.($stat['variable']??0).' | Trace '.($stat['trace']??0).'. Keine vollständige Busstatistik.'],
             ['type'=>'List','name'=>'FindingPreview','caption'=>'Diagnosehinweise','rowCount'=>12,'add'=>false,'delete'=>false,
