@@ -191,6 +191,16 @@ class IPSHomeDiagnostics extends IPSModule
             $recent=IAHDiagnosticJournal::exportByKind($samples,['knx'=>220,'variable'=>220,'trace'=>60]);
             $result['analysisSampleCounts']=array_map('count',$samples);
             $result['exportSampleCounts']=array_count_values(array_column($recent,'kind'));
+            // Enrich only existing status proposals; no new subscriptions or bus reads.
+            $candidateIds=[];
+            foreach($result['lightingBindings'] as $binding) if(($binding['role']??'')==='status'&&($binding['variableId']??0)>0)
+                $candidateIds[]=(int)$binding['variableId'];
+            $candidateProtocols=IAHHomeDiagnosticsCore::knx(array_values(array_unique($candidateIds)));
+            $result['lightingBindings']=IAHHomeDiagnosticsCore::bindingEvidence($result['lightingBindings'],$candidateProtocols['instances'],$samples['knx'],$knx['addresses'],
+                static function(int $id,int $expectedParent):array {
+                    if(!IPS_VariableExists($id)||$expectedParent<=0||IPS_GetParent($id)!==$expectedParent) return ['available'=>false,'reason'=>'source_changed'];
+                    return IAHLightingCatalog::value($id);
+                });
             $result['knxObservation']=IAHHomeDiagnosticsCore::knxCoverage($result['items'],$knx['instances'],$samples['knx'],$knxData,$now,$this->ReadPropertyInteger('Interval'));
             $result['variableObservation']=IAHHomeDiagnosticsCore::variableCoverage($result['items'],$samples['variable'],$now,$this->ReadPropertyInteger('Interval'),$subscription,[
                 'lastReceivedAt'=>(int)$this->GetBuffer('VmLastReceived'),'lastWrittenAt'=>(int)$this->GetBuffer('VmLastWritten'),
@@ -380,6 +390,15 @@ class IPSHomeDiagnostics extends IPSModule
                 'shared_ga'=>'Gemeinsame GA','missing'=>'Fehlt',default=>'Nur Variablenwert'
             },'ga'=>implode(', ',$f['statusGA']??[]),'initialized'=>!empty($f['initialized'])?'Ja':'Nein'];
         }
+        $candidateRows=[];
+        foreach($report['lightingBindings']??[] as $candidate) {
+            if(($candidate['role']??'')!=='status'||($selected!==''&&$candidate['room']!==$selected)) continue;
+            $obs=$candidate['observation']??[];$state=$obs['state']??[];$telegram=$obs['lastValueTelegram']??null;
+            $value=($obs['initialized']??false)?(($state['value']??null)===true?'EIN':(($state['value']??null)===false?'AUS':(string)($state['value']??''))):'Nicht bestätigt';
+            $candidateRows[]=['room'=>$candidate['roomLabel']??$candidate['room'],'device'=>$candidate['title'],'object'=>$candidate['variableId'],
+                'ga'=>implode(', ',$obs['ga']??[]),'value'=>$value,'updated'=>!empty($state['updated'])?date('d.m. H:i:s',(int)$state['updated']):'—',
+                'telegram'=>!empty($telegram['time'])?date('d.m. H:i:s',(int)$telegram['time']).' / '.($telegram['pa']??''):'—'];
+        }
         $patterns=[];
         foreach($report['periodicTelegramPatterns']??[] as $p) $patterns[]=['ga'=>$p['ga'],'pa'=>$p['pa'],'interval'=>$p['intervalSeconds'],'count'=>$p['count'],'payload'=>$p['payload']];
         $triggerRows=[];
@@ -426,6 +445,8 @@ class IPSHomeDiagnostics extends IPSModule
                 'columns'=>$columns(['severity'=>'Bewertung','code'=>'Prüfung','room'=>'Raum','device'=>'Gerät','object'=>'Objekt-ID','note'=>'Hinweis']),'values'=>$findings],
             ['type'=>'List','name'=>'FeedbackPreview','caption'=>'Rückmeldung und Beobachtungsbasis','rowCount'=>10,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['room'=>'Raum','device'=>'Gerät','status'=>'Statusquelle','ga'=>'Status-GA','initialized'=>'Initialisiert']),'values'=>$feedback],
+            ['type'=>'List','name'=>'CandidateEvidence','caption'=>'Status-Zuordnungsvorschläge (noch nicht übernommen)','rowCount'=>6,'add'=>false,'delete'=>false,
+                'columns'=>$columns(['room'=>'Raum','device'=>'Gerät','object'=>'Kandidat-ID','ga'=>'Kandidat-GA','value'=>'Wert','updated'=>'Aktualisiert','telegram'=>'Letztes Bus-Ereignis']),'values'=>$candidateRows],
             ['type'=>'List','name'=>'TriggerPreview','caption'=>'Mehrfachtrigger – Bedingungen berücksichtigt soweit vergleichbar','rowCount'=>6,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['object'=>'Variable','classification'=>'Bewertung','events'=>'Ereignisse','note'=>'Hinweis']),'values'=>$triggerRows],
             ['type'=>'List','name'=>'PeriodicPreview','caption'=>'Zyklische Telegramme (hausweit, keine Fehlerbestätigung)','rowCount'=>6,'add'=>false,'delete'=>false,

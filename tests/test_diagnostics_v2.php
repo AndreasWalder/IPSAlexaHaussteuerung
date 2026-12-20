@@ -270,3 +270,23 @@ try {
     ensure($rotated['observation']['activeLineLimit']===null&&$rotated['observation']['lastFilterRead']===[],'rotation clears old file stop evidence');
 } finally {foreach(glob($dir.'/*')?:[] as $f) unlink($f);rmdir($dir);}
 echo "Build 12 Traffic Logger system entries, max-line stop and recovery passed.\n";
+
+// Build 14: enrich only status proposals; no bus reads and no implied confirmation.
+$candidates=[
+    ['role'=>'status','variableId'=>21,'instance'=>9,'ref'=>'a'],
+    ['role'=>'brightness','variableId'=>22,'instance'=>9,'ref'=>'a'],
+    ['role'=>'status','variableId'=>23,'instance'=>8,'ref'=>'b']
+];
+$protocols=[['id'=>21,'instance'=>9,'ga'=>['1/4/33']],['id'=>23,'instance'=>99,'ga'=>['1/4/34']]];
+$events=[
+    ['kind'=>'knx','time'=>100,'ga'=>'1/4/33','apci'=>'write','pa'=>'1.1.56','payload'=>'81'],
+    ['kind'=>'knx','time'=>105,'ga'=>'1/4/33','apci'=>'read','pa'=>'1.1.251','payload'=>'00'],
+    ['kind'=>'knx','time'=>109,'ga'=>'1/4/34','apci'=>'response','pa'=>'1.1.1','payload'=>'81']
+];
+$evidence=IAHHomeDiagnosticsCore::bindingEvidence($candidates,$protocols,$events,['1/4/33','1/4/34'],static fn($id,$parent)=>$id===21?['available'=>true,'value'=>true,'updated'=>100]:['available'=>false]);
+ensure($evidence[0]['observation']['initialized']===true&&$evidence[0]['observation']['lastValueTelegram']['time']===100,'read is not feedback and latest write is retained');
+ensure($evidence[0]['observation']['filteredGA']===['1/4/33']&&$evidence[0]['observation']['state']['value']===true,'candidate state and actual GA evidence');
+ensure(!isset($evidence[1]['observation'])&&$evidence[2]['observation']['ga']===[]&&$evidence[2]['observation']['initialized']===false,'no nonstatus read or mismatched instance GA association');
+$excluded=IAHHomeDiagnosticsCore::bindingEvidence($candidates,$protocols,$events,[],static fn()=>['available'=>true,'value'=>false,'updated'=>0]);
+ensure($excluded[0]['observation']['lastValueTelegram']===null&&!$excluded[0]['observation']['initialized'],'no out-of-scope evidence or initialized default');
+echo "Build 14 passive status proposal evidence passed.\n";

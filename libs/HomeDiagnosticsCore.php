@@ -71,6 +71,37 @@ final class IAHHomeDiagnosticsCore
         return ['instances'=>$result,'addresses'=>array_keys($addresses)];
     }
 
+    /** Enrich existing proposed bindings using passive snapshots and already scoped bus evidence.
+     * A recent telegram or matching name is not proof of the physical association. */
+    public static function bindingEvidence(array $proposals,array $protocols,array $sample,array $scope,callable $read): array
+    {
+        $byId=array_column($protocols,null,'id');
+        $inScope=array_fill_keys($scope,true);$latest=[];
+        foreach($sample as $e) {
+            if(($e['kind']??'')!=='knx'||!in_array($e['apci']??null,['write','response'],true)||!isset($e['ga'],$e['time'])) continue;
+            $ga=$e['ga'];
+            if(!isset($inScope[$ga])) continue;
+            if(!isset($latest[$ga])||$e['time']>$latest[$ga]['time']) $latest[$ga]=[
+                'time'=>$e['time'],'ga'=>$ga,'pa'=>$e['pa']??null,'apci'=>$e['apci'],'payload'=>$e['payload']??null];
+        }
+        foreach($proposals as &$p) {
+            if(($p['role']??'')!=='status') continue;
+            $id=(int)($p['variableId']??0);
+            $state=$id>0?$read($id,(int)($p['instance']??0)):['available'=>false];
+            $protocol=$byId[$id]??[];
+            if((int)($protocol['instance']??0)!==(int)($p['instance']??0)) $protocol=[];
+            $addresses=$protocol['ga']??[];$hits=[];
+            foreach($addresses as $ga) if(isset($latest[$ga])) $hits[]=$latest[$ga];
+            usort($hits,static fn($a,$b)=>$b['time']<=>$a['time']);
+            $p['observation']=['state'=>$state,'initialized'=>IAHLightingCatalog::initialized($state),
+                'ga'=>$addresses,'filteredGA'=>array_values(array_intersect($addresses,$scope)),
+                'lastValueTelegram'=>$hits[0]??null,
+                'note'=>'Passiver Variablenstand und jüngste passende Schreib-/Antworttelegramme der Stichprobe; keine Bestätigung der physischen Zuordnung.'];
+        }
+        unset($p);
+        return $proposals;
+    }
+
     public static function triggers(array $ids): array
     {
         $byId=[];$result=[];
