@@ -37,6 +37,7 @@ final class IAHHomeDiagnosticsVoice
             $answer='Die Lichtdiagnose meldet '.(int)$summary['findings'].' Pruefhinweise bei '.(int)$summary['count'].' Katalogeintraegen. Das ist kein Nachweis eines Defekts.';
             if (($summary['coverage']['knx']??'')!=='filtered'||!empty($summary['coverage']['knxGap'])) $answer.=' Die KNX-Aufzeichnung ist unvollstaendig.';
         }
-        return ['handled'=>true,'answer'=>$answer,'answerSource'=>'local','displayTitle'=>$title];
+        return ['handled'=>true,'answer'=>$answer,'answerSource'=>'local','displayTitle'=>$title,
+            'dataStatus'=>(!$summary||($kind==='lighting'&&!is_array($summary['lighting']??null))||($kind==='diagnostics'&&(($summary['coverage']['knx']??'')!=='filtered'||!empty($summary['coverage']['knxGap']))))?'partial':'observed'];
     }
 }

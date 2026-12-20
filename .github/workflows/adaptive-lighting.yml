@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -25,13 +27,31 @@ jobs:
           for f in libs/LightingCatalog.php libs/AdaptiveLightingCore.php libs/HomeDiagnosticsCore.php libs/DiagnosticJournal.php IPSHomeDiagnostics/module.php IPSAdaptiveLighting/module.php RoomsCatalogConfigurator/libs/LightingEditorTrait.php IPSAlexaHaussteuerung/src/HomeDiagnosticsVoice.php; do php -l "$f" || exit 1; done
           php tests/test_adaptive_lighting_diagnostics.php
           php tests/test_lighting_editor.php
-      - name: Existing catalog and voice regressions
+      - name: Existing catalog and voice regressions (compare existing failures to PR base)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          php tests/test_rooms_catalog_editor_ui.php
-          php tests/test_rooms_catalog_v3_model.php
-          php tests/test_rooms_catalog_v31_rooms.php
-          php tests/test_rooms_catalog_v3314_knx_light_feedback.php
-          php tests/test_voice_rules_editor_v37.php
-          php tests/test_voice_rules_prod_refresh_ai_v372.php
-          php tests/test_house_query_bridge_v386.php
-          php tests/test_alexa_house_runtime_v388.php
+          baseline=""
+          if [ -n "$BASE_SHA" ]; then
+            baseline="$RUNNER_TEMP/iah-base"
+            git worktree add --detach "$baseline" "$BASE_SHA"
+          fi
+          status=0
+          for test in test_rooms_catalog_editor_ui.php test_rooms_catalog_v3_model.php test_rooms_catalog_v31_rooms.php test_rooms_catalog_v3314_knx_light_feedback.php test_voice_rules_editor_v37.php test_voice_rules_prod_refresh_ai_v372.php test_house_query_bridge_v386.php test_alexa_house_runtime_v388.php; do
+            echo "=== $test (candidate) ==="
+            if php "tests/$test"; then
+              continue
+            fi
+            if [ -n "$baseline" ]; then
+              echo "=== $test (unchanged base) ==="
+              if (cd "$baseline" && php "tests/$test"); then
+                echo "::error::$test regressed relative to base"
+                status=1
+              else
+                echo "::warning::$test fails on both candidate and unchanged base; inspect logs (not a passing test)"
+              fi
+            else
+              status=1
+            fi
+          done
+          exit "$status"

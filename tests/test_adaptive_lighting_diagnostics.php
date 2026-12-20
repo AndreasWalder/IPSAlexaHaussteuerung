@@ -48,4 +48,12 @@ check(IAHHomeDiagnosticsCore::correlations($rows,$events,$night)[0]['code']==='n
 $events[]=['kind'=>'variable','time'=>$night-9,'id'=>1,'value'=>true];
 check(IAHHomeDiagnosticsCore::correlations($rows,$events,$night)===[],'observed feedback not reported missing');
 
+function IPS_GetInstanceListByModuleID(string $id):array {return [7];}
+function IHD_GetVoiceSummary(int $instance,int $catalog):string {
+    return $catalog===1?json_encode(['at'=>time(),'findings'=>2,'count'=>3,'coverage'=>['knx'=>'filtered','knxGap'=>false],
+        'lighting'=>['would_on'=>1,'disabled'=>2]]):'{}';
+}
+check(IAHHomeDiagnosticsVoice::answer('Gibt es Probleme mit der Lichtsteuerung?',1)['dataStatus']==='observed','read-only summary available');
+check(IAHHomeDiagnosticsVoice::answer('Was meldet die Lichtautomatik?',2)['dataStatus']==='partial','no cross-catalog summary');
+check(IAHHomeDiagnosticsVoice::answer('Schalte das Licht ein',1)===null,'no command route');
 echo "Adaptive lighting and diagnostics tests passed.\n";
