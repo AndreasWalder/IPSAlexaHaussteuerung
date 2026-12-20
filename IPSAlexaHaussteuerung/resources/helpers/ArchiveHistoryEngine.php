@@ -153,12 +153,14 @@ function iah_archive_local_plan(string $spoken,?array $scope): ?array
     if($period===null)return null;
     if(!preg_match('/\b(?:aussen|draussen|vorlauf|ruecklauf|boiler|warmwasser|kollektor|solar|solltemperatur|zieltemperatur)\b/',$q)
         && preg_match('/\b(?:temperatur|raumtemperatur|warm|kalt|waermst\w*|kaeltest\w*)\b/',$q)
-        && (preg_match('/\braum\b/',$q)||in_array($scope['type']??'',['room','floor'],true))) {
+        && (preg_match('/\braum\b/',$q)||in_array($scope['type']??'',['room','floor'],true))
+        && ($period!=='today'||$highest||$lowest||preg_match('/\b(?:war|waren|durchschnitt|minimum|maximum)\b/',$q))) {
         return ['property'=>'temperature','operation'=>'stats','period'=>$period,
             'statistic'=>$highest?'max':($lowest?'min':'range'),'roomTemperature'=>true];
     }
     if(($duration||$count)&&($scope['type']??'')==='room'
         && preg_match('/\b(?:licht|beleuchtung)\b/',$q)
+        && !preg_match('/\b(?:vorne|hinten|links|rechts|decke|wand|theke|leselicht|einzeln)\b/',$q)
         && preg_match('/\b(?:eingeschaltet|eingeschalten|an|ein|aktiv|geleuchtet)\b/',$q)){
         return ['property'=>'power','operation'=>$count?'count_active':'duration_active','period'=>$period,
             'roomLighting'=>true,'roomLabel'=>(string)$scope['name']];
@@ -723,7 +725,8 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                         if($previous===null)$incomplete=true;
                         $cursor=$at;
                     }
-                    if($previous===true&&$cursor>0&&$end>$cursor){$seconds+=$end-$cursor;$activeIntervals[]=[$cursor,$end];}
+                    $intervalEnd=in_array($period,['yesterday','vorgestern','last_week','last_month'],true)?$end+1:$end;
+                    if($previous===true&&$cursor>0&&$intervalEnd>$cursor){$seconds+=$intervalEnd-$cursor;$activeIntervals[]=[$cursor,$intervalEnd];}
                     // A disabled logger or unknown initial state cannot establish complete duration.
                     if(empty($entry['loggingActive'])){$incomplete=true;$seconds=0;$activeIntervals=[];}
                     if(!empty($args['roomLighting']))$entry['activeIntervals']=$activeIntervals;
@@ -740,7 +743,7 @@ function iah_archive_query(array $devices,array $args,string $spoken,int $archiv
                         $states=array_map(static fn($v)=>iah_archive_activity_state($v,$dev,$role),$samples);
                         if(in_array(null,$states,true)||count(array_unique($states,SORT_REGULAR))!==1){$previous=null;$incomplete=true;continue;}
                         $active=(bool)reset($states);
-                        if($active&&$previous===false)$count++;
+                        if($active&&($previous===false||($previous===null&&$start===0&&$count===0&&empty($args['powerFailure']))))$count++;
                         $previous=$active;
                     }
                     $entry['count']=$incomplete?null:$count;

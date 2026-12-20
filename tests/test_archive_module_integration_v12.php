@@ -39,6 +39,8 @@ $follow=IAHHouseQuestionContext::lightHistoryFollowUp('Wie oft wurde es heute ei
 ck12($follow!==null&&iah_archive_local_plan($follow,$room)['operation']==='count_active','pronoun history follow-up');
 ck12(IAHHouseQuestionContext::lightHistoryFollowUp('Wie oft wurde es heute eingeschaltet?','Wie warm war es gestern?')===null,'no unrelated inference');
 ck12(iah_archive_local_plan('Schalte das Licht ein',$room)===null,'no command interception');
+ck12(iah_archive_local_plan('Wie warm ist es heute im Wohnzimmer?',$room)===null,'current temperature retains existing reader');
+ck12(iah_archive_local_plan('Wie lange war das Licht vorne im Wohnzimmer gestern eingeschaltet?',$room)===null,'named light not aggregated as room');
 $devices=[dev12(2,'Raumtemperatur','heating','temperature','wohnzimmer','heizung','heizung'),
     dev12(4,'Solarheizung Kollektor Dach Ost','sensor','temperature','','heizung','archiv')];
 $result=iah_archive_query($devices,$p,'gestern',1);

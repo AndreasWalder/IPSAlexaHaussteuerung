@@ -31,7 +31,7 @@ final class IAHHomeDiagnosticsVoice
     }
 
     /** The external heating module is optional. Exact module and variable ident, no tree scan. */
-    private static function heating(): array
+    private static function heating(string $question): array
     {
         $title='Heizungsanalyse';$reports=[];
         if(function_exists('IPS_GetInstanceListByModuleID')&&function_exists('IPS_GetObjectIDByIdent')&&function_exists('GetValue')){
@@ -94,6 +94,45 @@ final class IAHHomeDiagnosticsVoice
             .(int)($summary['PrioritizedIssueCount']??0).' priorisierte Prüfhinweise. Die Wochenpläne sind Entwürfe.';
         if(isset($comfort['AboveHalfK'],$comfort['BelowHalfK']))
             $answer.=' '.(int)$comfort['AboveHalfK'].' Räume über und '.(int)$comfort['BelowHalfK'].' unter dem Entwurfsziel.';
+        $q=self::norm($question);
+        if(preg_match('/\b(?:heizkurve|heizkurvenanalyse|heizkurvenempfehlung|heizkurvenstudie)\b/',$q)){
+            $study=$ext['HeatingCurveStudy']??[];
+            $recommendation=match($study['State']??''){
+                'ManualReviewCandidate'=>'Eine vorsichtige Optimierung der Heizkurve kann fachlich geprüft werden. Keine automatische Änderung.',
+                'ObserveMixedEvidence'=>'Die belegten Zeiträume zeigen gemischte Ergebnisse. Keine pauschale Heizkurvenänderung ableitbar.',
+                'CollectIndependentWeeks'=>'Die Heizungsanalyse braucht mindestens zwei getrennte, ausreichend belegte Sieben-Tage-Fenster.',
+                default=>'Es liegt keine belastbare Heizkurvenempfehlung vor.'};
+            $answer=$recommendation;
+            $rows[]=['label'=>'Heizkurvenstudie','value'=>$recommendation];
+        }elseif(preg_match('/\b(?:danfoss|vorlauf|ruecklauf)\b/',$q)){
+            $d=$a['Danfoss']??[];
+            $demand=$d['RoomDemand']??[];
+            $answer='Die Danfoss-Auswertung ist rein beobachtend.';
+            if(isset($demand['FreshRooms'],$demand['ZeroDemandRooms']))
+                $answer.=' '.(int)$demand['ZeroDemandRooms'].' von '.(int)$demand['FreshRooms'].' Räumen mit frischen Daten melden keine Heizanforderung.';
+            if(isset($summary['PlantFlowEpisodes'])&&is_numeric($summary['PlantFlowEpisodes']))
+                $answer.=' '.(int)$summary['PlantFlowEpisodes'].' Vorlauf-Episoden im Analysefenster.';
+            if(($d['FloorCircuit']['MappingConfirmed']??false)!==true)$answer.=' Heizkreiszuordnung nicht bestätigt.';
+            $rows[]=['label'=>'Führungskreis und Fußbodenheizkreis','value'=>'Getrennte Auswertung; keine Rückschlüsse auf FBH-Wärmeverbrauch ohne geeignete Messung'];
+        }else{
+            $matched=[];
+            foreach($a['Rooms']??[] as $room){
+                $label=(string)($room['Room']??'');$normalized=self::norm($label);
+                if($normalized!==''&&preg_match('/\b'.preg_quote($normalized,'/').'\b/',$q))$matched[]=$room;
+            }
+            if(count($matched)===1){
+                $room=$matched[0];$answer=(string)$room['Room'].': ';
+                $temp=$room['CurrentTemperature']??null;$target=$room['AutomaticWeeklyPlan']['CurrentTarget']??null;
+                if(!empty($room['Fresh'])&&is_numeric($temp)){
+                    $answer.='Zum Analysezeitpunkt '.number_format((float)$temp,1,',','.').' Grad.';
+                    $rows[]=['label'=>'Raumtemperatur im Analysebericht','value'=>number_format((float)$temp,1,',','.').' °C'];
+                }else $answer.='Keine frische Raumtemperatur im Analysebericht.';
+                if(is_numeric($target)){
+                    $answer.=' Entwurfsziel '.number_format((float)$target,1,',','.').' Grad.';
+                    $rows[]=['label'=>'Entwurfsziel','value'=>number_format((float)$target,1,',','.').' °C'];
+                }
+            }
+        }
         $answer.=' Die Bodentemperatur wird nicht gemessen.';
         if(in_array($return,['KnownInvalidSource','Disabled','NotConfigured','WrongCircuit'],true))$answer.=' Kein nutzbarer Fußbodenheizungs-Rücklauf.';
         return self::reply($title,$answer,$rows,'observed');
@@ -103,7 +142,7 @@ final class IAHHomeDiagnosticsVoice
     {
         $kind=self::kind($question);
         if($kind===null||$catalogId<=0)return null;
-        if($kind==='heating')return self::heating();
+        if($kind==='heating')return self::heating($question);
         $summary=[];
         if(function_exists('IHD_GetVoiceSummary')&&function_exists('IPS_GetInstanceListByModuleID')){
             $matches=[];
