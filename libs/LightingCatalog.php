@@ -77,7 +77,7 @@ final class IAHLightingCatalog
                         }
                         $ref = hash('sha256', json_encode($path));
                         $result[$ref] = ['ref'=>$ref,'entity'=>(string)(($device['entityId'] ?? '') ?: $ref),'path'=>$path,
-                            'room'=>(string)$room,'roomLabel'=>(string)($r['display']??$room),'title'=>(string)($device['title'] ?? $device['name'] ?? $key),
+                            'room'=>(string)$room,'roomLabel'=>(string)($r['display']??$room),'floor'=>(string)($r['floor']??''),'title'=>(string)($device['title'] ?? $device['name'] ?? $key),
                             'kind'=>$light?'light':($motion?'motion':'lux'),'group'=>$group,'ids'=>$ids,'rule'=>$rule,
                             'stateMapping'=>($pick($rule['statusFeedbackId']??0)>0&&$light)?[]:(array)($ai['stateMapping']??[]),
                             'effective'=>array_replace((array)($catalog['global']['lighting'] ?? []),(array)($r['lighting'] ?? []),$rule)];
