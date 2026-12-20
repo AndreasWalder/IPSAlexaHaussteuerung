@@ -116,3 +116,68 @@ try {
     }
 }
 echo "Build 8 floor isolation, native name conflicts, trace flood isolation, event-time statistics and cyclic run tests passed.\n";
+
+// Build 9: runtime subscription state can differ from persisted intended IDs after a module update.
+$plan=IAHHomeDiagnosticsCore::subscriptionPlan([11,12],[11=>[10603],13=>[10603],14=>[10505]],10603);
+ensure($plan['add']===[12]&&$plan['remove']===[13]&&$plan['active']===[11,13],'reconcile actual message registrations only');
+$metadata=[['ref'=>$a,'ids'=>['status'=>1,'command'=>2],'states'=>[
+    'status'=>['available'=>true,'value'=>false,'updated'=>$now-10],
+    'command'=>['available'=>true,'value'=>false,'updated'=>$now-5]]]];
+$stale=[['kind'=>'variable','time'=>$now-600,'id'=>2,'value'=>false,'changed'=>false]];
+$health=IAHHomeDiagnosticsCore::variableCoverage($metadata,$stale,$now,20,['missing'=>0],[]);
+ensure($health['state']==='metadata_ahead_of_observations'&&$health['metadataAheadCount']===2,'known live metadata newer than stalled journal');
+$health=IAHHomeDiagnosticsCore::variableCoverage($metadata,$stale,$now,20,['missing'=>1],[]);
+ensure($health['state']==='registrations_missing','missing runtime message registration detected');
+$health=IAHHomeDiagnosticsCore::variableCoverage($metadata,$stale,$now,20,['missing'=>0],['lastReceivedAt'=>$now-1,'lastWrittenAt'=>$now-600,'errors'=>1]);
+ensure($health['state']==='callback_without_journal','arriving callback but no journal entry distinguished');
+$health=IAHHomeDiagnosticsCore::variableCoverage($metadata,[['kind'=>'variable','time'=>$now-10]],$now,20,['missing'=>0]);
+ensure($health['state']==='recent_observation','new variable observation healthy');
+ensure(IAHHomeDiagnosticsCore::correlations($rows,$stale,$now,$metadata)===[],'outdated command sample with newer metadata not reported as missing feedback');
+$latest=[['kind'=>'variable','time'=>$now-15,'id'=>2,'value'=>false,'changed'=>false]];
+$metadata[0]['states']['command']['updated']=$now-15;
+ensure(IAHHomeDiagnosticsCore::correlations($rows,$latest,$now,$metadata)===[],'later matching initialized metadata does not produce false missing-feedback finding');
+echo "Build 9 subscription reconciliation, collection coverage, stale command and later matching metadata checks passed.\n";
+
+// Exercise the actual module subscriber and callback with an SDK contract stub.
+if(!defined('VM_UPDATE')) define('VM_UPDATE',10603);
+function IPS_VariableExists(int $id):bool{return in_array($id,[11,12],true);}
+function IPS_GetVariable(int $id):array{return ['VariableUpdated'=>time(),'VariableChanged'=>time()];}
+function GetValue(int $id):bool{return true;}
+class IPSModule {
+    public int $InstanceID=9;
+    public array $messages=[],$attributes=['Subscribed'=>'[11,12]'],$buffers=[];
+    public int $registered=0;
+    public function GetMessageList():array{return $this->messages;}
+    public function RegisterMessage(int $id,int $message):void{$this->messages[$id][]=$message;$this->registered++;}
+    public function UnregisterMessage(int $id,int $message):void{$this->messages[$id]=array_values(array_diff($this->messages[$id]??[],[$message]));}
+    public function ReadAttributeString(string $name):string{return $this->attributes[$name]??'';}
+    public function WriteAttributeString(string $name,string $value):void{$this->attributes[$name]=$value;}
+    public function ReadPropertyBoolean(string $name):bool{return true;}
+    public function SetBuffer(string $name,string $value):void{$this->buffers[$name]=$value;}
+    public function GetBuffer(string $name):string{return $this->buffers[$name]??'';}
+    public function SendDebug(string $message,string $data,int $format):void{}
+}
+require_once __DIR__.'/../IPSHomeDiagnostics/module.php';
+$dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));
+try {
+    $module=new IPSHomeDiagnostics();
+    $method=new ReflectionMethod(IPSHomeDiagnostics::class,'subscribe');
+    $status=$method->invoke($module,[11,12]);
+    ensure($status['active']===2&&$status['repaired']===2,'stored sender filter does not mask missing kernel registrations');
+    $method->invoke($module,[11,12]);
+    ensure($module->registered===2,'existing VM_UPDATE registration not duplicated');
+    $module->MessageSink(1,11,VM_UPDATE,[false,true]);
+    $journal=new IAHDiagnosticJournal(9);
+    $last=$journal->recent(1,null,true);
+    ensure(count($last)===1&&$last[0]['id']===11&&$last[0]['value']===false&&$last[0]['changed']===true,'actual callback records payload');
+    ensure((int)$module->GetBuffer('VmReceived')===1&&(int)$module->GetBuffer('VmLastWritten')>0,'callback health counters');
+    $status=$method->invoke($module,[]);
+    ensure($status['active']===0&&$module->messages[11]===[]&&$module->messages[12]===[],'deactivation unregisters actual subscriptions');
+} finally {
+    if(is_dir($dir)) {
+        $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+        foreach($it as $file) $file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());
+        rmdir($dir);
+    }
+}
+echo "Build 9 actual module subscription and callback contract test passed.\n";

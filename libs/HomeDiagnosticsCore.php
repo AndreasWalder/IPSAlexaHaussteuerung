@@ -233,6 +233,43 @@ final class IAHHomeDiagnosticsCore
         return ['byRef'=>$out,'findings'=>$findings];
     }
 
+    /** Reconcile actual kernel registrations, not a persisted list of intended IDs. */
+    public static function subscriptionPlan(array $ids,array $messages,int $message): array
+    {
+        $expected=array_values(array_unique(array_map('intval',$ids)));$active=[];
+        foreach($messages as $sender=>$registered) if(is_array($registered)&&in_array($message,array_map('intval',$registered),true))
+            $active[]=(int)$sender;
+        return ['expected'=>$expected,'active'=>$active,'add'=>array_values(array_diff($expected,$active)),'remove'=>array_values(array_diff($active,$expected))];
+    }
+
+    /** Variable metadata is independent of the diagnostic journal, so stale collection is distinguishable from silence. */
+    public static function variableCoverage(array $items,array $events,int $now,int $interval,array $subscription=[],array $sink=[]): array
+    {
+        $latest=0;$latestById=[];
+        foreach($items as $item) foreach($item['states']??[] as $role=>$value) {
+            $id=(int)($item['ids'][$role]??0);
+            if($id<=0||!($value['available']??false)) continue;
+            $updated=(int)($value['updated']??0);
+            $latestById[$id]=max($latestById[$id]??0,$updated);$latest=max($latest,$updated);
+        }
+        $lastEvent=0;
+        foreach($events as $event) if(($event['kind']??'')==='variable') $lastEvent=max($lastEvent,(float)($event['time']??0));
+        $grace=max(60,$interval*3);
+        // Use the callback receipt time if it is newer than the bounded journal sample.
+        $lastReceived=(int)($sink['lastReceivedAt']??0);$lastWritten=(int)($sink['lastWrittenAt']??0);
+        $lastObserved=max($lastEvent,$lastWritten);
+        $ahead=[];
+        foreach($latestById as $id=>$updated) if($updated>$lastObserved+$grace&&$updated>$now-3600) $ahead[]=$id;
+        $missing=(int)($subscription['missing']??0);
+        $state=$missing>0?'registrations_missing':(($ahead&&$now-$lastObserved>$grace)?
+            ($lastReceived>$lastWritten&&$lastReceived>$now-$grace?'callback_without_journal':'metadata_ahead_of_observations'):
+            ($lastObserved>=$now-$grace?'recent_observation':'no_recent_observation'));
+        return ['state'=>$state,'lastMetadataUpdate'=>$latest?:null,'lastJournalEvent'=>$lastEvent?:null,'lastWrittenAt'=>$lastWritten?:null,
+            'lastReceivedAt'=>$lastReceived?:null,'metadataAheadCount'=>count($ahead),'metadataAheadIds'=>array_slice($ahead,0,50),
+            'graceSeconds'=>$grace,'subscription'=>$subscription,'receivedSinceModuleStart'=>(int)($sink['received']??0),
+            'writeErrorsSinceModuleStart'=>(int)($sink['errors']??0)];
+    }
+
     /** Compare actual variable observations; distinguish repeats, default values and unobserved feedback. */
     public static function correlations(array $rows,array $events,int $now,array $snapshots=[]): array
     {
@@ -247,6 +284,9 @@ final class IAHHomeDiagnosticsCore
             $updates=$byId[$command]??[];$feedback=$byId[$status]??[];
             if(!$updates) continue;
             $latest=end($updates);$t=(float)$latest['time'];$wanted=$latest['value']??null;
+            // A newer command update in the live metadata proves this journal sample is stale.
+            $commandSnapshot=$stateByRef[$ref]['command']??[];
+            if((int)($commandSnapshot['updated']??0)>max($t,(float)($latest['updated']??0))+2) continue;
             if(!is_bool($wanted)||$now-$t<5||$now-$t>3600) continue;
             // A later matching update is evidence of a compatible value, not necessarily acknowledgement of our command.
             $ack=false;$after=false;
@@ -258,7 +298,9 @@ final class IAHHomeDiagnosticsCore
             $current=IAHAdaptiveLightingCore::power($row,$snapshot);
             $alreadyMatches=($latest['changed']??null)===false&&IAHLightingCatalog::initialized($snapshot)&&$current===$wanted
                 &&(int)($snapshot['updated']??0)>0&&(float)$snapshot['updated']<=$t;
-            if(!$ack&&!$alreadyMatches) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>$after?'observed_status_mismatch':'no_observed_status_update',
+            // A current matching status updated later is not a missing-feedback case; timing/causality remain unknown.
+            $laterMatching=IAHLightingCatalog::initialized($snapshot)&&$current===$wanted&&(int)($snapshot['updated']??0)>$t;
+            if(!$ack&&!$alreadyMatches&&!$laterMatching) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>$after?'observed_status_mismatch':'no_observed_status_update',
                 'commandId'=>$command,'statusId'=>$status,'observedAt'=>$t,'currentPower'=>$current,'commandChanged'=>$latest['changed']??null,
                 'note'=>'Nur Variablenbeobachtung; kein nachgewiesener Schaltbefehl. Fehlende Beobachtung ist kein Defektbeweis.'];
             $duplicates=0;
