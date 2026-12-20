@@ -24,9 +24,10 @@ jobs:
           php-version: '8.3'
       - name: Syntax and new module tests
         run: |
-          for f in libs/LightingCatalog.php libs/AdaptiveLightingCore.php libs/HomeDiagnosticsCore.php libs/DiagnosticJournal.php IPSHomeDiagnostics/module.php IPSAdaptiveLighting/module.php RoomsCatalogConfigurator/libs/LightingEditorTrait.php IPSAlexaHaussteuerung/src/HomeDiagnosticsVoice.php; do php -l "$f" || exit 1; done
+          for f in libs/LightingCatalog.php libs/LightingBindings.php libs/AdaptiveLightingCore.php libs/HomeDiagnosticsCore.php libs/DiagnosticJournal.php IPSHomeDiagnostics/module.php IPSAdaptiveLighting/module.php RoomsCatalogConfigurator/libs/LightingEditorTrait.php IPSAlexaHaussteuerung/src/HomeDiagnosticsVoice.php; do php -l "$f" || exit 1; done
           php tests/test_adaptive_lighting_diagnostics.php
           php tests/test_lighting_editor.php
+          php tests/test_diagnostics_v2.php
       - name: Existing catalog and voice regressions (compare existing failures to PR base)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

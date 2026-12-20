@@ -57,23 +57,51 @@ final class IAHLightingCatalog
                             'brightness'=>$pick($v['brightness'] ?? 0,$device['value'] ?? 0),
                             'motion'=>$pick($v['motion'] ?? 0,$v['status'] ?? 0,$device['state'] ?? 0,$device['id'] ?? 0),
                             'lux'=>$pick($v['illuminance'] ?? 0,$device['value'] ?? 0,$device['id'] ?? 0),
-                            'color'=>$pick($v['color'] ?? 0,$rule['colorFeedbackId'] ?? 0),
-                            'online'=>$pick($v['online'] ?? 0,$rule['onlineFeedbackId'] ?? 0)
+                            'color'=>$pick($rule['colorFeedbackId'] ?? 0,$v['color'] ?? 0),
+                            'online'=>$pick($rule['onlineFeedbackId'] ?? 0,$v['online'] ?? 0),
+                            'colorTemperature'=>$pick($rule['temperatureFeedbackId']??0,$v['colorTemperature']??0),
+                            'effect'=>$pick($rule['effectFeedbackId']??0,$v['effect']??0),
+                            'preset'=>$pick($rule['presetFeedbackId']??0,$v['preset']??0),
+                            'scene'=>$pick($rule['sceneFeedbackId']??0,$v['scene']??0)
                         ];
                         if ($motion && !$light) $ids = ['motion'=>$ids['motion']];
                         elseif ($lux && !$light) $ids = ['lux'=>$ids['lux']];
-                        else $ids = array_intersect_key($ids, array_flip(['status','command','brightness','color','online']));
+                        else {
+                            $ids = array_intersect_key($ids, array_flip(['status','command','brightness','color','online','colorTemperature','effect','preset','scene']));
+                            $legacy=$ids['status'];
+                            if ($pick($rule['statusFeedbackId']??0)>0) {
+                                $ids['status']=$pick($rule['statusFeedbackId']);
+                                if($ids['status']!==$legacy && $legacy>0) $ids['legacyStatus']=$legacy;
+                            }
+                            if ($pick($rule['brightnessFeedbackId']??0)>0) $ids['brightness']=$pick($rule['brightnessFeedbackId']);
+                        }
                         $ref = hash('sha256', json_encode($path));
                         $result[$ref] = ['ref'=>$ref,'entity'=>(string)(($device['entityId'] ?? '') ?: $ref),'path'=>$path,
                             'room'=>(string)$room,'roomLabel'=>(string)($r['display']??$room),'title'=>(string)($device['title'] ?? $device['name'] ?? $key),
                             'kind'=>$light?'light':($motion?'motion':'lux'),'group'=>$group,'ids'=>$ids,'rule'=>$rule,
-                            'stateMapping'=>(array)($ai['stateMapping']??[]),
+                            'stateMapping'=>($pick($rule['statusFeedbackId']??0)>0&&$light)?[]:(array)($ai['stateMapping']??[]),
                             'effective'=>array_replace((array)($catalog['global']['lighting'] ?? []),(array)($r['lighting'] ?? []),$rule)];
                     }
                 }
             }
         }
         return $result;
+    }
+
+    /** Group only explicitly linked same-room light entries. Reject stale or chained links. */
+    public static function groupTarget(array $rows,string $ref): ?string
+    {
+        $row=$rows[$ref]??[];
+        $target=(string)($row['rule']['groupRef']??'');
+        if($target===''||$target===$ref||($row['kind']??'')!=='light') return null;
+        $primary=$rows[$target]??[];
+        if(($primary['kind']??'')!=='light'||($primary['room']??null)!==($row['room']??null)||!empty($primary['rule']['groupRef'])) return null;
+        return $target;
+    }
+
+    public static function initialized(array $value): bool
+    {
+        return ($value['available']??false) && (!array_key_exists('updated',$value)||(int)$value['updated']>0);
     }
 
     public static function setRule(array $catalog, array $path, array $rule, bool $replace=false): array

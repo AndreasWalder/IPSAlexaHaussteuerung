@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/LightingCatalog.php';
+require_once __DIR__.'/AdaptiveLightingCore.php';
+require_once __DIR__.'/LightingBindings.php';
 
 final class IAHHomeDiagnosticsCore
 {
@@ -18,10 +20,14 @@ final class IAHHomeDiagnosticsCore
             if ($row['kind']==='light') {
                 $status=(int)($row['ids']['status']??0);$command=(int)($row['ids']['command']??0);
                 if (!$status) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'status_missing'];
-                elseif ($status===$command) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'shared_status_command','note'=>'Kann bei bidirektionalen Geraeten korrekt sein.'];
-                if (isset($states['online']['value']) && $states['online']['value']===false) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'online_false'];
+                elseif (($states['status']['available']??false) && !IAHLightingCatalog::initialized($states['status']))
+                    $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'status_never_updated','id'=>$status,'note'=>'Kein Aktualisierungszeitstempel; der Initialwert ist kein bestätigter Zustand.'];
+                if ($status>0&&$status===$command) $findings[]=['ref'=>$ref,'kind'=>'info','code'=>'shared_status_command','id'=>$status,'note'=>'Bei bidirektionalen Geräten korrekt möglich. Unabhängige Rückmeldung anhand des Protokolls prüfen.'];
+                if(!empty($row['rule']['groupRef'])&&IAHLightingCatalog::groupTarget($rows,$ref)===null)
+                    $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'invalid_group_link'];
+                if (isset($states['online']['value']) && IAHLightingCatalog::initialized($states['online']) && $states['online']['value']===false) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'online_false'];
             }
-            $items[]=['ref'=>$ref,'room'=>$row['room'],'title'=>$row['title'],'kind'=>$row['kind'],'ids'=>$row['ids'],'states'=>$states];
+            $items[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],'group'=>$row['group'],'groupRef'=>IAHLightingCatalog::groupTarget($rows,$ref),'kind'=>$row['kind'],'ids'=>$row['ids'],'states'=>$states];
         }
         return ['items'=>$items,'findings'=>$findings,'variables'=>array_values($variables)];
     }
@@ -56,8 +62,9 @@ final class IAHHomeDiagnosticsCore
                     $data['ga'][]=$ga;$addresses[$ga]=true;
                 }
                 foreach (['CapabilityRead','CapabilityReceive','CapabilityTransmit','CapabilityWrite'] as $cap)
-                    if(isset($cfg[$cap])) $data[$cap]=(bool)$cfg[$cap];
-                if (isset($cfg['EmulateStatus'])) $data['emulated']=(bool)$cfg['EmulateStatus'];
+                    if(isset($cfg[$cap])||isset($cfg['Group'.$cap])) $data[$cap]=(bool)($cfg[$cap]??$cfg['Group'.$cap]);
+                if (isset($cfg['EmulateStatus'])||isset($cfg['GroupEmulateStatus'])) $data['emulated']=(bool)($cfg['EmulateStatus']??$cfg['GroupEmulateStatus']);
+                $data['ga']=array_values(array_unique($data['ga']));
             }
             $result[]=$data;
         }
@@ -73,10 +80,41 @@ final class IAHHomeDiagnosticsCore
             $event=IPS_GetEvent($eventId);
             $id=(int)($event['TriggerVariableID']??0);
             if (!isset($set[$id]) || empty($event['EventActive'])) continue;
-            $byId[$id][]=['event'=>$eventId,'parent'=>IPS_GetParent($eventId),'trigger'=>(int)($event['TriggerType']??-1)];
+            $value=$event['TriggerValue']??null;
+            $byId[$id][]=['event'=>$eventId,'parent'=>IPS_GetParent($eventId),'trigger'=>(int)($event['TriggerType']??-1),
+                'value'=>(is_numeric($value)||is_bool($value))?$value:null,
+                'hasConditions'=>!empty($event['Conditions']??[]),
+                'subsequent'=>(bool)($event['TriggerSubsequentExecution']??false)];
         }
-        foreach($byId as $id=>$events) if(count($events)>1) $result[]=['id'=>$id,'events'=>$events,'note'=>'Mehrere Ereignisse; kein Beweis einer Schleife.'];
+        foreach($byId as $id=>$events) if(count($events)>1) {
+            $overlap=false;$uncertain=false;
+            for($i=0;$i<count($events);$i++) for($j=$i+1;$j<count($events);$j++) {
+                $rel=self::triggerRelation($events[$i],$events[$j]);
+                if($rel==='overlap') $overlap=true;
+                if($rel==='unknown') $uncertain=true;
+            }
+            $classification=$overlap?'potential_overlap':($uncertain?'conditions_or_trigger_unknown':'disjoint_values');
+            $result[]=['id'=>$id,'events'=>$events,'classification'=>$classification,'note'=>match($classification) {
+                'disjoint_values'=>'Unterschiedliche exakte Auslösewerte, z.B. EIN/AUS. Keine Doppelaktion für denselben Wert.',
+                'potential_overlap'=>'Auslöser können gleichzeitig zutreffen; weitere Bedingungen und Aktionen prüfen.',
+                default=>'Bedingungen oder Triggerkombination nicht sicher vergleichbar; manuell prüfen.'
+            }];
+        }
         return $result;
+    }
+
+    public static function triggerRelation(array $a,array $b): string
+    {
+        if(($a['trigger']??-1)===4&&($b['trigger']??-1)===4&&array_key_exists('value',$a)&&array_key_exists('value',$b)
+            &&$a['value']!==null&&$b['value']!==null) {
+            if((is_bool($a['value'])&&is_bool($b['value'])&&$a['value']!==$b['value'])||
+                (is_numeric($a['value'])&&is_numeric($b['value'])&&(float)$a['value']!==(float)$b['value'])) return 'disjoint';
+            if(!empty($a['hasConditions'])||!empty($b['hasConditions'])) return 'unknown';
+            if($a['value']===$b['value']||(is_numeric($a['value'])&&is_numeric($b['value'])&&(float)$a['value']===(float)$b['value'])) return 'overlap';
+        }
+        // Identical unconditional updates/changes can overlap. Do not infer different event types.
+        if(empty($a['hasConditions'])&&empty($b['hasConditions'])&&in_array($a['trigger']??-1,[0,1],true)&&($a['trigger']??-1)===($b['trigger']??-2)) return 'overlap';
+        return 'unknown';
     }
 
     /** Unassigned instances are suggestions, never inserted or subscribed. */
@@ -137,7 +175,7 @@ final class IAHHomeDiagnosticsCore
         } catch(Throwable $e) {return ['coverage'=>'export_unavailable','addresses'=>[],'missing'=>[]];}
         if(!is_string($xml)||$xml===''||strlen($xml)>10*1024*1024||stripos($xml,'<!DOCTYPE')!==false)
             return ['coverage'=>'no_supported_ets_export','addresses'=>[],'missing'=>[]];
-        $reader=new XMLReader();$addresses=[];$missing=[];$root=false;
+        $reader=new XMLReader();$addresses=[];$missing=[];$names=[];$root=false;
         try {
             if(!@$reader->XML($xml,null,LIBXML_NONET|LIBXML_NOBLANKS)) throw new RuntimeException('XML');
             while(@$reader->read()) {
@@ -150,18 +188,58 @@ final class IAHHomeDiagnosticsCore
                 $ga=(string)$reader->getAttribute('Address');
                 if(!preg_match('/^(\d{1,2})\/(\d)\/(\d{1,3})$/D',$ga,$m)||(int)$m[1]!==$mainGroup||(int)$m[2]>7||(int)$m[3]>255) continue;
                 $addresses[$ga]=true;
-                if(!in_array($ga,$configured,true)) $missing[$ga]=['ga'=>$ga,'name'=>mb_substr((string)$reader->getAttribute('Name'),0,100),'dpt'=>mb_substr((string)$reader->getAttribute('DPTs'),0,40)];
+                $entry=['ga'=>$ga,'name'=>mb_substr((string)$reader->getAttribute('Name'),0,100),'dpt'=>mb_substr((string)$reader->getAttribute('DPTs'),0,40)];
+                $names[$ga]=$entry['name'];
+                if(!in_array($ga,$configured,true)) $missing[$ga]=$entry;
             }
         } catch(Throwable $e) {return ['coverage'=>'invalid_xml','addresses'=>[],'missing'=>[]];}
         finally {$reader->close();}
-        return ['coverage'=>$root?'ets_xml':'invalid_xml','addresses'=>array_keys($addresses),'missing'=>array_values($missing)];
+        return ['coverage'=>$root?'ets_xml':'invalid_xml','addresses'=>array_keys($addresses),'missing'=>array_values($missing),'names'=>$names];
     }
 
-    /** Compare observed variable changes only; a variable update is not a physical command. */
-    public static function correlations(array $rows,array $events,int $now): array
+    /** Report configured emulation separately from physical telegram evidence. */
+    public static function feedback(array $items,array $protocols,array $events): array
     {
-        $byId=[];$findings=[];
+        $byId=[];$gaObserved=[];
+        foreach($protocols as $p) $byId[$p['id']]=$p;
+        foreach($events as $e) if(($e['kind']??'')==='knx'&&in_array(strtolower((string)($e['apci']??'')),['write','response','groupvaluewrite','groupvalueresponse'],true))
+            $gaObserved[$e['ga']]=max($gaObserved[$e['ga']]??0,(float)$e['time']);
+        $out=[];$findings=[];$seen=[];
+        foreach($items as $item) {
+            $sid=(int)($item['ids']['status']??0);$cid=(int)($item['ids']['command']??0);
+            if($item['kind']==='light') {
+                $p=$byId[$sid]??[];$cp=$byId[$cid]??[];
+                $ga=$p['ga']??[];$commandGa=$cp['ga']??[];
+                $last=0;
+                foreach($ga as $address) if(!in_array($address,$commandGa,true)) $last=max($last,$gaObserved[$address]??0);
+                $type=!$sid?'missing':($cid===$sid?'shared_variable':(($ga&&array_intersect($ga,$commandGa))?'shared_ga':($last>0?'separate_ga_observed':($ga?'separate_ga_unobserved':'variable_only'))));
+                $out[$item['ref']]=['classification'=>$type,'statusId'=>$sid,'commandId'=>$cid,'statusGA'=>$ga,'commandGA'=>$commandGa,
+                    'emulated'=>$p['emulated']??null,'initialized'=>IAHLightingCatalog::initialized($item['states']['status']??[]),'lastSeparateGaTelegram'=>$last?:null];
+            }
+            foreach($item['ids'] as $role=>$id) {
+                if(!$id||empty($byId[$id]['emulated'])) continue;
+                $seen[$id]['roles'][$role]=true;
+                $seen[$id]['refs'][$item['ref']]=true;
+                if($item['kind']==='light'&&$role==='status'&&$id===$cid) $seen[$id]['shared']=true;
+            }
+        }
+        foreach($seen as $id=>$entry) {
+            $roles=array_keys($entry['roles']);
+            $findings[]=['kind'=>!empty($entry['shared'])?'review':'info','code'=>'knx_emulated_status','id'=>$id,'refs'=>array_keys($entry['refs']),
+                'roles'=>$roles,'ga'=>$byId[$id]['ga']??[],
+                'note'=>!empty($entry['shared'])?'KNX-Emulation mit gemeinsamer Befehls-/Statusvariable; keine unabhängige Bestätigung.':
+                    'KNX-Emulation konfiguriert. Allein daraus folgt kein Rückmeldefehler.'];
+        }
+        return ['byRef'=>$out,'findings'=>$findings];
+    }
+
+    /** Compare actual variable observations; distinguish repeats, default values and unobserved feedback. */
+    public static function correlations(array $rows,array $events,int $now,array $snapshots=[]): array
+    {
+        $byId=[];$findings=[];$stateByRef=array_column($snapshots,'states','ref');
         foreach($events as $event) if(($event['kind']??'')==='variable') $byId[(int)($event['id']??0)][]=$event;
+        foreach($byId as &$updates) usort($updates,static fn($a,$b)=>($a['time']??0)<=>($b['time']??0));
+        unset($updates);
         foreach($rows as $ref=>$row) {
             if($row['kind']!=='light') continue;
             $command=(int)($row['ids']['command']??0);$status=(int)($row['ids']['status']??0);
@@ -170,15 +248,58 @@ final class IAHHomeDiagnosticsCore
             if(!$updates) continue;
             $latest=end($updates);$t=(float)$latest['time'];$wanted=$latest['value']??null;
             if(!is_bool($wanted)||$now-$t<5||$now-$t>3600) continue;
+            // A later matching update is evidence of a compatible value, not necessarily acknowledgement of our command.
             $ack=false;$after=false;
-            foreach($feedback as $f) if($f['time']>=$t) {$after=true;if(($f['value']??null)===$wanted){$ack=true;break;}}
-            if(!$ack) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>$after?'observed_status_mismatch':'no_observed_status_update',
-                'commandId'=>$command,'statusId'=>$status,'observedAt'=>$t,'note'=>'Nur Variablenbeobachtung; kein nachgewiesener Schaltbefehl. Unveraenderter Status kann korrekt sein.'];
+            foreach($feedback as $f) if($f['time']>=$t) {
+                $after=true;
+                if(IAHAdaptiveLightingCore::power($row,['available'=>true,'value'=>$f['value']??null])===$wanted) {$ack=true;break;}
+            }
+            $snapshot=$stateByRef[$ref]['status']??[];
+            $current=IAHAdaptiveLightingCore::power($row,$snapshot);
+            $alreadyMatches=($latest['changed']??null)===false&&IAHLightingCatalog::initialized($snapshot)&&$current===$wanted
+                &&(int)($snapshot['updated']??0)>0&&(float)$snapshot['updated']<=$t;
+            if(!$ack&&!$alreadyMatches) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>$after?'observed_status_mismatch':'no_observed_status_update',
+                'commandId'=>$command,'statusId'=>$status,'observedAt'=>$t,'currentPower'=>$current,'commandChanged'=>$latest['changed']??null,
+                'note'=>'Nur Variablenbeobachtung; kein nachgewiesener Schaltbefehl. Fehlende Beobachtung ist kein Defektbeweis.'];
             $duplicates=0;
             foreach($updates as $u) if($u['time']>=$t-2&&($u['value']??null)===$wanted) $duplicates++;
-            if($duplicates>1) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'repeated_command_variable_update','count'=>$duplicates,'commandId'=>$command];
+            if($duplicates>1) $findings[]=['ref'=>$ref,'kind'=>'info','code'=>'repeated_command_variable_update','count'=>$duplicates,'commandId'=>$command,
+                'note'=>'Mehrfache Aktualisierung, nicht zwingend mehrfache Schaltung.'];
         }
         return $findings;
+    }
+
+    public static function recurringTelegrams(array $events): array
+    {
+        $groups=[];$out=[];
+        foreach($events as $e) {
+            if(($e['kind']??'')!=='knx'||!isset($e['ga'],$e['pa'],$e['payload'],$e['time'])) continue;
+            $key=implode('|',[$e['ga'],$e['pa'],$e['apci']??'',$e['payload']]);
+            if(!isset($groups[$key])) $groups[$key]=['ga'=>$e['ga'],'pa'=>$e['pa'],'apci'=>$e['apci']??'','payload'=>$e['payload'],'times'=>[]];
+            $groups[$key]['times'][]=(float)$e['time'];
+        }
+        foreach($groups as $g) {
+            $times=$g['times'];sort($times,SORT_NUMERIC);$n=count($times);
+            if($n<3) continue;
+            $delta=[];for($i=1;$i<$n;$i++) $delta[]=$times[$i]-$times[$i-1];
+            sort($delta,SORT_NUMERIC);$median=$delta[(int)floor(count($delta)/2)];
+            if($median<2||$median>300||max($delta)-min($delta)>max(2,$median*0.15)) continue;
+            unset($g['times']);
+            $out[]=$g+['count'=>$n,'intervalSeconds'=>$median,'first'=>$times[0],'last'=>$times[$n-1],
+                'note'=>'Regelmäßiges Telegramm beobachtet; kann zyklisch konfiguriert sein.'];
+        }
+        return $out;
+    }
+
+    public static function findingLabel(string $code): string
+    {
+        return [
+            'variable_unavailable'=>'Variable nicht verfügbar','status_missing'=>'Status fehlt','status_never_updated'=>'Status noch nie aktualisiert',
+            'shared_status_command'=>'Befehl und Status identisch','knx_emulated_status'=>'KNX-Status-Emulation',
+            'online_false'=>'Erreichbarkeit meldet AUS','no_observed_status_update'=>'Keine Statusaktualisierung beobachtet',
+            'observed_status_mismatch'=>'Abweichender Status beobachtet','repeated_command_variable_update'=>'Wiederholte Variablenaktualisierung',
+            'invalid_group_link'=>'Ungültige Lichtverknüpfung'
+        ][$code]??$code;
     }
 
     public static function telegram(array $row,array $addresses): ?array
