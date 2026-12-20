@@ -76,14 +76,14 @@ final class IAHLightingCatalog
         return $result;
     }
 
-    public static function setRule(array $catalog, array $path, array $rule): array
+    public static function setRule(array $catalog, array $path, array $rule, bool $replace=false): array
     {
         $node = &$catalog;
         foreach ($path as $part) {
             if (!isset($node[$part]) || !is_array($node[$part])) throw new RuntimeException('Katalogeintrag nicht mehr vorhanden.');
             $node = &$node[$part];
         }
-        $node['lighting'] = array_replace((array)($node['lighting'] ?? []),$rule);
+        $node['lighting'] = $replace?$rule:array_replace((array)($node['lighting'] ?? []),$rule);
         return $catalog;
     }
 

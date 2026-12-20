@@ -24,14 +24,14 @@ trait RCCLightingEditorTrait
             if($row['kind']==='motion') $motion[]=$option;
             if($row['kind']==='lux') $lux[]=$option;
             if($row['kind']!=='light') continue;
-            $values[]=array_replace($this->lightingDefaults(),$row['effective'],['ref'=>$ref,'hash'=>$hash,'room'=>$row['roomLabel'],'title'=>$row['title'],'group'=>$row['group']]);
+            $values[]=array_replace($this->lightingDefaults(),$row['effective'],['ref'=>$ref,'hash'=>$hash,'room'=>$row['roomLabel'],'title'=>$row['title'],'group'=>$row['group'],'inheritAll'=>false]);
         }
         // Scope rows contain defaults, not duplicate devices.
-        $scopes=[array_replace($this->lightingDefaults(),(array)($catalog['global']['lighting']??[]),['ref'=>'global','hash'=>$hash,'room'=>'Ganzes Haus (Vorgabe)'])];
+        $scopes=[array_replace($this->lightingDefaults(),(array)($catalog['global']['lighting']??[]),['ref'=>'global','hash'=>$hash,'room'=>'Ganzes Haus (Vorgabe)','inheritAll'=>false])];
         $rooms=$catalog['rooms']??$catalog;
         foreach ($rooms as $key=>$room) {
             if ($key==='global'||!is_array($room)||!isset($room['domains'])) continue;
-            $scopes[]=array_replace($this->lightingDefaults(),(array)($catalog['global']['lighting']??[]),(array)($room['lighting']??[]),['ref'=>(string)$key,'hash'=>$hash,'room'=>(string)($room['display']??$key)]);
+            $scopes[]=array_replace($this->lightingDefaults(),(array)($catalog['global']['lighting']??[]),(array)($room['lighting']??[]),['ref'=>(string)$key,'hash'=>$hash,'room'=>(string)($room['display']??$key),'inheritAll'=>false]);
         }
         return [$values,$scopes,$motion,$lux];
     }
@@ -56,16 +56,17 @@ trait RCCLightingEditorTrait
                 if ($name==='motionRef'||$name==='luxRef') $edit=['type'=>'Select','options'=>$name==='motionRef'?$motion:$lux];
                 $columns[]=['name'=>$name,'caption'=>$captions[$name],'width'=>in_array($name,['motionRef','luxRef','dayScenes','nightScenes'],true)?'180px':'100px','edit'=>$edit];
             }
+            $columns[]=['name'=>'inheritAll','caption'=>'Vorgaben zuruecksetzen','width'=>'150px','edit'=>['type'=>'CheckBox']];
             $scopeColumns=array_values(array_filter($columns,static fn($c)=>!in_array($c['name'],['title','group','colorFeedbackId','onlineFeedbackId'],true)));
             $callback=static function(string $list,bool $scope,array $fields):string {
                 $pairs=[];
-                foreach (array_merge(['ref','hash'],$fields) as $key) $pairs[]=var_export($key,true).' => ($'.$list.'['.var_export($key,true).'] ?? null)';
+                foreach (array_merge(['ref','hash','inheritAll'],$fields) as $key) $pairs[]=var_export($key,true).' => ($'.$list.'['.var_export($key,true).'] ?? null)';
                 return 'RCC_SaveLightingSettings($id, json_encode(['.implode(',',$pairs).']), '.($scope?'true':'false').');';
             };
             $fields=array_keys($this->lightingDefaults());
             return ['type'=>'ExpansionPanel','caption'=>'Adaptive Lichtsteuerung (RoomsCatalog EDIT)','expanded'=>false,'items'=>[
                 ['type'=>'Label','name'=>'LightingNotice','caption'=>'Nur Analyse. Keine Geraeteaktionen. Speichern aendert ausschliesslich EDIT; PROD-Uebernahme wie bisher.'],
-                ['type'=>'Label','caption'=>'Haus-/Raumvorgaben; beim Bearbeiten eines Eintrags werden die angezeigten Einstellungen als explizite Vorgaben gespeichert. Lampen-Katalogzeilen bleiben unveraendert.'],
+                ['type'=>'Label','caption'=>'Haus-/Raumvorgaben werden geerbt. Nur geaenderte Werte werden als eigene Vorgabe gespeichert. Vorgaben zuruecksetzen entfernt eigene Lichtregeln, nicht den Katalogeintrag.'],
                 ['type'=>'List','name'=>'LightingScopes','caption'=>'Vorgaben Haus und Raeume','rowCount'=>5,'add'=>false,'delete'=>false,
                     'columns'=>$scopeColumns,'values'=>$scopes,'onEdit'=>$callback('LightingScopes',true,array_values(array_diff($fields,['colorFeedbackId','onlineFeedbackId'])))],
                 ['type'=>'List','name'=>'LightingRows','caption'=>'Vorhandene Licht-Katalogeintraege','rowCount'=>18,'add'=>false,'delete'=>false,
@@ -88,7 +89,21 @@ trait RCCLightingEditorTrait
             $catalog=IAHVoiceRuleLiteralReader::read($original);
             if (!is_array($catalog)||($input['hash']??'')!==hash('sha256',$original)) throw new RuntimeException('EDIT veraltet, neu laden.');
             $rows=IAHLightingCatalog::rows($catalog);$ref=(string)($input['ref']??'');
-            $rule=[];
+            if($scope) {
+                if($ref==='global') {$existing=(array)($catalog['global']['lighting']??[]);$effective=array_replace($this->lightingDefaults(),$existing);}
+                else {
+                    $room=isset($catalog['rooms'])?($catalog['rooms'][$ref]??null):($catalog[$ref]??null);
+                    if(!is_array($room)||!isset($room['domains'])) throw new RuntimeException('Raum nicht gefunden.');
+                    $existing=(array)($room['lighting']??[]);
+                    $effective=array_replace($this->lightingDefaults(),(array)($catalog['global']['lighting']??[]),$existing);
+                }
+            } else {
+                if(($rows[$ref]['kind']??'')!=='light') throw new RuntimeException('Lampe nicht im Katalog.');
+                $existing=$rows[$ref]['rule'];
+                $effective=array_replace($this->lightingDefaults(),$rows[$ref]['effective']);
+            }
+            $reset=($input['inheritAll']??false)===true;
+            $rule=$reset?array_diff_key($existing,$this->lightingDefaults()):$existing;
             foreach($this->lightingDefaults() as $key=>$default) {
                 if(!array_key_exists($key,$input)||$input[$key]===null) continue;
                 $value=$input[$key];
@@ -106,20 +121,21 @@ trait RCCLightingEditorTrait
                     if(in_array($key,['dayColor','nightColor'],true)&&$value!==''&&!preg_match('/^#[a-fA-F0-9]{6}$/D',$value)) throw new RuntimeException('Farbe als #RRGGBB eingeben.');
                     if(in_array($key,['motionRef','luxRef'],true)&&$value!==''&&($rows[$value]['kind']??'')!==($key==='motionRef'?'motion':'lux')) throw new RuntimeException('Sensorreferenz nicht im Katalog.');
                 }
-                $rule[$key]=$value;
+                if(!$reset && $value!==($effective[$key]??null)) $rule[$key]=$value;
             }
             if ($scope) {
-                if ($ref==='global') $catalog['global']['lighting']=array_replace((array)($catalog['global']['lighting']??[]),$rule);
+                if ($ref==='global') $catalog['global']['lighting']=$rule;
                 else {
                     $path=isset($catalog['rooms'])?['rooms',$ref]:[$ref];
                     $room=isset($catalog['rooms'])?($catalog['rooms'][$ref]??null):($catalog[$ref]??null);
                     if(!is_array($room)||!isset($room['domains'])) throw new RuntimeException('Raum nicht gefunden.');
-                    $catalog=IAHLightingCatalog::setRule($catalog,$path,$rule);
+                    $catalog=IAHLightingCatalog::setRule($catalog,$path,$rule,true);
                 }
             } else {
                 if (($rows[$ref]['kind']??'')!=='light') throw new RuntimeException('Lampe nicht im Katalog.');
-                $catalog=IAHLightingCatalog::setRule($catalog,$rows[$ref]['path'],$rule);
+                $catalog=IAHLightingCatalog::setRule($catalog,$rows[$ref]['path'],$rule,true);
             }
+            if($catalog===IAHVoiceRuleLiteralReader::read($original)) throw new RuntimeException('Keine Aenderung erforderlich.');
             $next=IAHLightingCatalog::encode($catalog);
             if ((string)IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT gleichzeitig geaendert.');
             $backup=$this->catalogBackupCurrentEdit($edit,$original,'before_lighting_edit');
