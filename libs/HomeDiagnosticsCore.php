@@ -270,6 +270,37 @@ final class IAHHomeDiagnosticsCore
             'writeErrorsSinceModuleStart'=>(int)($sink['errors']??0)];
     }
 
+    /** Source freshness differs from the bounded diagnostic sample and from variable callbacks. */
+    public static function knxCoverage(array $items,array $protocols,array $sample,array $data,int $now,int $interval): array
+    {
+        $health=$data['observation']??[];$grace=max(120,$interval*4);
+        $ids=[];foreach($protocols as $p) if(preg_match('/^KNX /i',(string)($p['module']??''))) $ids[$p['id']]=true;
+        $lastMetadata=0;
+        foreach($items as $item) foreach($item['states']??[] as $role=>$value) {
+            if(isset($ids[$item['ids'][$role]??0])&&($value['available']??false))
+                $lastMetadata=max($lastMetadata,(int)($value['updated']??0));
+        }
+        $lastSample=0;
+        foreach($sample as $e) if(($e['kind']??'')==='knx') $lastSample=max($lastSample,(float)($e['time']??0));
+        $lastRaw=(float)($health['lastRawAt']??0);
+        $lastAccepted=max($lastSample,(float)($health['lastAcceptedAt']??0));
+        $mtime=(int)($health['fileMtime']??0);
+        $coverage=$data['coverage']??'unknown';
+        if(($data['loggerActive']??null)===false) $state='logger_inactive';
+        elseif($coverage!=='filtered') $state=$coverage;
+        elseif(!empty($health['discarding'])||!empty($health['incompleteTail'])) $state='incomplete_or_oversized_line';
+        elseif(($health['pendingBytes']??0)>0) $state='pending_input';
+        elseif($lastAccepted>=$now-$grace&&$lastSample<$now-$grace) $state='journal_sample_lagging';
+        elseif($lastSample>=$now-$grace) $state='recent_sample';
+        elseif($lastRaw>=$now-$grace) $state='no_recent_filtered_telegrams';
+        elseif($mtime>0&&$mtime<$now-$grace) $state='logger_file_not_recent';
+        elseif($lastMetadata>$lastAccepted+$grace&&$lastMetadata>=$now-$grace) $state='knx_metadata_ahead_of_sample';
+        else $state='no_recent_sample';
+        return $health+['state'=>$state,'lastSampleAt'=>$lastSample?:null,'lastKnxMetadataUpdate'=>$lastMetadata?:null,
+            'metadataAhead'=>($lastMetadata>$lastAccepted+$grace&&$lastMetadata>=$now-$grace),
+            'graceSeconds'=>$grace,'note'=>'KNX-Instanzmetadaten können lokale Emulation enthalten; Abweichung ist kein Beweis eines Busausfalls.'];
+    }
+
     /** Compare actual variable observations; distinguish repeats, default values and unobserved feedback. */
     public static function correlations(array $rows,array $events,int $now,array $snapshots=[]): array
     {
@@ -296,11 +327,18 @@ final class IAHHomeDiagnosticsCore
             }
             $snapshot=$stateByRef[$ref]['status']??[];
             $current=IAHAdaptiveLightingCore::power($row,$snapshot);
+            // The status callback can precede the command-variable callback in the same bus cycle.
+            // Accept only a directly observed matching value within 200ms, with current compatible status
+            // and no later conflicting observation; this is temporal compatibility, not causal proof.
+            $nearPrior=null;
+            foreach($feedback as $f) if($f['time']<$t) $nearPrior=$f;
+            $sameCycle=!$after&&$nearPrior!==null&&($t-$nearPrior['time'])<=0.2&&$current===$wanted
+                &&IAHAdaptiveLightingCore::power($row,['available'=>true,'value'=>$nearPrior['value']??null])===$wanted;
             $alreadyMatches=($latest['changed']??null)===false&&IAHLightingCatalog::initialized($snapshot)&&$current===$wanted
                 &&(int)($snapshot['updated']??0)>0&&(float)$snapshot['updated']<=$t;
             // A current matching status updated later is not a missing-feedback case; timing/causality remain unknown.
             $laterMatching=IAHLightingCatalog::initialized($snapshot)&&$current===$wanted&&(int)($snapshot['updated']??0)>$t;
-            if(!$ack&&!$alreadyMatches&&!$laterMatching) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>$after?'observed_status_mismatch':'no_observed_status_update',
+            if(!$ack&&!$alreadyMatches&&!$laterMatching&&!$sameCycle) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>$after?'observed_status_mismatch':'no_observed_status_update',
                 'commandId'=>$command,'statusId'=>$status,'observedAt'=>$t,'currentPower'=>$current,'commandChanged'=>$latest['changed']??null,
                 'note'=>'Nur Variablenbeobachtung; kein nachgewiesener Schaltbefehl. Fehlende Beobachtung ist kein Defektbeweis.'];
             $duplicates=0;
