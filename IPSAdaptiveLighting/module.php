@@ -10,6 +10,7 @@ class IPSAdaptiveLighting extends IPSModule
         $this->RegisterPropertyBoolean('Active',false);
         $this->RegisterPropertyInteger('CatalogScriptID',0);
         $this->RegisterPropertyInteger('Interval',10);
+        $this->RegisterPropertyString('ReportRoom','');
         $this->RegisterAttributeString('Memory','{}');
         $this->RegisterVariableString('Summary','Zusammenfassung','',0);
         $this->RegisterVariableString('Analysis','Lichtanalyse JSON','',1);
@@ -40,7 +41,7 @@ class IPSAdaptiveLighting extends IPSModule
             unset($result['memory']);
             $counts=array_count_values(array_column($result['items'],'proposal'));
             $result+=['schema'=>1,'mode'=>'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'counts'=>$counts];
-            $summary=count($result['items']).' Lampen; '.($counts['would_on']??0).' Einschaltvorschlaege; '.($counts['disabled']??0).' noch nicht konfiguriert. Keine Geraeteaktionen.';
+            $summary=(count($result['items'])-($counts['linked']??0)).' selbststaendige Lichtregeln, '.($counts['linked']??0).' verknuepfte Eintraege; '.($counts['would_on']??0).' Einschaltvorschlaege; '.($counts['disabled']??0).' noch nicht konfiguriert. Keine Geraeteaktionen.';
             $this->SetValue('Analysis',IAHLightingCatalog::json($result));
             $this->SetValue('Summary',$summary);
         } catch(Throwable $e) {
@@ -57,8 +58,19 @@ class IPSAdaptiveLighting extends IPSModule
     public function GetConfigurationForm(): string
     {
         $report=json_decode((string)$this->GetValue('Analysis'),true)?:[];
-        $values=[];
-        foreach (($report['items']??[]) as $item) $values[]=array_intersect_key($item,array_flip(['room','title','period','proposal','reason','brightness','color','scene']));
+        $values=[];$rooms=[];$selected=$this->ReadPropertyString('ReportRoom');
+        foreach (($report['items']??[]) as $item) {
+            $rooms[$item['room']]=$item['roomLabel']??$item['room'];
+            if($selected!==''&&$selected!==$item['room']) continue;
+            $value=array_intersect_key($item,array_flip(['room','title','period','proposal','reason','brightness','color','scene']));
+            $value['room']=$rooms[$item['room']];
+            $value['period']=['day'=>'Tag','night'=>'Nacht','linked'=>'Verknüpft','unknown'=>'Unbekannt'][$value['period']]??$value['period'];
+            $value['proposal']=['disabled'=>'Nicht freigegeben','blocked'=>'Gesperrt','unknown'=>'Unklar','would_on'=>'Einschalten','keep'=>'Beibehalten','observe'=>'Beobachten','linked'=>'Siehe Haupteintrag'][$value['proposal']]??$value['proposal'];
+            $values[]=$value;
+        }
+        asort($rooms,SORT_NATURAL|SORT_FLAG_CASE);
+        $options=[['caption'=>'Alle Räume','value'=>'']];
+        foreach($rooms as $key=>$name) $options[]=['caption'=>$name,'value'=>(string)$key];
         $columns=[];
         foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','proposal'=>'Vorschlag','reason'=>'Begruendung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
@@ -67,6 +79,7 @@ class IPSAdaptiveLighting extends IPSModule
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>5,'maximum'=>60],
+            ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (übernehmen und neu öffnen)','options'=>$options],
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id); echo "Analyse abgeschlossen. Neu laden.";'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],

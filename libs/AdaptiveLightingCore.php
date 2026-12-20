@@ -12,7 +12,7 @@ final class IAHAdaptiveLightingCore
 
     public static function power(array $row,array $status): ?bool
     {
-        if (!($status['available']??false)) return null;
+        if (!IAHLightingCatalog::initialized($status)) return null;
         $value=$status['value'];
         $mapping=$row['stateMapping']??[];
         if (array_key_exists('on',$mapping)&&array_key_exists('off',$mapping)) {
@@ -36,6 +36,13 @@ final class IAHAdaptiveLightingCore
         foreach ($rows as $ref=>$row) {
             if ($row['kind']!=='light') continue;
             $r=$row['effective'];
+            $primary=IAHLightingCatalog::groupTarget($rows,$ref);
+            if($primary!==null) {
+                $items[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],
+                    'period'=>'linked','proposal'=>'linked','reason'=>'Gemeinsame Regel bei '.$rows[$primary]['title'],'groupRef'=>$primary,
+                    'brightness'=>null,'color'=>'','scene'=>''];
+                continue;
+            }
             $start=self::minute((string)($r['dayStart']??'05:00'));
             $end=self::minute((string)($r['nightStart']??'22:00'));
             $period=$start!==null && $end!==null && $start!==$end
@@ -50,7 +57,7 @@ final class IAHAdaptiveLightingCore
             $power=self::power($row,$status);
             $hold=max(5,min(3600,(int)($r['holdSeconds']??120)));
             $last=(int)($previous[$ref]['lastMotion']??0);
-            if (($motion['available']??false) && $motion['value']===true) $last=$now;
+            if (IAHLightingCatalog::initialized($motion) && $motion['value']===true) $last=$now;
             $next[$ref]=['lastMotion'=>$last];
             $allowed=$period!=='unknown' && (bool)($r[$period.'Allowed']??false);
             $brightness=max(0,min(100,(int)($r[$period.'Brightness']??($period==='night'?15:70))));
@@ -59,12 +66,13 @@ final class IAHAdaptiveLightingCore
             $slot=max(15,min(240,(int)($r['sceneMinutes']??60)));
             $scene=$pool ? $pool[(int)(floor($now/($slot*60))%count($pool))] : '';
             $action='unknown'; $reason='Unvollstaendige Daten';
-            if (empty($r['enabled'])) {$action='disabled';$reason='Noch nicht freigegeben';}
+            if (!empty($row['rule']['groupRef'])) {$action='unknown';$reason='Lichtgruppenzuordnung ungueltig; neu pruefen';}
+            elseif (empty($r['enabled'])) {$action='disabled';$reason='Noch nicht freigegeben';}
             elseif ($period==='unknown') {$reason='Ungueltige Zeitgrenzen';}
             elseif (!$allowed) {$action='blocked';$reason='Zeitprofil sperrt Automatik';}
-            elseif (!($motion['available']??false) || !is_bool($motion['value'])) {$reason='Keine eindeutige Bewegungsrueckmeldung';}
+            elseif (!IAHLightingCatalog::initialized($motion) || !is_bool($motion['value'])) {$reason='Keine eindeutige Bewegungsrueckmeldung';}
             elseif ($power===null) {$reason='Kein eindeutig interpretierbarer Lichtstatus';}
-            elseif (!empty($r['luxLimit']) && (!($lux['available']??false) || !is_numeric($lux['value']))) {$reason='Luxgrenze ohne lesbaren Sensor';}
+            elseif (!empty($r['luxLimit']) && (!IAHLightingCatalog::initialized($lux) || !is_numeric($lux['value']))) {$reason='Luxgrenze ohne lesbaren Sensor';}
             elseif (!empty($r['luxLimit']) && $lux['value']>(float)$r['luxLimit']) {$action='blocked';$reason='Ausreichend Tageslicht';}
             elseif ($motion['value'] || ($last>0 && $now-$last<$hold)) {
                 $action=$power?'keep':'would_on';
@@ -73,7 +81,7 @@ final class IAHAdaptiveLightingCore
                 // A manual or legacy script activation must never be treated as ours.
                 $action='observe';$reason='Keine Bewegung; Ausschalten erst nach Nachweis einer Automatik-Sitzung';
             }
-            $items[]=['ref'=>$ref,'room'=>$row['room'],'title'=>$row['title'],'period'=>$period,'proposal'=>$action,
+            $items[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],'period'=>$period,'proposal'=>$action,
                 'reason'=>$reason,'brightness'=>$brightness,'color'=>$color,'scene'=>$scene,'power'=>$power,'motion'=>$motion,'lux'=>$lux,'status'=>$status];
         }
         return ['items'=>$items,'memory'=>$next,'deviceActions'=>0];
