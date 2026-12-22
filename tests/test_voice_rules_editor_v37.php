@@ -24,7 +24,9 @@ ck37ui(str_contains($html,'V3.7.1 – Szenen und eigene Alexa-Befehle')
     && str_contains($html,'VoiceRuleRows')
     && str_contains($html,'VoiceNewKind')
     && str_contains($html,'IAH_ImportLegacyVoiceRuleDrafts')
-    && str_contains($html,'IAH_PublishVoiceRules'),
+    && str_contains($html,'IAH_PreviewUnifiedEditPublish')
+    && str_contains($html,'IAH_PublishUnifiedEditSections')
+    && !str_contains($html,'IAH_PublishVoiceRules'),
     'form must expose central rule table, new rules, legacy import and PROD approval');
 ob_start();$module->PublishVoiceRules();$refused=ob_get_clean();
 ck37ui(str_contains($refused,'aktuelle Vorschau')
