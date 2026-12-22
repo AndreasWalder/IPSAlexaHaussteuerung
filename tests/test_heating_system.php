@@ -144,3 +144,28 @@ checkHeating(isset($editor->catalog['dataSources']['irrigation'], $editor->catal
     && !isset($editor->catalog['dataSources']['heating_system']['metrics']['warm_temp'])
     && $editor->catalog['dataSources']['heating_system']['allowWrites'] === false,
     'EDIT preserves other providers and publishes only verified, read-only heating bindings');
+
+function IPS_GetInstanceListByModuleID(string $id): array {
+    return $id==='{D3C9DDB1-3DC9-4517-A478-1049E405B4BB}'?($GLOBALS['afdInstances']??[]):[];
+}
+function IPS_GetChildrenIDs(int $id): array {
+    return $id===4321?[4322]:[];
+}
+$GLOBALS['afdInstances']=[4321];
+$now=time();$afd=['Schema'=>1,'WriteEnabled'=>false,'At'=>$now,'ReceivedAt'=>$now,'SampleAt'=>$now-30,'Valid'=>true,'Meta'=>['pollIntervalSeconds'=>60],
+    'Measurements'=>['fireRoomTemperature'=>110.246,'burnOffState'=>'Abbrand Schliessphase','burnOffStateRaw'=>28,'batteryCritical'=>false,'operationCycles'=>1033,'maxFireRoomTemperature'=>529.909,'batteryPackVoltage'=>4.884],
+    'History'=>['LastIgnition'=>$now-3600,'ObservedIgnitionsToday'=>1,'ObservedSince'=>$now-7200]];
+$GLOBALS['variables'][4322]=['object'=>['ParentID'=>4321,'ObjectIdent'=>'AFDStatus'],'variable'=>['VariableType'=>3],'value'=>json_encode($afd)];
+checkHeating(IAHHeatingSystemQuery::topic('Wie geht es meinen Ofen?')==='kachelofen','plain oven status is AFD');
+checkHeating(IAHHeatingSystemQuery::topic('Wie warm ist mein Backofen?')!=='kachelofen','no kitchen oven hijack');
+checkHeating(iah_vir_classify(['text'=>'Wie geht es meinem Ofen?'])['category']==='query','stove routes to house query');
+$stove=$read('Wie geht es meinen Ofen?');
+checkHeating($stove['answerSource']==='heating_kachelofen'&&str_contains($stove['answer'],'110,2 °C')&&count($stove['displayRows'])>10,'voice and APL rows from validated bridge');
+checkHeating(str_contains($read('Wann habe ich den Kachelofen zuletzt eingeheizt?')['answer'],date('d.m.Y H:i',$now-3600)),'observed ignition voice');
+checkHeating(str_contains($read('Wie oft habe ich heute den Kachelofen eingeheizt?')['answer'],'Heizstarts: 1'),'count observed starts today');
+checkHeating(str_contains($read('Wie viel Fernwärme spart der Kachelofen?')['answer'],'misst keine'),'no energy saving invented');
+checkHeating(str_contains(IAHHeatingSystemQuery::stoveQuery($catalog,'Schalte den Kachelofen ein')['answer'],'nicht steuern'),'read only');
+checkHeating(str_contains(IAHHeatingSystemQuery::stoveQuery([], 'Wie geht es meinem Ofen?')['answer'],'nicht für lesende Abfragen'),'catalog authorization');
+$afd['ReceivedAt']=$now-100;$GLOBALS['variables'][4322]['value']=json_encode($afd);
+checkHeating(!str_contains($read('Wie geht es meinen Ofen?')['answer'],'110,2')&&str_contains($read('Wie geht es meinen Ofen?')['answer'],'nicht verfügbar'),'stale live answer refused');
+echo "PASS Hafnertec AFD voice, visual, authorization and stale handling\n";

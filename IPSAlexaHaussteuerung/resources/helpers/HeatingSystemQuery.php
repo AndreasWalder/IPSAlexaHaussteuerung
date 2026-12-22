@@ -12,6 +12,7 @@ final class IAHHeatingSystemQuery
         'solarheizung' => 'Solarheizung',
         'hausheizung' => 'Hausheizung',
         'dachrinnenheizung' => 'Dachrinnenheizung',
+        'kachelofen' => 'Kachelofen',
     ];
     private const OVERVIEW = [
         'fern_status', 'fern_heute', 'haus_vorlauf', 'haus_pumpe',
@@ -27,6 +28,7 @@ final class IAHHeatingSystemQuery
 
     public static function topic(string $text): ?string
     {
+        if (self::stoveTopic($text)) return 'kachelofen';
         $q = self::normalize($text);
         if (!preg_match('/^(?:und )?(?:wie|wieviel|welche\w*|was|wo|wann|seit wann|warum|ist|sind|hat|'
             . 'laufen?|laeuft|status|details|uebersicht|zeige?|sage? mir|gibt es|zaehle|alle (?:werte|details))\b/', $q)
@@ -48,6 +50,127 @@ final class IAHHeatingSystemQuery
                 && !preg_match('/\b(?:im|in|auf der|in der) [a-z]/', $q) => 'anlage',
             default => null,
         };
+    }
+
+    /** The user's plain "Ofen" means the AFD for status questions, never Backofen/HomeConnect. */
+    public static function stoveTopic(string $text): bool
+    {
+        $q=self::normalize($text);
+        if (preg_match('/\b(?:back ?ofen\w*|dampfgar\w*|mikrowelle|pizzaofen|backen|kochfeld)\b/',$q)) return false;
+        $explicit=preg_match('/\b(?:kachel ?ofen\w*|hafnertec|afd|kamin ?ofen\w*|feuerraum)\b/',$q)===1;
+        if (!$explicit&&!preg_match('/\bofen(?:s|status)?\b/',$q)) return false;
+        if ($explicit&&preg_match('/^(?:schalt|schalte|starte|stoppe|heize|zuende|oeffne|schliesse|setze|stell|stelle)\b/',$q)) return true;
+        return preg_match('/^(?:und )?(?:wie\w*|was|wann|seit wann|warum|ist|sind|hat|zeigt?|zeige|sage?|status|details|uebersicht|laeuft|brennt|glueht|welche\w*|gibt es|kannst du|pruefe|kontrolliere)\b/',$q)===1
+            || preg_match('/^(?:mein(?:en|em|er)? )?(?:kachel ?ofen|ofen|hafnertec|afd)(?: (?:status|daten|details|uebersicht|temperatur|verlauf))?$/D',$q)===1;
+    }
+
+    private static function stoveStatus(): ?array
+    {
+        try {
+            if (!function_exists('IPS_GetInstanceListByModuleID')||!function_exists('IPS_GetChildrenIDs')) return null;
+            $instances=IPS_GetInstanceListByModuleID('{D3C9DDB1-3DC9-4517-A478-1049E405B4BB}');
+            if (count($instances)!==1) return null;
+            $id=(int)$instances[0];$matches=[];
+            foreach (IPS_GetChildrenIDs($id) as $child) {
+                if (!IPS_VariableExists($child)) continue;
+                $o=IPS_GetObject($child);$v=IPS_GetVariable($child);
+                if (($o['ParentID']??0)===$id&&($o['ObjectIdent']??'')==='AFDStatus'&&($v['VariableType']??-1)===3) $matches[]=$child;
+            }
+            if (count($matches)!==1) return null;
+            $raw=GetValue($matches[0]);
+            if (!is_string($raw)||strlen($raw)>64*1024) return null;
+            $s=json_decode($raw,true);
+            if (!is_array($s)||($s['Schema']??null)!==1||($s['WriteEnabled']??true)!==false) return null;
+            $now=time();$at=$s['At']??null;$received=$s['ReceivedAt']??null;$sample=$s['SampleAt']??null;$poll=$s['Meta']['pollIntervalSeconds']??null;
+            $fresh=($s['Valid']??false)===true&&is_int($at)&&$at<=$now&&$now-$at<=90
+                &&is_int($received)&&$received<=$now&&$now-$received<=90&&is_int($sample)&&$sample<=$now
+                &&is_int($poll)&&$poll>=60&&$poll<=3600&&$now-$sample<=$poll+90;
+            $s['Valid']=$fresh;return $s;
+        } catch(Throwable $ignored) {return null;}
+    }
+
+    public static function stoveQuery(array $catalog,string $text): array
+    {
+        $result=['handled'=>true,'localHouseQuery'=>true,'answerSource'=>'heating_kachelofen','displayTitle'=>'Kachelofen · Hafnertec AFD',
+            'displayIcon'=>'heizung','displayRows'=>[],'contextEligible'=>false];
+        $q=self::normalize($text);
+        if (preg_match('/^(?:schalt|schalte|starte|stoppe|heize|zuende|oeffne|schliesse|setze|stell|stelle)\b/',$q))
+            return $result+['answer'=>'Den Kachelofen kann ich ausschließlich auslesen, nicht steuern.'];
+        $source=$catalog['dataSources'][self::KEY]??null;
+        if (!is_array($source)||($source['provider']??'')!==self::PROVIDER||($source['domain']??'')!=='heizung'||($source['kiEnabled']??false)!==true)
+            return $result+['answer'=>'Die Heizungsanlage ist im RoomsCatalog noch nicht für lesende Abfragen freigegeben.'];
+        $s=self::stoveStatus();
+        if ($s===null) return $result+['answer'=>'Die Kachelofenanalyse in IPSAdaptiveHeating ist noch nicht verfügbar oder nicht eindeutig zugeordnet.'];
+        $current=$s['Valid']===true;$m=$s['Measurements']??[];$h=$s['History']??[];
+        $date=static fn($ts)=>is_int($ts)&&$ts>0?date('d.m.Y H:i',$ts):'Noch nicht beobachtet';
+        $num=static fn($v,$unit='',$digits=1)=>is_numeric($v)&&is_finite((float)$v)?trim(number_format((float)$v,$digits,',','.').' '.$unit):'Nicht verfügbar';
+        $safe=static fn($v)=>is_string($v)?mb_substr(trim(strip_tags($v)),0,100,'UTF-8'):'Nicht verfügbar';
+        $rows=[];$add=static function(string $key,string $label,string $value)use(&$rows):void{$rows[$key]=['label'=>$label,'value'=>$value];};
+        $temp=$current?$num($m['fireRoomTemperature']??null,'°C'):'Nicht aktuell';
+        $phase=$current?$safe($m['burnOffState']??null):'Nicht aktuell';
+        $add('quality','Datenstatus',$current?'Aktuell':'Nicht aktuell');
+        $add('temperature','Feuerraum',$temp);
+        $add('phase','Abbrandphase',$phase);
+        $add('start','Letztes beobachtetes Einheizen',$date($h['LastIgnition']??null));
+        $add('end','Letztes beobachtetes Abbrandende',$date($h['LastEnd']??null));
+        $add('today','Heute beobachtete Heizstarts',isset($h['ObservedIgnitionsToday'])&&date('Y-m-d',(int)($s['At']??0))===date('Y-m-d')?(string)$h['ObservedIgnitionsToday']:'Nicht verfügbar');
+        $episode=$h['Active']??$h['LastEpisode']??[];
+        $add('active_duration','Aktuell beobachtete Abbranddauer',$current&&isset($h['Active']['StartAt'],$s['SampleAt'])?$num(max(0,$s['SampleAt']-$h['Active']['StartAt'])/60,'Min.',0):'Nicht verfügbar');
+        $add('duration','Letzter vollständig beobachteter Abbrand',isset($h['LastEpisode']['DurationSeconds'])&&empty($h['LastEpisode']['Interrupted'])?$num($h['LastEpisode']['DurationSeconds']/60,'Min.',0):'Noch nicht verfügbar');
+        $add('episode_peak','Beobachtete Spitzentemperatur',$num($episode['PeakC']??null,'°C'));
+        $add('since','Beobachtung seit',$date($h['ObservedSince']??null));
+        if ($current) {
+            foreach (['operationCycles'=>['Betriebszyklen','',0],'maxFireRoomTemperature'=>['Max. Feuerraum laut AFD','°C',1],
+                'maxBoardTemperature'=>['Max. Platine laut AFD','°C',1],'batteryPackVoltage'=>['Gesamtspannung','V',3],
+                'batteryVoltageApp'=>['Spannung nach App-Skalierung','V',3],'burnOffStateRaw'=>['Statuscode','',0],
+                'softwareRevision'=>['Softwareversion','',0],'hardwareRevision'=>['Platinenversion','',0],
+                'statusFlags'=>['Statusflags','',0],'externalRelayFlags'=>['Relais-Rohwert','',0]] as $key=>[$label,$unit,$digits])
+                $add($key,$label,$num($m[$key]??null,$unit,$digits));
+            $add('critical','Batteriewarnflag',isset($m['batteryCritical'])?($m['batteryCritical']?'Aktiv':'Nicht aktiv'):'Nicht verfügbar');
+            $add('fault','Reglerdiagnose',($m['burnOffStateRaw']??null)===127?'Thermoelementfehler laut AFD':'Kein Thermoelementfehlerstatus; übrige Rohflags nicht vollständig entschlüsselt');
+            $add('age','Messwertalter',$num(time()-$s['SampleAt'],'s',0));
+        }
+        foreach ((array)($s['Rooms']??[]) as $room=>$r) {
+            if (!in_array($room,['EG Gang','EG Wohnzimmer','EG Küche','EG Wintergarten'],true)) continue;
+            $delta=$current?($h['Active']['RoomDelta'][$room]['DeltaK']??null):null;
+            $value=$num($r['Temperature']??null,'°C');
+            if (!$current||!isset($r['Updated'])||time()-$r['Updated']>1800) $value='Nicht aktuell';
+            elseif ($delta!==null) $value.=' · Δ '.$num($delta,'K');
+            $add('room_'.$room,$room,$value);
+        }
+        $select=match(true) {
+            preg_match('/\b(?:alle|details|uebersicht|zeige|status)\b/',$q)===1&&!preg_match('/statuscode|batterie|spannung|temperatur|relai|software|maximal|platine/',$q) => [],
+            preg_match('/einspar|verbrauch|leistung|kilowatt|\bkwh\b/',$q)===1=>['unmeasured'],
+            preg_match('/wann|seit wann|zuletzt|letztes/',$q)===1&&preg_match('/ende|beendet|ausgebrannt/',$q)===1=>['end'],
+            preg_match('/wie oft|wie viele.*(?:heiz|abbrand)|heute.*(?:heiz|abbrand)/',$q)===1=>['today','since'],
+            preg_match('/wann|zuletzt|letztes|angeheizt|eingeheizt/',$q)===1=>['start','since'],
+            preg_match('/dauer|wie lange/',$q)===1=>['active_duration','duration'],
+            preg_match('/betrieb.*zykl|zyklen/',$q)===1=>['operationCycles'],
+            preg_match('/platine|board/',$q)===1&&preg_match('/temperatur|warm|heiss|max/',$q)===1=>['maxBoardTemperature'],
+            preg_match('/maximal|hoechst|rekord/',$q)===1=>['maxFireRoomTemperature'],
+            preg_match('/spitze|spitzen/',$q)===1=>['episode_peak'],
+            preg_match('/batterie|spannung|versorgung/',$q)===1=>['batteryPackVoltage','batteryVoltageApp','critical'],
+            preg_match('/software|firmware|version/',$q)===1=>['softwareRevision','hardwareRevision'],
+            preg_match('/statuscode|flags|relai|fehler|stoerung|alarm/',$q)===1=>['fault','burnOffStateRaw','statusFlags','externalRelayFlags','critical'],
+            preg_match('/raeume|raum|wohnzimmer|wintergarten|kueche|gang|auswirk|erwaerm/',$q)===1=>(array_values(array_filter(array_keys($rows),static fn($k)=>str_starts_with($k,'room_')))?:['room_missing']),
+            preg_match('/temperatur|wie warm|wie heiss|grad/',$q)===1=>['temperature'],
+            default=>[]
+        };
+        if ($select===['unmeasured']) return $result+['answer'=>'Die AFD misst keine Heizleistung oder eingesparte Fernwärme. Raumtemperaturen und Abbrandphasen werden beobachtet, eine belastbare Einsparung ist noch nicht berechnet.'];
+        $items=$select?array_intersect_key($rows,array_flip($select)):$rows;
+        $result['displayRows']=array_values($items);
+        if (!$select) {
+            $answer=$current?'Der Kachelofen meldet '.$phase.'. Im Feuerraum werden '.$temp.' gemessen.':'Die aktuellen Kachelofendaten sind nicht verfügbar.';
+            if ($current&&($m['burnOffStateRaw']??null)===127) $answer.=' Der AFD-Regler meldet einen Thermoelementfehler.';
+            if ($current&&($m['batteryCritical']??false)===true) $answer.=' Das Batteriewarnflag ist gesetzt.';
+            return $result+['answer'=>$answer.' Die Übersicht zeigt weitere Daten.'];
+        }
+        if (!$items) return $result+['answer'=>'Für diese Ofenfrage ist kein aktueller bzw. vollständig beobachteter Wert verfügbar.'];
+        $spoken=[];foreach ($items as $r) $spoken[]=$r['label'].': '.$r['value'];
+        $answer=implode('. ',array_slice($spoken,0,4)).'.';
+        if (!$current) $answer='Die Live-Daten sind nicht aktuell. '.$answer;
+        if (in_array('start',$select,true)||in_array('today',$select,true)) $answer.=' Gezählt werden beobachtete AFD-Phasenwechsel, keine vollständigen historischen Heizvorgänge.';
+        return $result+['answer'=>$answer];
     }
 
     public static function matchesVariable(array $metric): bool
@@ -216,6 +339,7 @@ final class IAHHeatingSystemQuery
     {
         $topic = self::topic($text);
         if ($topic === null) return null;
+        if ($topic === 'kachelofen') return self::stoveQuery($catalog,$text);
         $source = $catalog['dataSources'][self::KEY] ?? null;
         $result = [
             'handled' => true, 'localHouseQuery' => true, 'answerSource' => 'heating_' . $topic,
@@ -272,6 +396,13 @@ final class IAHHeatingSystemQuery
         if ($topic === 'anlage' && !$allDetails) {
             $rows = array_replace(array_intersect_key(array_fill_keys(self::OVERVIEW, null), $rows), $rows);
         }
+        if ($topic==='anlage'&&($stove=self::stoveStatus())!==null) {
+            $current=$stove['Valid']===true;
+            $m=$stove['Measurements']??[];
+            $label=$current&&is_numeric($m['fireRoomTemperature']??null)?self::number((float)$m['fireRoomTemperature']).' °C · '.(string)($m['burnOffState']??'Unbekannt'):'Nicht aktuell';
+            $rows['afd']=['label'=>'Kachelofen','value'=>$label];
+            if ($current) $spoken['afd']='Kachelofen '.$label;
+        }
         $result['displayRows'] = array_values($rows);
         if ($openValves) {
             $count = count($ventils);
@@ -291,7 +422,7 @@ final class IAHHeatingSystemQuery
         }
         $summary = [];
         if ($topic === 'anlage') {
-            foreach (['fern_status', 'warm_temp', 'haus_vorlauf', 'solar_leistung'] as $key) {
+            foreach (['fern_status', 'warm_temp', 'haus_vorlauf', 'solar_leistung','afd'] as $key) {
                 if (isset($spoken[$key])) $summary[] = $spoken[$key];
             }
         }

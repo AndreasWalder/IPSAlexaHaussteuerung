@@ -1952,6 +1952,12 @@ function iah_rc_voice_engine(
         }
         $catalog=$previewCatalog??($cfg['_catalog_snapshot']??iah_rc_load_catalog($catalogId));
         $memoryCatalog=$catalog; // Runtime provider overlays may contain transient data; never fingerprint those.
+        // AFD is a verified read-only heating source, not a cooking appliance or generic archive query.
+        if (IAHHeatingSystemQuery::stoveTopic($text)) {
+            $stove=IAHHeatingSystemQuery::stoveQuery($catalog,$text);
+            $readDetails=[['tool'=>'heating_kachelofen','result'=>$stove['displayRows']]];
+            return $costFinish($stove);
+        }
         if ($costInstanceId > 0 && function_exists('IAH_GetHomeConnectCatalog')) {
             try {
                 $homeCatalog = json_decode(IAH_GetHomeConnectCatalog($costInstanceId), true, 512, JSON_THROW_ON_ERROR);

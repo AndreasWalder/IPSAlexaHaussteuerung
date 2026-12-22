@@ -198,6 +198,8 @@ function iah_vir_classify(array $input,array $saved=[]): array
         return array_replace($result,['category'=>'query','reason'=>'weather_care_question']);
     if (preg_match('/\\b(?:fussball|bundesliga|tabelle|fc bayern|bayern)\\b/u', $text))
         return array_replace($result,['category'=>'query','reason'=>'football_question']);
+    if (IAHHeatingSystemQuery::stoveTopic($text))
+        return array_replace($result,['category'=>'query','reason'=>'kachelofen_question']);
     if (IAHHomeConnect::recognizes($text))
         return array_replace($result,['category'=>'query','reason'=>'home_connect_question']);
     if (IAHHeatingSystemQuery::topic($text) !== null)
