@@ -306,11 +306,34 @@ trait IAHVisualNavigationGroupTrait
         return json_encode($rows,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
     }
 
+    /**
+     * Bind the preview to the actual source bytes, not just the display rows.
+     * Targets and settings can change without altering a row's title or key.
+     * Store only the hash; configuration contents may contain credentials.
+     */
+    private function unifiedPublishSourceHash(): string
+    {
+        $ctx=$this->navigationPublishContext();
+        $sources=[
+            'ids'=>$ctx['ids'],
+            'catalogId'=>$ctx['catalogId'],
+            'prod'=>$ctx['prodSource'],
+            'edit'=>$ctx['editSource'],
+            'catalog'=>$ctx['catalogSource'],
+            'aplDraft'=>$this->ReadAttributeString('VisualNavDraft')
+        ];
+        foreach (['LaunchCatalog','PageMappings','RendererDomains'] as $name)
+            $sources[$name]=$this->ReadPropertyString($name);
+        return hash('sha256',serialize($sources));
+    }
+
     /** Preflight all changed IAH sections without changing any PROD data. */
     public function PreviewUnifiedEditPublish(): string
     {
         $this->visualNavigationTrace('INFO','UNIFIED_PREVIEW_BEGIN');
         try {
+            $this->WriteAttributeString('UnifiedPublishPreview','');
+            $sourceHash=$this->unifiedPublishSourceHash();
             $rows=json_decode($this->GetUnifiedEditChanges(),true,512,JSON_THROW_ON_ERROR);
             $counts=['Navigation'=>0,'Sprachregeln'=>0,'APL'=>0];
             foreach ($rows as $row) {
@@ -336,8 +359,10 @@ trait IAHVisualNavigationGroupTrait
                 if ($this->ReadAttributeString('VisualNavDraftPreview')==='')
                     throw new \RuntimeException('APL-Vorschau fehlgeschlagen.');
             }
+            if (!hash_equals($sourceHash,$this->unifiedPublishSourceHash()))
+                throw new \RuntimeException('Quellen während der Vorschau geändert. Bitte erneut prüfen.');
             $state=['at'=>time(),'hash'=>hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR)),
-                'counts'=>$counts,'ok'=>true];
+                'sourceHash'=>$sourceHash,'counts'=>$counts,'ok'=>true];
             $this->WriteAttributeString('UnifiedPublishPreview',json_encode($state,JSON_THROW_ON_ERROR));
             $this->WriteAttributeString('UnifiedPublishNotice',
                 'Geprüft: Navigation '.$counts['Navigation'].', Sprachregeln '
@@ -369,9 +394,11 @@ trait IAHVisualNavigationGroupTrait
                 || (int)($preview['at']??0)<time()-600)
                 throw new \RuntimeException('Bitte die gemeinsame Vorschau erneut ausführen.');
             $rows=json_decode($this->GetUnifiedEditChanges(),true,512,JSON_THROW_ON_ERROR);
-            if (!hash_equals((string)$preview['hash'],
-                    hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR))))
-                throw new \RuntimeException('Änderungen seit Vorschau erkannt.');
+            if (!hash_equals((string)($preview['hash']??''),
+                    hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR)))
+                || !hash_equals((string)($preview['sourceHash']??''),$this->unifiedPublishSourceHash()))
+                throw new \RuntimeException('Änderungen seit Vorschau erkannt. Bitte erneut prüfen.');
+            $this->WriteAttributeString('UnifiedPublishPreview','');
             foreach ([
                 ['Navigation','PreviewSystemNavigationUpdate','PublishSystemNavigationUpdate',
                     'SystemNavigationPublishPreview'],

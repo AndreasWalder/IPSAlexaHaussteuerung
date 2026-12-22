@@ -38,10 +38,11 @@ $module->WriteAttributeString('SystemNavigationMigrationReceipt',''); // deliber
 $form=json_decode($module->GetConfigurationForm(),true,512,JSON_THROW_ON_ERROR);
 $ui=json_encode($form,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
 navCurrentCheck(str_contains($ui,'Navigation & Tabs')
-    && str_contains($ui,'IAH_PreviewSystemNavigationUpdate')
-    && str_contains($ui,'IAH_PublishSystemNavigationUpdate'),
-    'the permanent Navigation & Tabs editor and publish controls must remain');
-foreach(['IAH_PreviewSystemNavigationCutover','IAH_CleanupSystemNavigation',
+    && str_contains($ui,'IAH_PreviewUnifiedEditPublish')
+    && str_contains($ui,'IAH_PublishUnifiedEditSections'),
+    'the permanent editor and current unified publish controls must remain');
+foreach(['IAH_PreviewSystemNavigationUpdate','IAH_PublishSystemNavigationUpdate',
+    'IAH_PreviewSystemNavigationCutover','IAH_CleanupSystemNavigation',
     'IAH_RollbackSystemNavigation','IAH_PreviewRoomsCatalogAutoMigration',
     'IAH_ApplySystemNavigationImport','IAH_ScanSystemConfiguration'] as $retired)
     navCurrentCheck(!str_contains($ui,$retired),'retired control still visible: '.$retired);
@@ -95,3 +96,59 @@ navCurrentCheck(IPS_GetScriptContent(501)===IAHSystemNavigationEditor::encode($a
     'completed publish remains unchanged');
 
 echo "PASS V3.6.3: permanent navigation UI, guarded preview, backup, stale EDIT, no legacy receipt or Roomscatalog changes\n";
+
+
+// The current configuration form invokes the unified preview/publish path.
+// Test actual source changes that leave the rendered change list unchanged.
+$edit=$actual;
+$edit['navigation']['items']['nav2']['objectId']=57002;
+IPS_SetScriptContent($editId,IAHSystemNavigationEditor::encode($edit));
+$unifiedProd=IPS_GetScriptContent(501);
+$unifiedBackup=IPS_GetScriptContent($backupId);
+
+ob_start();$blocked=json_decode($module->PublishUnifiedEditSections(),true);ob_end_clean();
+navCurrentCheck($blocked['ok']===false
+    && IPS_GetScriptContent(501)===$unifiedProd
+    && IPS_GetScriptContent($backupId)===$unifiedBackup,
+    'unified publish must require a preview');
+
+$rows=$module->GetUnifiedEditChanges();
+ob_start();$checked=json_decode($module->PreviewUnifiedEditPublish(),true);ob_end_clean();
+navCurrentCheck($checked['ok']===true && $checked['counts']['Navigation']===1
+    && IPS_GetScriptContent(501)===$unifiedProd
+    && IPS_GetScriptContent($backupId)===$unifiedBackup
+    && IPS_GetScriptContent(502)===$roomsSource,
+    'unified navigation preview must be read-only: '.json_encode($checked));
+$edit['navigation']['items']['nav2']['objectId']=53544;
+IPS_SetScriptContent($editId,IAHSystemNavigationEditor::encode($edit));
+navCurrentCheck($module->GetUnifiedEditChanges()===$rows,
+    'fixture must keep the display rows identical after changing the target');
+ob_start();$stale=json_decode($module->PublishUnifiedEditSections(),true);ob_end_clean();
+navCurrentCheck($stale['ok']===false
+    && str_contains($stale['error'],'seit Vorschau')
+    && IPS_GetScriptContent(501)===$unifiedProd
+    && IPS_GetScriptContent($backupId)===$unifiedBackup,
+    'unified preview must reject a changed source even with identical rows');
+
+$edit['navigation']['items']['nav2']['objectId']=57002;
+IPS_SetScriptContent($editId,IAHSystemNavigationEditor::encode($edit));
+ob_start();$checked=json_decode($module->PreviewUnifiedEditPublish(),true);ob_end_clean();
+navCurrentCheck($checked['ok']===true,'fresh unified preview must pass');
+ob_start();$done=json_decode($module->PublishUnifiedEditSections(),true);ob_end_clean();
+navCurrentCheck($done['ok']===true && $done['completed']===['Navigation'],
+    'unified navigation publish must work: '.json_encode($done));
+$updated=require IPS_GetScriptFile(501);
+navCurrentCheck($updated['navigation']['items']['nav2']['objectId']===57002
+    && $updated['var']===$actual['var']
+    && IPS_GetScriptContent(502)===$roomsSource,
+    'unified publish must update only intended navigation');
+$snapshots=(require IPS_GetScriptFile($backupId))['snapshots'];
+$last=end($snapshots);
+navCurrentCheck(count($snapshots)<=5
+    && $last['sha256']===hash('sha256',$unifiedProd)
+    && $last['phpSource']===$unifiedProd,
+    'unified publish must keep verified backup with maximum five snapshots');
+ob_start();$reused=json_decode($module->PublishUnifiedEditSections(),true);ob_end_clean();
+navCurrentCheck($reused['ok']===false,'unified preview must not be reusable');
+
+echo "PASS current unified navigation UI: read-only preview, changed target rejection, verified publish, one-time approval, backup and RoomsCatalog protection\n";
