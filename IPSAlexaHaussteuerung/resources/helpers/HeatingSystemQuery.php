@@ -140,7 +140,7 @@ final class IAHHeatingSystemQuery
         }
         $select=match(true) {
             preg_match('/\b(?:alle|details|uebersicht|zeige|status)\b/',$q)===1&&!preg_match('/statuscode|batterie|spannung|temperatur|relai|software|maximal|platine/',$q) => [],
-            preg_match('/einspar|verbrauch|leistung|kilowatt|\bkwh\b/',$q)===1=>['unmeasured'],
+            preg_match('/spar|verbrauch|leistung|kilowatt|\bkwh\b/',$q)===1=>['unmeasured'],
             preg_match('/wann|seit wann|zuletzt|letztes/',$q)===1&&preg_match('/ende|beendet|ausgebrannt/',$q)===1=>['end'],
             preg_match('/wie oft|wie viele.*(?:heiz|abbrand)|heute.*(?:heiz|abbrand)/',$q)===1=>['today','since'],
             preg_match('/wann|zuletzt|letztes|angeheizt|eingeheizt/',$q)===1=>['start','since'],
