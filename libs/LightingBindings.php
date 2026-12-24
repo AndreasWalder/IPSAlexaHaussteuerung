@@ -138,6 +138,8 @@ final class IAHLightingBindings
                         'mappedIds'=>$shared,'note'=>'Vorhandene Instanzzuordnung, aber abweichender Gerätename. Erst physisch prüfen; Zusatzvariablen nicht automatisch vorschlagen.'];
                     continue;
                 }
+                // Explicit power supply uses a separate KNX status; never replace it with a single Hue endpoint.
+                if(!empty($row['rule']['hueConsumers'])&&($device['kind']??'')!=='knx_status') continue;
                 foreach(self::FIELDS as $field=>$role) {
                     $options=$device['properties'][$role]??[];
                     if(count($options)!==1) continue;

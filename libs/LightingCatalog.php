@@ -123,13 +123,37 @@ final class IAHLightingCatalog
         return $source;
     }
 
+    /** Narrow allowlist for official Hue Zigbee connectivity strings, no arbitrary text gets into reports. */
+    public static function hueConnectivityValue(mixed $value): ?bool
+    {
+        return match($value) {
+            'connected'=>true,
+            'disconnected','connectivity_issue','unidirectional_incoming'=>false,
+            default=>null
+        };
+    }
+
+    public static function isHueConnectivityVariable(int $id,array $meta): bool
+    {
+        if(($meta['VariableType']??-1)!==3||!IPS_VariableExists($id)) return false;
+        $parent=IPS_GetParent($id);
+        return IPS_InstanceExists($parent)&&strcasecmp((string)(IPS_GetInstance($parent)['ModuleInfo']['ModuleName']??''),'HUE Zigbee Connectivity')===0
+            &&strcasecmp((string)(IPS_GetObject($id)['ObjectIdent']??''),'State')===0;
+    }
+
     public static function value(int $id): array
     {
         if ($id <= 0 || !IPS_VariableExists($id)) return ['available'=>false];
         $meta = IPS_GetVariable($id);
         $value = GetValue($id);
+        $extra=[];
+        if(is_string($value)&&self::isHueConnectivityVariable($id,$meta)) {
+            $normalized=self::hueConnectivityValue($value);
+            if($normalized===null) return ['available'=>false,'reason'=>'unknown_hue_connectivity'];
+            $extra=['connectivityState'=>$value];$value=$normalized;
+        }
         if (!is_bool($value) && !is_int($value) && !is_float($value)) return ['available'=>false,'reason'=>'not_numeric'];
-        return ['available'=>true,'value'=>$value,'updated'=>(int)($meta['VariableUpdated'] ?? 0),'changed'=>(int)($meta['VariableChanged'] ?? 0)];
+        return ['available'=>true,'value'=>$value,'updated'=>(int)($meta['VariableUpdated'] ?? 0),'changed'=>(int)($meta['VariableChanged'] ?? 0)]+$extra;
     }
 
     public static function json(array $data): string

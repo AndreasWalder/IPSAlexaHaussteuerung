@@ -189,12 +189,22 @@ final class IAHHomeDiagnosticsVoice
         elseif($partial)$answer.=' Die Beobachtung ist unvollständig.';
         foreach(['status_missing'=>'Rückmeldung fehlt','variable_unavailable'=>'Variable nicht verfügbar','status_never_updated'=>'Rückmeldung nie aktualisiert',
             'observed_status_mismatch'=>'Abweichende Rückmeldung','no_observed_status_update'=>'Keine beobachtete Rückmeldungsänderung',
-            'knx_emulated_status'=>'KNX-Status prüfen','online_false'=>'Offline gemeldet'] as $key=>$label)
+            'knx_emulated_status'=>'KNX-Status prüfen','hue_power_invalid'=>'Hue-Stromversorgung prüfen','hue_offline_powered'=>'Hue offline bei KNX EIN',
+            'hue_power_legacy_mapping'=>'Hue-Katalogzuordnung prüfen','online_false'=>'Offline gemeldet'] as $key=>$label)
             if(!empty($scope['codes'][$key]))$rows[]=['label'=>$label,'value'=>(string)(int)$scope['codes'][$key]];
         if(isset($summary['registration']['active'],$summary['registration']['expected']))
             $rows[]=['label'=>'Registrierte Beobachtungsvariablen','value'=>(int)$summary['registration']['active'].' / '.(int)$summary['registration']['expected']];
         if(isset($summary['knxFilter']['accepted'],$summary['knxFilter']['read']))
             $rows[]=['label'=>'KNX-Filter: übernommen / gelesen','value'=>(int)$summary['knxFilter']['accepted'].' / '.(int)$summary['knxFilter']['read']];
+        if(!empty($scope['huePower'])) {
+            $h=$scope['huePower'];
+            if(!empty($h['power_off'])) $answer.=' '.(int)$h['power_off'].' Hue-Lampen sind über KNX stromlos; das ist normal.';
+            if(!empty($h['offline_powered'])) $answer.=' '.(int)$h['offline_powered'].' Hue-Lampen melden offline bei eingeschalteter Versorgung.';
+            if(!empty($h['unknown_online'])) $answer.=' Bei '.(int)$h['unknown_online'].' Hue-Lampen ist die Erreichbarkeit nicht nachgewiesen.';
+            foreach(['power_off'=>'KNX stromlos (normal)','starting'=>'Hue startet','online'=>'Hue erreichbar','offline_powered'=>'Hue offline bei KNX EIN',
+                'unknown_online'=>'Hue-Erreichbarkeit unbekannt','supply_unknown'=>'Versorgung unbekannt','invalid'=>'Hue-Zuordnung prüfen'] as $key=>$label)
+                if(!empty($h[$key])) $rows[]=['label'=>$label,'value'=>(string)(int)$h[$key]];
+        }
         $rows[]=['label'=>'Modus','value'=>'Passiv, keine Geräteaktionen'];
         return self::reply($title,$answer,$rows,$partial?'partial':'observed');
     }
