@@ -15,7 +15,8 @@ $modules=[101=>'KNX DPT 1',102=>'KNX DPT 1',104=>'KNX DPT 1',105=>'KNX DPT 1',10
 function IPS_VariableExists(int $id): bool {return isset($GLOBALS['objects'][$id]);}
 function IPS_InstanceExists(int $id): bool {return isset($GLOBALS['modules'][$id]);}
 function IPS_GetParent(int $id): int {return $GLOBALS['objects'][$id]['parent'];}
-function IPS_GetVariable(int $id): array {return ['VariableType'=>$GLOBALS['objects'][$id]['type']];}
+function IPS_GetVariable(int $id): array {return ['VariableType'=>$GLOBALS['objects'][$id]['type'],'VariableUpdated'=>time(),'VariableChanged'=>time()];}
+function GetValue(int $id): mixed {return $GLOBALS['rawConnectivity'][$id]??$GLOBALS['values'][$id]??null;}
 function IPS_GetName(int $id): string {return $GLOBALS['objects'][$id]['name']??('Instance '.$id);}
 function IPS_GetObject(int $id): array {return ['ObjectIdent'=>$GLOBALS['objects'][$id]['ident']??''];}
 function IPS_GetInstance(int $id): array {return ['ModuleInfo'=>['ModuleName'=>$GLOBALS['modules'][$id]],'ConnectionID'=>401];}
@@ -46,6 +47,13 @@ $wrong=$rows;$wrong[$theke]['rule']['hueConsumers']='202:24';
 ensureHue(!IAHHuePowerTopology::describe($wrong)[$theke]['valid'],'other Hue device connectivity rejected');
 ensureHue(IAHLightingCatalog::isHueConnectivityVariable(24,IPS_GetVariable(24))&&IAHLightingCatalog::hueConnectivityValue('connected')===true
     &&IAHLightingCatalog::hueConnectivityValue('connectivity_issue')===false&&IAHLightingCatalog::hueConnectivityValue('secret')===null,'only allowlisted connectivity states');
+$rawConnectivity=[24=>'connected',21=>'connected'];
+ensureHue(IAHLightingCatalog::value(24)['value']===true&&IAHLightingCatalog::value(24)['connectivityState']==='connected','actual read normalizes known connectivity');
+ensureHue(!IAHLightingCatalog::value(21)['available'],'other variable strings not accepted');
+$rawConnectivity[24]='private arbitrary state';
+ensureHue(!IAHLightingCatalog::value(24)['available'],'unexpected connectivity string not exported');
+unset($rawConnectivity);
+
 
 $o=IAHHuePowerTopology::observe($s,$read,$now);
 ensureHue($o['counts']===['power_off'=>2],'offline while KNX OFF is normal even with cached Hue ON');
@@ -102,7 +110,7 @@ ensureHue(str_contains($notice,'EDIT gespeichert')&&$scripts[1]===$prod&&count($
 [$formRows]=$editor->formData();
 ensureHue($formRows[0]['hueConsumers']==='201:24,202'&&$formRows[1]['hueConsumers']==='','device-local fields not inherited');
 ob_start();$editor->ConfigureHuePower(42,'201',45);$notice=ob_get_clean();
-ensureHue(str_contains($notice,'mehrere Stromversorgungen')&&count($editor->backups)===1,'duplicate rejected before backup');
+ensureHue(str_contains($notice,'mehrere Stromversorgungen')&&count($editor->backups)===1,'duplicate rejected before backup: '.$notice);
 $row=$formRows[0];$row['inheritAll']=true;
 ob_start();$editor->SaveLightingSettings(json_encode($row),false);ob_end_clean();
 $cfg=IAHVoiceRuleLiteralReader::read($scripts[2]);
