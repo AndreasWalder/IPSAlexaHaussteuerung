@@ -44,7 +44,7 @@ final class IAHHeatingSystemQuery
             preg_match('/\b(?:dach ?rinnen? ?heizung|dach ?flaechen ?heizung|dach ?heizung|rohr ?begleit ?heizung (?:am|auf dem|vom) dach)\b/', $q) === 1 => 'dachrinnenheizung',
             preg_match('/\b(?:solar ?thermie|solar ?heizung|solar ?waerme|solar ?kreis\w*|solar ?pumpen?|solar ?ventil\w*|solar ?kollektor\w*|kollektor\w*)\b/', $q) === 1 => 'solarheizung',
             preg_match('/\b(?:warm ?wasser\w*|boiler\w*|speicher (?:oben|mitte|unten)|desinfektion)\b/', $q) === 1 => 'warmwasser',
-            preg_match('/\b(?:fern ?waerme\w*|danfoss)\b/', $q) === 1 => 'fernwaerme',
+            preg_match('/\b(?:fern ?waerme\w*|danfoss|fuehrungsregelkreis|fuehrungsvorlauf|sollwertuebermittlung|stb|sicherheitstemperaturbegrenzer|mischer)\b/', $q) === 1 => 'fernwaerme',
             preg_match('/\b(?:haus ?heizung|fussboden ?heizung|fussboden ?ventil\w*|fussboden ?pumpe\w*|fussboden ?vorlauf|heizkreis\w*|heizkoerper ?stellgroesse)\b/', $q) === 1 => 'hausheizung',
             preg_match('/\b(?:heizungs ?anlage|heizung|heizungswerte)\b/', $q) === 1
                 && !preg_match('/\b(?:im|in|auf der|in der) [a-z]/', $q) => 'anlage',
@@ -78,7 +78,7 @@ final class IAHHeatingSystemQuery
             }
             if (count($matches)!==1) return null;
             $raw=GetValue($matches[0]);
-            if (!is_string($raw)||strlen($raw)>64*1024) return null;
+            if (!is_string($raw)||strlen($raw)>512*1024) return null;
             $s=json_decode($raw,true);
             if (!is_array($s)||($s['Schema']??null)!==1||($s['WriteEnabled']??true)!==false) return null;
             $now=time();$at=$s['At']??null;$received=$s['ReceivedAt']??null;$sample=$s['SampleAt']??null;$poll=$s['Meta']['pollIntervalSeconds']??null;
@@ -102,6 +102,10 @@ final class IAHHeatingSystemQuery
         $s=self::stoveStatus();
         if ($s===null) return $result+['answer'=>'Die Kachelofenanalyse in IPSAdaptiveHeating ist noch nicht verfügbar oder nicht eindeutig zugeordnet.'];
         $current=$s['Valid']===true;$m=$s['Measurements']??[];$h=$s['History']??[];
+        $archive=$s['ArchiveHistory']??[];
+        if(!is_array($archive)||($archive['WriteEnabled']??true)!==false||!is_int($archive['End']??null)||$archive['End']>time())$archive=[];
+        $lastStart=max((int)($h['LastIgnition']??0),(int)($archive['LastIgnition']??0));
+        $lastEnd=max((int)($h['LastEnd']??0),(int)($archive['LastEnd']??0));
         $date=static fn($ts)=>is_int($ts)&&$ts>0?date('d.m.Y H:i',$ts):'Noch nicht beobachtet';
         $num=static fn($v,$unit='',$digits=1)=>is_numeric($v)&&is_finite((float)$v)?trim(number_format((float)$v,$digits,',','.').' '.$unit):'Nicht verfügbar';
         $safe=static fn($v)=>is_string($v)?mb_substr(trim(strip_tags($v)),0,100,'UTF-8'):'Nicht verfügbar';
@@ -111,9 +115,19 @@ final class IAHHeatingSystemQuery
         $add('quality','Datenstatus',$current?'Aktuell':'Nicht aktuell');
         $add('temperature','Feuerraum',$temp);
         $add('phase','Abbrandphase',$phase);
-        $add('start','Letztes beobachtetes Einheizen',$date($h['LastIgnition']??null));
-        $add('end','Letztes beobachtetes Abbrandende',$date($h['LastEnd']??null));
+        $add('start','Letztes beobachtetes Einheizen',$date($lastStart));
+        $add('end','Letztes beobachtetes Abbrandende',$date($lastEnd));
         $add('today','Heute beobachtete Heizstarts',isset($h['ObservedIgnitionsToday'])&&date('Y-m-d',(int)($s['At']??0))===date('Y-m-d')?(string)$h['ObservedIgnitionsToday']:'Nicht verfügbar');
+        foreach (['Day'=>'Heute','Week'=>'Diese Kalenderwoche','Month'=>'Dieser Monat'] as $period=>$label){
+            $p=$archive[$period]??[];
+            if(!is_int($p['Start']??null)||!is_int($p['End']??null)||$p['End']!==$archive['End'])continue;
+            $expected=match($period){'Day'=>strtotime('today'),'Week'=>strtotime('monday this week midnight'),'Month'=>strtotime('first day of this month midnight')};
+            if($p['Start']!==$expected)continue;
+            $value=isset($p['ObservedStarts'])?(string)$p['ObservedStarts']:'Nicht verfügbar';
+            $add('archive_'.$period,$label.' beobachtete Archivstarts',$value.' · '.$num($p['CoveragePercent']??null,'%',1).' Abdeckung bis '.$date($p['End']));
+        }
+        if(isset($archive['PartialObservationCount']))$add('partial','Teilbeobachtungen ohne gesicherten Start',(string)$archive['PartialObservationCount'].' · keine zusätzlichen Heizstarts · Archiv bis '.$date($archive['End']));
+        if(isset($archive['LatestActiveObservation']['FirstObservedAt']))$add('partial_latest','Letzte aktive Archivbeobachtung',$date($archive['LatestActiveObservation']['FirstObservedAt']).' · kein genauer Zündzeitpunkt');
         $episode=$h['Active']??$h['LastEpisode']??[];
         $add('active_duration','Aktuell beobachtete Abbranddauer',$current&&isset($h['Active']['StartAt'],$s['SampleAt'])?$num(max(0,$s['SampleAt']-$h['Active']['StartAt'])/60,'Min.',0):'Nicht verfügbar');
         $add('duration','Letzter vollständig beobachteter Abbrand',isset($h['LastEpisode']['DurationSeconds'])&&empty($h['LastEpisode']['Interrupted'])?$num($h['LastEpisode']['DurationSeconds']/60,'Min.',0):'Noch nicht verfügbar');
@@ -142,7 +156,8 @@ final class IAHHeatingSystemQuery
             preg_match('/\b(?:alle|details|uebersicht|zeige|status)\b/',$q)===1&&!preg_match('/statuscode|batterie|spannung|temperatur|relai|software|maximal|platine/',$q) => [],
             preg_match('/spar|verbrauch|leistung|kilowatt|\bkwh\b/',$q)===1=>['unmeasured'],
             preg_match('/wann|seit wann|zuletzt|letztes/',$q)===1&&preg_match('/ende|beendet|ausgebrannt/',$q)===1=>['end'],
-            preg_match('/wie oft|wie viele.*(?:heiz|abbrand)|heute.*(?:heiz|abbrand)/',$q)===1=>['today','since'],
+            preg_match('/teilabbrand|teilbeobacht|fragment|unvollstaendig/',$q)===1=>['partial','partial_latest'],
+            preg_match('/wie oft|wie viele.*(?:heiz|abbrand)|woche|monat|heute.*(?:heiz|abbrand)/',$q)===1=>preg_match('/woche/',$q)?['archive_Week']:(preg_match('/monat/',$q)?['archive_Month']:(isset($rows['archive_Day'])?['archive_Day','today']:['today','since'])),
             preg_match('/wann|zuletzt|letztes|angeheizt|eingeheizt/',$q)===1=>['start','since'],
             preg_match('/dauer|wie lange/',$q)===1=>['active_duration','duration'],
             preg_match('/betrieb.*zykl|zyklen/',$q)===1=>['operationCycles'],
@@ -171,6 +186,49 @@ final class IAHHeatingSystemQuery
         if (!$current) $answer='Die Live-Daten sind nicht aktuell. '.$answer;
         if (in_array('start',$select,true)||in_array('today',$select,true)) $answer.=' Gezählt werden beobachtete AFD-Phasenwechsel, keine vollständigen historischen Heizvorgänge.';
         return $result+['answer'=>$answer];
+    }
+
+    /** Same single verified adaptive module as AFD; no new catalog entries, no external writes. */
+    private static function controlStatus(): ?array
+    {
+        try {
+            $instances=IPS_GetInstanceListByModuleID('{D3C9DDB1-3DC9-4517-A478-1049E405B4BB}');
+            if(count($instances)!==1)return null;
+            $id=(int)$instances[0];$matches=[];
+            foreach(IPS_GetChildrenIDs($id) as $child){
+                if(!IPS_VariableExists($child))continue;
+                $o=IPS_GetObject($child);$v=IPS_GetVariable($child);
+                if(($o['ParentID']??0)===$id&&($o['ObjectIdent']??'')==='PlantSchemaData'&&($v['VariableType']??-1)===3)$matches[]=$child;
+            }
+            if(count($matches)!==1)return null;
+            $raw=GetValue($matches[0]);if(!is_string($raw)||strlen($raw)>512*1024)return null;
+            $state=json_decode($raw,true);
+            $at=strtotime($state['At']??'')?:0;
+            return is_array($state)&&($state['WriteEnabled']??true)===false&&$at>0&&$at<=time()&&time()-$at<=120?$state:null;
+        }catch(Throwable $e){return null;}
+    }
+    private static function controlQuery(array $result,string $q):array
+    {
+        $state=self::controlStatus();
+        if($state===null)return $result+['answer'=>'Die aktuelle Anlagenanalyse in IPSAdaptiveHeating ist nicht verfügbar.'];
+        $c=$state['ControlStudy']??[];$l=$state['InstallationLive']??[];$rows=[];
+        $number=static fn($v,$unit)=>is_numeric($v)&&is_finite((float)$v)?number_format((float)$v,1,',','.').' '.$unit:'Nicht verfügbar';
+        $add=static function($label,$value)use(&$rows){$rows[]=['label'=>$label,'value'=>$value];};
+        if(preg_match('/stb|sicherheitstemperaturbegrenzer/',$q)){
+            $add('S4 Vorlauf',$number($l['S4C']??null,'°C'));
+            $add('STB Aufschrift',$number($l['STBLabelC']??null,'°C'));
+            $add('Auslöse-Rückmeldung','Nicht verfügbar; kein physischer Auslösenachweis');
+        }elseif(str_contains($q,'mischer')){
+            foreach(['m1_position'=>'M1','m2_position'=>'M2'] as $key=>$label){$sig=$state['Signals'][$key]??[];$add($label.' geschätzte Position',$number(!empty($sig['Fresh'])?($sig['Value']??null):null,'%'));}
+            $add('Position','Reglerschätzung, keine mechanische Rückmeldung');
+        }else{
+            $add('Soll Fußbodenheizung',$number($c['FloorTargetC']??null,'°C'));$add('Soll Führungsregelkreis',$number($c['MasterTargetC']??null,'°C'));
+            $v=$c['Settings']['HeatingSendTarget']['LiveValue']??null;
+            $add('Sollwertübermittlung Heizkreis',$v===null?'Nicht aktuell':((float)$v===0.0?'Aus':'Ein'));
+            if(($c['TargetGapObserved']??null)===true)$add('Prüfhinweis','Sollwertdifferenz beobachtet; keine bestätigte Ursache');
+        }
+        $result['displayRows']=$rows;$result['displayTitle']='Heizungsdiagnose';
+        return $result+['answer'=>implode('. ',array_map(static fn($r)=>$r['label'].': '.$r['value'],$rows)).'. Nur lesende Diagnose.'];
     }
 
     public static function matchesVariable(array $metric): bool
@@ -351,6 +409,8 @@ final class IAHHeatingSystemQuery
         }
 
         $q = self::normalize($text);
+        if(preg_match('/fuehrungsregelkreis|fuehrungsvorlauf|sollwertuebermittlung|\bstb\b|sicherheitstemperaturbegrenzer|\bmischer\b/',$q)
+            && !preg_match('/wann|zuletzt|wie oft|verlauf|historie|letzte/',$q))return self::controlQuery($result,$q);
         $historical = preg_match('/\b(?:wann|zuletzt|wie oft|seit wann|verlauf|historie|letzte\w*)\b/', $q) === 1;
         $allDetails = preg_match('/\b(?:alle (?:werte|details|messwerte)|detailansicht|details)\b/', $q) === 1;
         $openValves = $topic === 'hausheizung' && preg_match('/\b(?:fussboden ?)?ventil\w*\b/', $q) === 1
