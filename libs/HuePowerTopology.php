@@ -185,10 +185,10 @@ final class IAHHuePowerTopology
             $out[$ref]['valid']=false;$out[$ref]['error']='Hue-Instanz hat mehrere Stromversorgungen.';
         }
         foreach($onlineOwners as $refs) if(count($refs)>1) foreach(array_unique($refs) as $ref) {
-            $out[$ref]['valid']=false;$out[$ref]['error']='Online-Rückmeldung mehreren Hue-Verbrauchern zugeordnet.';
+            if($out[$ref]['valid']) {$out[$ref]['valid']=false;$out[$ref]['error']='Online-Rückmeldung mehreren Hue-Verbrauchern zugeordnet.';}
         }
         foreach($statusOwners as $refs) if(count($refs)>1) foreach(array_keys($refs) as $ref) {
-            $out[$ref]['valid']=false;$out[$ref]['error']='KNX-Stromversorgung mehrfach als Haupteintrag konfiguriert.';
+            if($out[$ref]['valid']) {$out[$ref]['valid']=false;$out[$ref]['error']='KNX-Stromversorgung mehrfach als Haupteintrag konfiguriert.';}
         }
         foreach($out as $ref=>&$supply) {
             if(!$supply['valid']) continue;
