@@ -15,7 +15,7 @@ $modules=[101=>'KNX DPT 1',102=>'KNX DPT 1',104=>'KNX DPT 1',105=>'KNX DPT 1',10
 function IPS_VariableExists(int $id): bool {return isset($GLOBALS['objects'][$id]);}
 function IPS_InstanceExists(int $id): bool {return isset($GLOBALS['modules'][$id]);}
 function IPS_GetParent(int $id): int {return $GLOBALS['objects'][$id]['parent'];}
-function IPS_GetVariable(int $id): array {return ['VariableType'=>$GLOBALS['objects'][$id]['type'],'VariableUpdated'=>time(),'VariableChanged'=>time()];}
+function IPS_GetVariable(int $id): array {return ['VariableType'=>$GLOBALS['objects'][$id]['type'],'VariableUpdated'=>time(),'VariableChanged'=>time(),'VariableAction'=>$GLOBALS['objects'][$id]['action']??0,'VariableCustomAction'=>0];}
 function GetValue(int $id): mixed {return $GLOBALS['rawConnectivity'][$id]??$GLOBALS['values'][$id]??null;}
 function IPS_GetName(int $id): string {return $GLOBALS['objects'][$id]['name']??('Instance '.$id);}
 function IPS_GetObject(int $id): array {return ['ObjectIdent'=>$GLOBALS['objects'][$id]['ident']??''];}
@@ -115,6 +115,41 @@ $row=$formRows[0];$row['inheritAll']=true;
 ob_start();$editor->SaveLightingSettings(json_encode($row),false);ob_end_clean();
 $cfg=IAHVoiceRuleLiteralReader::read($scripts[2]);
 ensureHue($cfg['kueche']['domains']['licht']['switches']['theke']['lighting']['hueConsumers']==='201:24,202','reset does not erase wiring');
+// Explicit correction of a misassigned Hue dimmer, existing switch untouched.
+$modules[203]='HUE Grouped Light';
+$objects[61]=['parent'=>203,'type'=>0,'name'=>'Status','ident'=>'on','action'=>203];
+$objects[62]=['parent'=>203,'type'=>1,'name'=>'Helligkeit','ident'=>'brightness','action'=>203];
+$objects[63]=['parent'=>203,'type'=>1,'name'=>'Farbe','ident'=>'color','action'=>203];
+$fix=$catalog;
+$fix['kueche']['domains']['licht']['switches']['theke']['entityId']='light.test_theke';
+$fix['kueche']['domains']['licht']['switches']['theke']['synonyms']='theke, tresen';
+$fix['kueche']['domains']['licht']['dimmers']['anrichte']=['title'=>'Anrichte','synonyms'=>'anrichte','entityId'=>'dim.test_wrong',
+    'value'=>22,'set'=>22,'state'=>41,'kiEnabled'=>true,'kiReadOnly'=>true,'ai'=>['type'=>'dimmer','variables'=>['power'=>41,'status'=>41,'control'=>22,'brightness'=>22]]];
+$fix['global']['custom']=['keep'=>123];
+$scripts=[1=>IAHLightingCatalog::encode($fix),2=>IAHLightingCatalog::encode($fix)];
+$fixProd=$scripts[1];$fixEdit=$scripts[2];$editor=new HueEditorHost();
+ob_start();$editor->ConfigureHueGroupDimmer(12,203,22,41,'201:24,202',45,false);$notice=ob_get_clean();
+ensureHue(str_contains($notice,'Vorschau')&&$scripts[2]===$fixEdit&&count($editor->backups)===0,'group dim preview: '.$notice);
+ob_start();$editor->ConfigureHueGroupDimmer(12,203,22,41,'201:24,202',45,true);$notice=ob_get_clean();
+ensureHue(str_contains($notice,'EDIT gespeichert')&&$scripts[1]===$fixProd&&count($editor->backups)===1,'group dim apply: '.$notice);
+$fixed=IAHVoiceRuleLiteralReader::read($scripts[2]);$room=$fixed['kueche']['domains']['licht'];$d=$room['dimmers']['theke_hue_dimmen'];
+ensureHue(!isset($room['dimmers']['anrichte'])&&$room['switches']['other']===$fix['kueche']['domains']['licht']['switches']['other'],'only erroneous dimmer removed, actual switch preserved');
+ensureHue($d['value']===62&&$d['set']===62&&$d['state']===11&&$d['lighting']['statusFeedbackId']===61&&$d['lighting']['colorFeedbackId']===63,
+    'shared Hue group brightness & logical status separate from KNX supply');
+ensureHue($d['pairedSwitch']==='light.test_theke'&&$d['entityId']==='dim.test_theke'&&$d['hueGroupInstance']===203&&$d['kiReadOnly']===true&&$d['synonyms']==='theke, tresen','aliases, guard and permissions');
+ensureHue($room['switches']['theke']['lighting']['hueProfiles']===$fix['kueche']['domains']['licht']['switches']['theke']['lighting']['hueProfiles']&&$fixed['global']===$fix['global'],'existing profiles and other settings retained');
+$fixedRows=IAHLightingCatalog::rows($fixed);$fixedTopology=IAHHuePowerTopology::describe($fixedRows)[$theke];
+ensureHue($fixedTopology['valid']&&!$fixedTopology['legacyMappings']&&IAHLightingCatalog::groupTarget($fixedRows,array_key_last(array_filter($fixedRows,static fn($r)=>$r['group']==='dimmers')))===$theke,'one adaptive rule plus shared, linked dimmer');
+ob_start();$editor->ConfigureHueGroupDimmer(12,203,22,41,'201:24,202',45,true);$notice=ob_get_clean();
+ensureHue(str_contains($notice,'bereits korrigiert')&&count($editor->backups)===1,'group change idempotent');
+
+// Explicit stale and cross-device IDs fail before any write.
+$scripts[2]=$fixEdit;
+ob_start();$editor->ConfigureHueGroupDimmer(12,201,22,41,'201:24,202',45,true);$notice=ob_get_clean();
+ensureHue(str_contains($notice,'Grouped Light')&&$scripts[2]===$fixEdit&&count($editor->backups)===1,'reject non-group target');
+$fix['global']['voiceReference']='dim.test_wrong';$scripts[2]=IAHLightingCatalog::encode($fix);
+ob_start();$editor->ConfigureHueGroupDimmer(12,203,22,41,'201:24,202',45,true);$notice=ob_get_clean();
+ensureHue(str_contains($notice,'verweist auf alten Dimmer')&&count($editor->backups)===1,'do not break other configured references');
 function IHD_GetVoiceSummary(int $instance,int $catalog): string {
     return json_encode(['at'=>time(),'findings'=>0,'count'=>3,'coverage'=>['knx'=>'filtered','knxGap'=>false],
         'huePower'=>['power_off'=>2,'unknown_online'=>1],'rooms'=>['kueche'=>['name'=>'Küche','findings'=>0,'count'=>2,'huePower'=>['power_off'=>2]]]]);
