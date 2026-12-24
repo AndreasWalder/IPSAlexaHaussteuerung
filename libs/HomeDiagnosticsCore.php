@@ -9,8 +9,10 @@ final class IAHHomeDiagnosticsCore
     public static function inspect(array $rows, callable $read): array
     {
         $items=[];$findings=[];$variables=[];
+        $supplies=IAHHuePowerTopology::describe($rows);$observed=[];
+        foreach($supplies as $ref=>$supply) $observed[$ref]=IAHHuePowerTopology::observe($supply,$read,time());
         foreach ($rows as $ref=>$row) {
-            $states=[];
+            $states=[];$ids=$row['ids'];$hue=$observed[$ref]??null;
             foreach ($row['ids'] as $role=>$id) {
                 if ($id<=0) continue;
                 $states[$role]=$read($id);
@@ -25,9 +27,31 @@ final class IAHHomeDiagnosticsCore
                 if ($status>0&&$status===$command) $findings[]=['ref'=>$ref,'kind'=>'info','code'=>'shared_status_command','id'=>$status,'note'=>'Bei bidirektionalen Geräten korrekt möglich. Unabhängige Rückmeldung anhand des Protokolls prüfen.'];
                 if(!empty($row['rule']['groupRef'])&&IAHLightingCatalog::groupTarget($rows,$ref)===null)
                     $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'invalid_group_link'];
-                if (isset($states['online']['value']) && IAHLightingCatalog::initialized($states['online']) && $states['online']['value']===false) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'online_false'];
+                if (isset($states['online']['value']) && IAHLightingCatalog::initialized($states['online']) && $states['online']['value']===false) {
+                    $owner=$hue??($observed[IAHLightingCatalog::groupTarget($rows,$ref)??'']??null);
+                    $handled=false;
+                    if(($owner['valid']??false)) foreach($owner['devices'] as $consumer)
+                        if(($consumer['ids']['online']??-1)===($row['ids']['online']??0)) $handled=true;
+                    if(!$handled) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'online_false'];
+                }
+                if($hue!==null) {
+                    if(!$hue['valid']) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'hue_power_invalid','note'=>$hue['error']];
+                    else {
+                        foreach($hue['devices'] as $consumer) {
+                            foreach($consumer['ids'] as $role=>$id) {
+                                $key='hue_'.$consumer['instance'].'_'.$role;
+                                $ids[$key]=$id;$states[$key]=$consumer['states'][$role];$variables[$id]=$id;
+                            }
+                            if($consumer['state']==='offline_powered') $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'hue_offline_powered',
+                                'id'=>$consumer['ids']['online'],'note'=>$consumer['name'].': Offline-Rückmeldung nach Einschaltphase bei KNX EIN.'];
+                        }
+                        foreach($hue['legacyMappings'] as $mapping) $findings[]=['ref'=>$ref,'refs'=>[$ref,$mapping['ref']],'kind'=>'review','code'=>'hue_power_legacy_mapping',
+                            'note'=>'Hue-Verbraucher ist auch in '.$mapping['title'].' hinterlegt; Zuordnung prüfen. Keine alte Steuerung verändert.'];
+                    }
+                }
             }
-            $items[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],'group'=>$row['group'],'groupRef'=>IAHLightingCatalog::groupTarget($rows,$ref),'kind'=>$row['kind'],'ids'=>$row['ids'],'states'=>$states];
+            $items[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],'group'=>$row['group'],'groupRef'=>IAHLightingCatalog::groupTarget($rows,$ref),'kind'=>$row['kind'],'ids'=>$ids,'states'=>$states];
+            if($hue!==null) $items[count($items)-1]['huePower']=$hue;
         }
         return ['items'=>$items,'findings'=>$findings,'variables'=>array_values($variables)];
     }
@@ -466,6 +490,7 @@ final class IAHHomeDiagnosticsCore
         return [
             'variable_unavailable'=>'Variable nicht verfügbar','status_missing'=>'Status fehlt','status_never_updated'=>'Status noch nie aktualisiert',
             'shared_status_command'=>'Befehl und Status identisch','knx_emulated_status'=>'KNX-Status-Emulation',
+            'hue_power_invalid'=>'Hue-Stromversorgung ungültig','hue_offline_powered'=>'Hue offline bei KNX EIN','hue_power_legacy_mapping'=>'Hue in anderem Kataloggerät zugeordnet',
             'online_false'=>'Erreichbarkeit meldet AUS','no_observed_status_update'=>'Keine Statusaktualisierung beobachtet',
             'observed_status_mismatch'=>'Abweichender Status beobachtet','repeated_command_variable_update'=>'Wiederholte Variablenaktualisierung',
             'invalid_group_link'=>'Ungültige Lichtverknüpfung','binding_name_conflict'=>'Abweichender Gerätename bei Zuordnung'
