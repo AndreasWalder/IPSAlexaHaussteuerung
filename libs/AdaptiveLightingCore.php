@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/LightingCatalog.php';
+require_once __DIR__.'/HuePowerTopology.php';
 
 final class IAHAdaptiveLightingCore
 {
@@ -32,6 +33,7 @@ final class IAHAdaptiveLightingCore
     public static function evaluate(array $rows, callable $read, int $now, array $previous): array
     {
         $items=[]; $next=[];
+        $supplies=IAHHuePowerTopology::describe($rows);
         $minute=(int)date('G',$now)*60+(int)date('i',$now);
         foreach ($rows as $ref=>$row) {
             if ($row['kind']!=='light') continue;
@@ -55,6 +57,8 @@ final class IAHAdaptiveLightingCore
             $lux=$luxSensor && $luxSensor['kind']==='lux' ? $read((int)$luxSensor['ids']['lux']) : ['available'=>false];
             $status=$read((int)($row['ids']['status']??0));
             $power=self::power($row,$status);
+            $hue=isset($supplies[$ref])?IAHHuePowerTopology::observe($supplies[$ref],$read,$now):null;
+            if($hue!==null) $power=$hue['power'];
             $hold=max(5,min(3600,(int)($r['holdSeconds']??120)));
             $last=(int)($previous[$ref]['lastMotion']??0);
             if (IAHLightingCatalog::initialized($motion) && $motion['value']===true) $last=$now;
@@ -68,6 +72,7 @@ final class IAHAdaptiveLightingCore
             $action='unknown'; $reason='Unvollstaendige Daten';
             if (!empty($row['rule']['groupRef'])) {$action='unknown';$reason='Lichtgruppenzuordnung ungueltig; neu pruefen';}
             elseif (empty($r['enabled'])) {$action='disabled';$reason='Noch nicht freigegeben';}
+            elseif ($hue!==null&&(!$hue['valid']||!empty($hue['legacyMappings']))) {$reason='Hue-Stromversorgung oder vorhandene Katalogzuordnung prüfen';}
             elseif ($period==='unknown') {$reason='Ungueltige Zeitgrenzen';}
             elseif (!$allowed) {$action='blocked';$reason='Zeitprofil sperrt Automatik';}
             elseif (!IAHLightingCatalog::initialized($motion) || !is_bool($motion['value'])) {$reason='Keine eindeutige Bewegungsrueckmeldung';}
@@ -77,12 +82,17 @@ final class IAHAdaptiveLightingCore
             elseif ($motion['value'] || ($last>0 && $now-$last<$hold)) {
                 $action=$power?'keep':'would_on';
                 $reason='Bewegung/Nachlauf; nur Vorschlag, manueller Vorrang nicht nachweisbar';
+                if($hue!==null&&$power) {$action='observe';$reason=IAHHuePowerTopology::label($hue['state']).'; keine Hue-Einstellung ohne belegte Automatik-Sitzung';}
             } else {
                 // A manual or legacy script activation must never be treated as ours.
                 $action='observe';$reason='Keine Bewegung; Ausschalten erst nach Nachweis einer Automatik-Sitzung';
             }
             $items[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],'period'=>$period,'proposal'=>$action,
                 'reason'=>$reason,'brightness'=>$brightness,'color'=>$color,'scene'=>$scene,'power'=>$power,'motion'=>$motion,'lux'=>$lux,'status'=>$status];
+            if($hue!==null) {
+                $idx=count($items)-1;$items[$idx]['huePower']=$hue;
+                if($action==='would_on') $items[$idx]['huePlan']=IAHHuePowerTopology::plan($hue,$period,$brightness,$color,$scene);
+            }
         }
         return ['items'=>$items,'memory'=>$next,'deviceActions'=>0];
     }
