@@ -247,6 +247,16 @@ foreach ($CATALOG as $roomKey => $def) {
             }
             if (empty($row['floorKey'])) $row['floorKey'] = 'Z';
             $dimRowsByFloor[$row['floorKey']][] = $row;
+            if (array_key_exists('hueGroupInstance',$meta)) {
+                $row['hueGroupInstance']=(int)$meta['hueGroupInstance'];
+                $row['hueConsumers']='';
+                foreach ((array)($L['switches']??[]) as $candidate) {
+                    if (($candidate['entityId']??null)===$row['pairedSwitch']&&($candidate['state']??null)===$stateId) {
+                        $row['hueConsumers']=(string)($candidate['lighting']['hueConsumers']??'');
+                        break;
+                    }
+                }
+            }
             $dimFlat[] = $row;
         }
     }
@@ -412,6 +422,8 @@ $findDimByEntity = static function(string $entityOrAlias) use ($dimFlat, $parseL
 
     foreach ($dimFlat as $r)
         if (mb_strtolower((string)$r['entityId'],'UTF-8') === $s) return $r;
+    foreach ($dimFlat as $r)
+        if (isset($r['hueGroupInstance'])&&mb_strtolower((string)$r['pairedSwitch'],'UTF-8')===$s) return $r;
 
     foreach ($dimFlat as $r)
         if (str_ends_with(mb_strtolower((string)$r['entityId'],'UTF-8'), $s)) return $r;
@@ -442,6 +454,57 @@ $findDimUniqueByRoom = static function(string $room) use ($dimFlat): ?array {
     }
     if (count($list) === 1) return $list[0];
     return null;
+};
+
+// Only cached values: a manual group dim request is accepted after the independently
+// observed KNX power-up and a current connected report for every consumer.
+// No implicit power-on, sleep/retry, or telegram from this guard.
+$hueDimReady=static function(array $target):bool {
+    try {
+        $state=(int)$target['stateVarId'];$group=(int)$target['hueGroupInstance'];
+        if($state<=0||!IPS_VariableExists($state)||GetValue($state)!==true) return false;
+        $status=IPS_GetVariable($state);$cycle=(int)($status['VariableChanged']??0);
+        if(($status['VariableType']??-1)!==0||$cycle<=0||$cycle>time()) return false;
+        if(!IPS_InstanceExists($group)||!IPS_VariableExists($target['setVarId'])||IPS_GetParent($target['setVarId'])!==$group) return false;
+        $g=IPS_GetInstance($group);$bridge=(int)($g['ConnectionID']??0);
+        if($bridge<=0||strcasecmp((string)($g['ModuleInfo']['ModuleName']??''),'HUE Grouped Light')!==0) return false;
+        $dim=IPS_GetVariable($target['setVarId']);
+        if(($dim['VariableAction']??0)!==$group||($dim['VariableCustomAction']??0)!==0||
+            !in_array($dim['VariableType']??-1,[1,2],true)||strtolower((string)(IPS_GetObject($target['setVarId'])['ObjectIdent']??''))!=='brightness') return false;
+        $raw=(string)$target['hueConsumers'];
+        if($raw===''||strlen($raw)>1024) return false;
+        $owners=[];
+        foreach(IPS_GetInstanceListByModuleID('{88465699-1C57-429B-924A-CAA56F45762F}') as $id) {
+            $i=IPS_GetInstance($id);
+            if(($i['ConnectionID']??0)!==$bridge||strcasecmp((string)($i['ModuleInfo']['ModuleName']??''),'HUE Zigbee Connectivity')!==0) continue;
+            $c=json_decode((string)IPS_GetConfiguration($id),true);$key=strtolower((string)($c['DeviceID']??''));
+            if($key!=='') $owners[$key][]=$id;
+        }
+        $seen=[];$parts=explode(',',$raw);
+        if(count($parts)>24) return false;
+        foreach($parts as $entry) {
+            if(!preg_match('/^\s*([1-9][0-9]{0,4})(?:\s*:\s*([1-9][0-9]{0,4}))?\s*$/D',$entry,$m)) return false;
+            $id=(int)$m[1];$explicit=(int)($m[2]??0);
+            if(isset($seen[$id])||!IPS_InstanceExists($id)) return false;
+            $seen[$id]=true;$i=IPS_GetInstance($id);
+            if(($i['ConnectionID']??0)!==$bridge||strcasecmp((string)($i['ModuleInfo']['ModuleName']??''),'HUE Light')!==0) return false;
+            $c=json_decode((string)IPS_GetConfiguration($id),true);$key=strtolower((string)($c['DeviceID']??''));
+            $connect=$owners[$key]??[];$matches=[];
+            foreach(array_merge([$id],count($connect)===1?$connect:[]) as $owner) foreach(IPS_GetChildrenIDs($owner) as $v) {
+                if(!IPS_VariableExists($v)) continue;
+                $ident=strtolower((string)(IPS_GetObject($v)['ObjectIdent']??''));
+                $meta=IPS_GetVariable($v);$type=$meta['VariableType']??-1;
+                if(($type===3&&$owner!==$id&&$ident==='state')||
+                    ($type===0&&in_array($ident,['online','reachable','connected','erreichbar'],true))) $matches[]=$v;
+            }
+            if($explicit>0) $matches=array_values(array_filter($matches,static fn($v)=>$v===$explicit));
+            if(count($matches)!==1) return false;
+            $v=$matches[0];$updated=(int)(IPS_GetVariable($v)['VariableUpdated']??0);
+            if($updated<$cycle||$updated>time()||!in_array(GetValue($v),[true,'connected'],true)) return false;
+        }
+        // Recheck the supply after reading metadata in case it was switched off in parallel.
+        return GetValue($state)===true&&(int)(IPS_GetVariable($state)['VariableChanged']??0)===$cycle;
+    } catch (Throwable $e) {return false;}
 };
 
 /* =========================
@@ -495,7 +558,15 @@ if ($number !== null) {
         if (!$target && strpos($args2, '.') !== false) $target = $findDimByEntity($args2);
     }
     if (!$target && strpos($device, '.') !== false) $target = $findDimByEntity($device);
-    if (!$target && $roomSpoken !== '') $target = $findDimUniqueByRoom($roomSpoken);
+    if (!$target && $roomSpoken !== '') {
+        $candidate=$findDimUniqueByRoom($roomSpoken);
+        if (isset($candidate['hueGroupInstance'])) {
+            // Do not turn a failed explicit request for another lamp into a room-wide dim action.
+            $named=is_string($args2)&&trim($args2)!==''&&!in_array(l_norm($args2),[l_norm($roomSpoken),l_norm($candidate['room']),l_norm($candidate['roomKey'])],true);
+            if($named||strpos($device,'.')!==false) {$fail('Diese Leuchte ist nicht als Dimmer zugeordnet.');return;}
+        }
+        $target=$candidate;
+    }
 
     if ($target) {
         $setVarId = (int)($target['setVarId'] ?? 0);
@@ -520,7 +591,17 @@ if ($number !== null) {
           return;
         }
     
-        @$iahDispatch('RequestAction', $setVarId, $valClamped);
+        if (isset($target['hueGroupInstance'])) {
+            if (!$hueDimReady($target)) {
+                $fail('Bitte zuerst die Lichtversorgung einschalten und warten, bis die Hue-Lampen erreichbar sind. Es wurde nichts gedimmt.');
+                return;
+            }
+            $hueValue=(IPS_GetVariable($setVarId)['VariableType']??-1)===1?(int)round($valClamped):$valClamped;
+            if (@$iahDispatch('RequestAction', $setVarId, $hueValue)!==true) {
+                $fail('Die Hue-Helligkeit konnte nicht übermittelt werden.');
+                return;
+            }
+        } else @$iahDispatch('RequestAction', $setVarId, $valClamped);
         $didAction     = true;
         $lastDimEntity = (string)$target['entityId'];
         $lastDimValue  = $valClamped;
@@ -664,7 +745,7 @@ if (is_string($lastSwEntity) && $lastSwEntity !== '' && $lastSwDesired !== null)
 if (is_string($lastDimEntity) && $lastDimEntity !== '' && $lastDimValue !== null) {
     $applyDimByMap($dimRowsByFloor, $dimIndexMap, $lastDimEntity, (float)$lastDimValue);
     $pairedSwitch = '';
-    foreach ($dimFlat as $d) if ($d['entityId'] === $lastDimEntity) { $pairedSwitch = (string)($d['pairedSwitch'] ?? ''); break; }
+    foreach ($dimFlat as $d) if ($d['entityId'] === $lastDimEntity) { if(!isset($d['hueGroupInstance'])) $pairedSwitch = (string)($d['pairedSwitch'] ?? ''); break; }
     if ($pairedSwitch !== '') {
         $applySwitchByMap($switchRowsByFloor, $swIndexMap, $pairedSwitch, ($lastDimValue > 1.0));
     }
@@ -689,13 +770,16 @@ foreach ($switchFlat as $sw) {
     $entityId   = (string)$sw['entityId'];
     $realState  = (bool)$sw['isOn'];
 
-    if ($overrideSwEntity !== null && $entityId === $overrideSwEntity) {
+    $independentSupply=false;
+    foreach($dimBySwitch[$entityId]??[] as $idx) if(isset($dimFlat[$idx]['hueGroupInstance'])) {$independentSupply=true;break;}
+    if ($overrideSwEntity !== null && $entityId === $overrideSwEntity && !$independentSupply) {
         $realState = (bool)$overrideSwState;
     }
 
     $anyDimVal = 0.0;
     if (!empty($dimBySwitch[$entityId])) {
         foreach ($dimBySwitch[$entityId] as $didx) {
+            if(isset($dimFlat[$didx]['hueGroupInstance'])) continue;
             $val = (float)($dimFlat[$didx]['value'] ?? 0);
             if ($overrideDimEntity !== null && isset($dimFlat[$didx]['entityId']) && $dimFlat[$didx]['entityId'] === $overrideDimEntity) {
                 $val = (float)$overrideDimValue;
@@ -704,7 +788,7 @@ foreach ($switchFlat as $sw) {
         }
     }
 
-    if ($realState || $anyDimVal > 1.0) {
+    if ($realState || (!$independentSupply && $anyDimVal > 1.0)) {
         $applySwitchByMap($switchRowsByFloor, $swIndexMap, $entityId, true);
     } else {
         $applySwitchByMap($switchRowsByFloor, $swIndexMap, $entityId, false);

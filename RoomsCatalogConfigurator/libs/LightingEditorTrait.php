@@ -168,6 +168,124 @@ trait RCCLightingEditorTrait
         } catch(Throwable $e) {echo 'Hue-Stromversorgung: '.$e->getMessage();}
     }
 
+    /**
+     * Correct one explicitly identified legacy dimmer, using the existing KNX switch
+     * as the sole adaptive rule and the confirmed Hue group as the manual dimmer.
+     * Never changes PROD, device configuration or device values.
+     */
+    public function ConfigureHueGroupDimmer(int $commandId,int $groupId,int $oldBrightnessId,int $oldStateId,string $consumers,int $startupSeconds=45,bool $apply=false): void
+    {
+        try {
+            $edit=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');
+            $prod=$this->ReadPropertyInteger('RoomsCatalogScriptID');
+            if($edit<=0||$prod<=0||$edit===$prod||!IPS_ScriptExists($edit)||!IPS_ScriptExists($prod)) throw new RuntimeException('EDIT/PROD nicht getrennt.');
+            $original=(string)IPS_GetScriptContent($edit);
+            $catalog=IAHVoiceRuleLiteralReader::read($original);
+            if(!is_array($catalog)) throw new RuntimeException('Kein statischer Katalog.');
+            $rows=IAHLightingCatalog::rows($catalog);
+            $matches=array_filter($rows,static fn($r)=>$r['kind']==='light'&&$r['group']==='switches'&&$r['ids']['command']===$commandId);
+            if(count($matches)!==1) throw new RuntimeException('KNX-Versorgung nicht eindeutig.');
+            $supplyRef=array_key_first($matches);$supply=$matches[$supplyRef];
+            if($startupSeconds<5||$startupSeconds>300) throw new RuntimeException('Hue-Startzeit ungültig.');
+            $entries=IAHHuePowerTopology::parse($consumers);
+            if(!$entries) throw new RuntimeException('Hue-Verbraucher fehlen.');
+            $instance=IPS_InstanceExists($groupId)?IPS_GetInstance($groupId):[];
+            if(strcasecmp((string)($instance['ModuleInfo']['ModuleName']??''),'HUE Grouped Light')!==0||($instance['ConnectionID']??0)<=0)
+                throw new RuntimeException('Bestätigte HUE Grouped Light-Instanz erforderlich.');
+            foreach($entries as $id=>$entry) {
+                $lamp=IPS_InstanceExists($id)?IPS_GetInstance($id):[];
+                if(strcasecmp((string)($lamp['ModuleInfo']['ModuleName']??''),'HUE Light')!==0||
+                    ($lamp['ConnectionID']??0)!==$instance['ConnectionID']) throw new RuntimeException('Hue-Verbraucher und Gruppe müssen an derselben Bridge liegen.');
+            }
+            if(!IPS_VariableExists($oldBrightnessId)||!isset($entries[IPS_GetParent($oldBrightnessId)]))
+                throw new RuntimeException('Bisherige Helligkeit gehört keinem bestätigten Hue-Verbraucher.');
+            $roles=[];
+            foreach(IPS_GetChildrenIDs($groupId) as $var) {
+                if(!IPS_VariableExists($var)) continue;
+                $v=IPS_GetVariable($var);
+                $ident=(string)(IPS_GetObject($var)['ObjectIdent']??'');
+                $role=match($ident){'on'=>'status','brightness'=>'brightness','color'=>'color','color_temperature'=>'colorTemperature',default=>null};
+                if($role===null||!IAHLightingBindings::validType($role,(int)($v['VariableType']??-1))) continue;
+                if(isset($roles[$role])) throw new RuntimeException('Hue-Gruppenvariable nicht eindeutig.');
+                $roles[$role]=$var;
+                if($role==='brightness'&&(($v['VariableAction']??0)!==$groupId||($v['VariableCustomAction']??0)!==0))
+                    throw new RuntimeException('Hue-Gruppenhelligkeit benötigt die native Hue-Aktion.');
+            }
+            if(!isset($roles['status'],$roles['brightness'])) throw new RuntimeException('Hue-Gruppenstatus oder Helligkeit fehlt.');
+            $path=$supply['path'];$switchKey=array_pop($path);array_pop($path);
+            $domain=&$catalog;
+            foreach($path as $part) $domain=&$domain[$part];
+            $power=&$domain['switches'][$switchKey];
+            $newKey=$switchKey.'_hue_dimmen';
+            $entity=(string)($power['entityId']??'');
+            if(!str_starts_with($entity,'light.')) throw new RuntimeException('Eindeutige Licht-Entity der Versorgung erforderlich.');
+            $newEntity='dim.'.substr($entity,6);
+            $title=(string)$power['title'].' dimmen';
+            $legacy=array_filter($rows,static fn($r)=>$r['room']===$supply['room']&&$r['group']==='dimmers'&&
+                $r['ids']['brightness']===$oldBrightnessId&&$r['ids']['command']===$oldBrightnessId&&$r['ids']['status']===$oldStateId);
+            if(!$legacy&&isset($domain['dimmers'][$newKey])) {
+                $existing=$domain['dimmers'][$newKey];
+                if(($existing['entityId']??null)===$newEntity&&($existing['value']??null)===$roles['brightness']&&($existing['set']??null)===$roles['brightness']&&
+                    ($existing['state']??null)===$supply['ids']['status']&&($existing['lighting']['groupRef']??null)===$supplyRef&&
+                    ($power['lighting']['hueConsumers']??null)===$consumers) {echo 'Hue-Gruppendimmer bereits korrigiert; keine Änderung.';return;}
+            }
+            if(count($legacy)!==1||isset($domain['dimmers'][$newKey])) throw new RuntimeException('Alter Dimmer nicht eindeutig oder Ziel bereits belegt.');
+            $oldRef=array_key_first($legacy);$oldRow=$legacy[$oldRef];$oldPath=$oldRow['path'];$oldKey=end($oldPath);
+            $old=$domain['dimmers'][$oldKey];
+            if(($old['value']??0)!==$oldBrightnessId||($old['set']??0)!==$oldBrightnessId||($old['state']??0)!==$oldStateId)
+                throw new RuntimeException('Bisherige Dimmerzuordnung wurde zwischenzeitlich geändert.');
+            if($oldStateId===$supply['ids']['status']||!array_filter($rows,static fn($r)=>$r['room']===$supply['room']&&$r['group']==='switches'&&$r['ids']['status']===$oldStateId))
+                throw new RuntimeException('Bisheriger Status gehört nicht nachweisbar zu einem anderen bestehenden Schalter.');
+            if(!empty($old['lighting'])) throw new RuntimeException('Alter Dimmer hat eigene Lichtregeln; vor Korrektur manuell prüfen.');
+            foreach($rows as $ref=>$r) if($ref!==$oldRef&&($r['entity']===$newEntity||($r['rule']['groupRef']??'')===$oldRef))
+                throw new RuntimeException('Entity-Konflikt oder Verweis auf den alten Dimmer.');
+            // Old entity references in other configuration entries must be resolved rather than silently broken.
+            unset($domain['dimmers'][$oldKey]);
+            $oldEntity=(string)($old['entityId']??'');
+            $hasRef=static function(mixed $node) use (&$hasRef,$oldEntity,$oldRef):bool {
+                if(is_array($node)) {foreach($node as $key=>$v) if(($oldEntity!==''&&$key===$oldEntity)||$key===$oldRef||$hasRef($v)) return true;return false;}
+                return $node===$oldRef||($oldEntity!==''&&$node===$oldEntity);
+            };
+            if($hasRef($catalog)) throw new RuntimeException('Andere EDIT-Konfiguration verweist auf alten Dimmer; zuerst prüfen.');
+            $old['title']=$title;
+            $old['synonyms']=(string)($power['synonyms']??'');
+            $old['entityId']=$newEntity;
+            $old['pairedSwitch']=$entity;
+            $old['value']=$old['set']=$roles['brightness'];
+            // UI power is the independently confirmed KNX supply, not stale Hue brightness.
+            $old['state']=$supply['ids']['status'];
+            $old['min']=0;$old['max']=100;$old['step']=1;
+            $old['ai']['variables']['power']=$old['ai']['variables']['status']=$supply['ids']['status'];
+            $old['ai']['variables']['control']=$old['ai']['variables']['brightness']=$roles['brightness'];
+            $old['ai']['review']=['status'=>'pending','note'=>'Hue-Gruppe bestätigt; Helligkeitsaktion und physische Rückmeldung vor Ort prüfen.'];
+            $old['lighting']=['groupRef'=>$supplyRef,'statusFeedbackId'=>$roles['status'],'brightnessFeedbackId'=>$roles['brightness']];
+            if(isset($roles['color'])) $old['lighting']['colorFeedbackId']=$roles['color'];
+            if(isset($roles['colorTemperature'])) $old['lighting']['temperatureFeedbackId']=$roles['colorTemperature'];
+            // Explicit marker for the legacy Alexa renderer: no inference from a dimmer value or name.
+            $old['hueGroupInstance']=$groupId;
+            $power['lighting']??=[];
+            if(!empty($power['lighting']['hueConsumers'])&&IAHHuePowerTopology::parse($power['lighting']['hueConsumers'])!==$entries)
+                throw new RuntimeException('Versorgung hat bereits eine andere Hue-Zuordnung.');
+            $power['lighting']['hueConsumers']=$consumers;
+            $power['lighting']['hueStartupSeconds']=$startupSeconds;
+            $domain['dimmers'][$newKey]=$old;
+            unset($power,$domain);
+            $nextRows=IAHLightingCatalog::rows($catalog);
+            $topology=IAHHuePowerTopology::describe($nextRows)[$supplyRef]??[];
+            if(!($topology['valid']??false)||!empty($topology['legacyMappings'])) throw new RuntimeException(($topology['error']??'')?:'Weitere widersprüchliche Hue-Mappings zuerst prüfen.');
+            $next=IAHLightingCatalog::encode($catalog);
+            $message=$oldRow['title'].' → '.$title.'; KNX-Status '.$supply['ids']['status'].'; Hue-Gruppe '.$groupId.', Helligkeit '.$roles['brightness'].'.';
+            if(!$apply) {echo 'Vorschau (keine Änderung): '.$message;return;}
+            if((string)IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT gleichzeitig geändert.');
+            $backup=$this->catalogBackupCurrentEdit($edit,$original,'before_hue_group_dimmer');
+            if((string)IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT gleichzeitig geändert.');
+            IPS_SetScriptContent($edit,$next);
+            if((string)IPS_GetScriptContent($edit)!==$next) throw new RuntimeException('Schreibverifikation fehlgeschlagen; Backup #'.$backup.' prüfen.');
+            $this->reloadAllFromCatalog();$this->RefreshVisibleLists();
+            echo 'EDIT gespeichert, Backup #'.$backup.'. '.$message.' PROD unverändert. Keine Geräteaktionen.';
+        } catch(Throwable $e) {echo 'Hue-Gruppendimmer: '.$e->getMessage();}
+    }
+
     public function SaveLightingSettings(string $json,bool $scope=false): void
     {
         try {
