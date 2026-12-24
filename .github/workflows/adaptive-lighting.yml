@@ -29,6 +29,8 @@ jobs:
           php tests/test_lighting_editor.php
           php tests/test_diagnostics_v2.php
           php tests/test_hue_power_topology.php
+          php -l IPSAlexaHaussteuerung/resources/renderers/RenderLicht.php
+          php tests/test_hue_group_renderer.php
           php tests/test_archive_module_integration_v12.php
           php tests/test_rooms_catalog_marked_deletion_v15.php
       - name: Existing catalog and voice regressions (compare existing failures to PR base)
