@@ -72,7 +72,7 @@ class IPSHomeDiagnostics extends IPSModule
             $value=IAHLightingCatalog::value($id);
             if (!($value['available']??false)) return;
             (new IAHDiagnosticJournal($this->InstanceID))->append([['kind'=>'variable','time'=>microtime(true),'id'=>$id,
-                'value'=>(is_bool($Data[0]??null)||is_int($Data[0]??null)||is_float($Data[0]??null))?$Data[0]:$value['value'],'changed'=>is_bool($Data[1]??null)?$Data[1]:null,'updated'=>$value['updated']]]);
+                'value'=>isset($value['connectivityState'])?(IAHLightingCatalog::hueConnectivityValue($Data[0]??null)??$value['value']):((is_bool($Data[0]??null)||is_int($Data[0]??null)||is_float($Data[0]??null))?$Data[0]:$value['value']),'changed'=>is_bool($Data[1]??null)?$Data[1]:null,'updated'=>$value['updated']]]);
             $this->SetBuffer('VmLastWritten',(string)time());
         } catch(Throwable $e) {
             $this->SetBuffer('VmWriteErrors',(string)((int)$this->GetBuffer('VmWriteErrors')+1));
@@ -256,13 +256,21 @@ class IPSHomeDiagnostics extends IPSModule
         try { [, $hash]=IAHLightingCatalog::read($catalogId); }
         catch(Throwable $e){return '{}';}
         if(($report['catalogHash']??'')!==$hash||($report['deviceActions']??-1)!==0)return '{}';
-        $rooms=[];$refs=[];
+        $rooms=[];$refs=[];$huePower=[];
         foreach($report['items']??[] as $item){
             $key=(string)($item['room']??'');
             if($key==='')continue;
-            $rooms[$key]??=['name'=>(string)($item['roomLabel']??$key),'count'=>0,'findings'=>0,'codes'=>[],'lighting'=>[]];
+            $rooms[$key]??=['name'=>(string)($item['roomLabel']??$key),'count'=>0,'findings'=>0,'codes'=>[],'lighting'=>[],'huePower'=>[]];
             $rooms[$key]['count']++;
             $refs[$item['ref']??'']=$key;
+            if(isset($item['huePower'])) {
+                $states=$item['huePower']['counts']??[];
+                if(empty($item['huePower']['valid'])) $states=['invalid'=>1];
+                foreach($states as $state=>$number) {
+                    $huePower[$state]=($huePower[$state]??0)+(int)$number;
+                    $rooms[$key]['huePower'][$state]=($rooms[$key]['huePower'][$state]??0)+(int)$number;
+                }
+            }
         }
         $codes=[];
         foreach($report['findings']??[] as $finding){
@@ -286,7 +294,7 @@ class IPSHomeDiagnostics extends IPSModule
         return IAHLightingCatalog::json(['count'=>count($report['items']??[]),
             'findings'=>$report['findingCounts']['review']??count($report['findings']??[]),
             'information'=>$report['findingCounts']['info']??0,'codes'=>$codes,'rooms'=>$rooms,
-            'events'=>count($report['events']??[]),'lighting'=>$report['adaptiveLighting']['counts']??null,
+            'events'=>count($report['events']??[]),'huePower'=>$huePower,'lighting'=>$report['adaptiveLighting']['counts']??null,
             'coverage'=>$report['coverage'],'registration'=>['active'=>$sub['active']??null,'expected'=>$sub['expected']??null],
             'knxFilter'=>['accepted'=>$filter['acceptedRows']??null,'read'=>$filter['rawRowsRead']??null],
             'at'=>$report['at']]);
@@ -415,6 +423,14 @@ class IPSHomeDiagnostics extends IPSModule
                 'ga'=>implode(', ',$obs['ga']??[]),'value'=>$value,'updated'=>!empty($state['updated'])?date('d.m. H:i:s',(int)$state['updated']):'—',
                 'telegram'=>!empty($telegram['time'])?date('d.m. H:i:s',(int)$telegram['time']).' / '.($telegram['pa']??''):'—'];
         }
+        $hueRows=[];
+        foreach($report['items']??[] as $item) {
+            if(!isset($item['huePower'])||($selected!==''&&$selected!==$item['room'])) continue;
+            $s=$item['huePower'];
+            if(empty($s['valid'])) {$hueRows[]=['room'=>$item['roomLabel'],'device'=>$item['title'],'consumer'=>'—','state'=>IAHHuePowerTopology::label('invalid'),'note'=>$s['error']??''];continue;}
+            foreach($s['devices'] as $consumer) $hueRows[]=['room'=>$item['roomLabel'],'device'=>$item['title'],'consumer'=>$consumer['name'],
+                'state'=>IAHHuePowerTopology::label($consumer['state']),'note'=>!empty($s['legacyMappings'])?'Weitere Katalogzuordnung prüfen':(!isset($consumer['ids']['online'])&&isset($consumer['connectivityInstance'])?'Statusvariable in Zigbee Connectivity #'.$consumer['connectivityInstance'].' aktivieren':'')];
+        }
         $patterns=[];
         foreach($report['periodicTelegramPatterns']??[] as $p) $patterns[]=['ga'=>$p['ga'],'pa'=>$p['pa'],'interval'=>$p['intervalSeconds'],'count'=>$p['count'],'payload'=>$p['payload']];
         $triggerRows=[];
@@ -465,6 +481,8 @@ class IPSHomeDiagnostics extends IPSModule
                 'columns'=>$columns(['room'=>'Raum','device'=>'Gerät','object'=>'Kandidat-ID','ga'=>'Kandidat-GA','value'=>'Wert','updated'=>'Aktualisiert','telegram'=>'Letztes Bus-Ereignis']),'values'=>$candidateRows],
             ['type'=>'List','name'=>'TriggerPreview','caption'=>'Mehrfachtrigger – Bedingungen berücksichtigt soweit vergleichbar','rowCount'=>6,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['object'=>'Variable','classification'=>'Bewertung','events'=>'Ereignisse','note'=>'Hinweis']),'values'=>$triggerRows],
+            ['type'=>'List','name'=>'HuePowerPreview','caption'=>'KNX-gespeiste Hue – passive Stromversorgung und Erreichbarkeit','rowCount'=>6,'add'=>false,'delete'=>false,
+                'columns'=>$columns(['room'=>'Raum','device'=>'KNX-Versorgung','consumer'=>'Hue-Lampe','state'=>'Beobachtung','note'=>'Hinweis']),'values'=>$hueRows],
             ['type'=>'List','name'=>'PeriodicPreview','caption'=>'Zyklische Telegramme (hausweit, keine Fehlerbestätigung)','rowCount'=>6,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['ga'=>'GA','pa'=>'Absender','interval'=>'Intervall s','count'=>'Anzahl','payload'=>'Wert roh']),'values'=>$patterns],
             ['type'=>'Label','caption'=>'Vollständigen Diagnose JSON Export, Raumdiagnose JSON Export oder 24h Statistik JSON im Objektbaum kopieren. Zuordnungsvorschläge im RoomsCatalog-Konfigurator bearbeiten.']
