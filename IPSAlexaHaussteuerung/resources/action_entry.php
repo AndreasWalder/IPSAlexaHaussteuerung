@@ -1547,10 +1547,25 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_OWN_AUDIO_V1_BEGIN
-        // Explicit dedicated intents only; never feed audio events into house control.
+        // IAH_OWN_AUDIO_ECHO_TEST_V2
+        // Explicit dedicated intents, plus an opt-in exact test phrase in
+        // the EXISTING HausBefehlIntent. No generic "Test" or house routing.
         $iahAudioEvent = (array)(((array)$rawData)['request'] ?? []);
         $iahAudioType = (string)($iahAudioEvent['type'] ?? '');
         $iahAudioIntent = (string)(((array)($iahAudioEvent['intent'] ?? []))['name'] ?? '');
+        if ($iahAudioType === 'IntentRequest' && $iahAudioIntent === 'HausBefehlIntent'
+            && ($propsEarly['OwnAudioEnabled'] ?? false) === true
+            && ($propsEarly['OwnAudioEchoTestEnabled'] ?? false) === true) {
+            $iahEchoTestSlots = (array)(((array)($iahAudioEvent['intent'] ?? []))['slots'] ?? []);
+            $iahEchoTestSlot = (array)($iahEchoTestSlots['Frage'] ?? $iahEchoTestSlots['frage'] ?? []);
+            $iahEchoTestRaw = $iahEchoTestSlot['value'] ?? ((array)($iahEchoTestSlot['slotValue'] ?? []))['value'] ?? '';
+            if (is_string($iahEchoTestRaw)) {
+                $iahEchoTestText = strtolower(trim(preg_replace('/\s+/u', ' ', $iahEchoTestRaw) ?? ''));
+                if (in_array($iahEchoTestText, ['hausmusik test', 'haus musik test'], true)) {
+                    $iahAudioIntent = 'HausmusikTestIntent';
+                }
+            }
+        }
         if ((($propsEarly['OwnAudioEnabled'] ?? false) === true
                 || str_starts_with((string)($iahAudioEvent['token'] ?? ''), 'iah-audio-'))
             && (str_starts_with($iahAudioType, 'AudioPlayer.')

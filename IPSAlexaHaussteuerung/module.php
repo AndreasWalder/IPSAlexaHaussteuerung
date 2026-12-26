@@ -84,6 +84,9 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterPropertyString('OwnAudioNavUser', '');
         $this->RegisterPropertyString('OwnAudioNavPassword', '');
         $this->RegisterPropertyString('OwnAudioNavSigningKey', '');
+        $this->RegisterPropertyBoolean('OwnAudioEchoTestEnabled', false);
+        $this->RegisterPropertyInteger('OwnAudioTestEchoId', 0);
+        $this->RegisterPropertyString('OwnAudioTestInvocation', 'haussteuerung');
         $this->RegisterPropertyBoolean('EchoRemoteEnabled', false);
         $this->RegisterPropertyInteger('EchoRemoteDeviceId', 0);
         $this->RegisterPropertyBoolean('EchoRemoteAllDevices', true);
@@ -583,6 +586,14 @@ class IPSAlexaHaussteuerung extends IPSModule
                     ['type'=>'Label', 'name'=>'OwnAudioNavStatus','caption'=>'Erst Einstellungen übernehmen, dann testen.'],
                     ['type'=>'Label','caption'=>'Die URL eines Titels wird für 30 Minuten signiert. Der separate Synology-Musikproxy ist erforderlich. Zufall, Künstler/Titel/Album und Playlist-Auswahl starten im ersten Schritt jeweils einen Titel.'],
                 ]],
+                ['type'=>'ExpansionPanel', 'caption'=>'Echo-Wiedergabetest ohne neue Intents', 'expanded'=>true, 'items'=>[
+                    ['type'=>'CheckBox','name'=>'OwnAudioEchoTestEnabled','caption'=>'Vorhandenen HausBefehlIntent für den exakten Hausmusik-Test freigeben'],
+                    ['type'=>'SelectInstance','name'=>'OwnAudioTestEchoId','caption'=>'Einzelnes Echo-Gerät (Echo Remote 2)','moduleID'=>self::ECHO_REMOTE_DEVICE_MODULE],
+                    ['type'=>'ValidationTextBox','name'=>'OwnAudioTestInvocation','caption'=>'Aufrufname des vorhandenen Alexa-Skills'],
+                    ['type'=>'Button','caption'=>'MUSIKTEST AUF AUSGEWÄHLTEM ECHO STARTEN','onClick'=>'IAH_TestOwnAudioEcho($id);'],
+                    ['type'=>'Label','name'=>'OwnAudioEchoStatus','caption'=>'Gerät auswählen, Einstellungen übernehmen, dann testen. Kein Amazon-Musik-Skill nötig.'],
+                    ['type'=>'Label','caption'=>'Voraussetzung: vorhandener HausBefehlIntent mit dem Sample befehl {Frage}. Der Test sendet genau einen Sprachbefehl über Echo Remote 2; keine automatische Wiedergabe auf anderen Geräten.'],
+                ]],
                 ['type'=>'Label', 'caption'=>'Nach Übernehmen: HausmusikTestIntent, HausmusikPlayIntent und HausmusikStopIntent dem vorhandenen Action-Skript zuordnen. Status im Alexa-Log: play_sent / nav_play_sent ist noch keine bestätigte Wiedergabe.'],
             ]];
     }
@@ -607,6 +618,43 @@ class IPSAlexaHaussteuerung extends IPSModule
             $status = 'Navidrome nicht erreichbar oder Anmeldung fehlgeschlagen. Lokale URL und Zugangsdaten prüfen.';
         }
         $this->UpdateFormField('OwnAudioNavStatus', 'caption', $status);
+    }
+
+    /** Sends an explicit, fixed voice command to one selected Echo Remote device. */
+    public function TestOwnAudioEcho(): void
+    {
+        $status = 'Echo-Test nicht gestartet.';
+        try {
+            if (!$this->ReadPropertyBoolean('OwnAudioEnabled') || !$this->ReadPropertyBoolean('OwnAudioEchoTestEnabled')) {
+                $status = 'Hausmusik und den Echo-Wiedergabetest aktivieren und übernehmen.';
+            } else {
+                $deviceId = $this->ReadPropertyInteger('OwnAudioTestEchoId');
+                $invocation = trim($this->ReadPropertyString('OwnAudioTestInvocation'));
+                if ($deviceId <= 0 || !IPS_InstanceExists($deviceId)) {
+                    $status = 'Bitte eine einzelne Echo-Remote-Geräteinstanz auswählen und übernehmen.';
+                } elseif (!preg_match('/^[a-zA-ZäöüÄÖÜß][a-zA-ZäöüÄÖÜß ]{0,62}$/uD', $invocation)) {
+                    $status = 'Bitte den gültigen Aufrufnamen des bestehenden Skills eingeben.';
+                } else {
+                    $device = IPS_GetInstance($deviceId);
+                    $parent = (int)($device['ConnectionID'] ?? 0);
+                    if (strtoupper((string)($device['ModuleInfo']['ModuleID'] ?? '')) !== self::ECHO_REMOTE_DEVICE_MODULE
+                        || (int)($device['InstanceStatus'] ?? 0) !== 102 || $parent <= 0
+                        || !IPS_InstanceExists($parent) || (int)(IPS_GetInstance($parent)['InstanceStatus'] ?? 0) !== 102) {
+                        $status = 'Die ausgewählte Echo-Remote-Geräteinstanz oder ihre Verbindung ist nicht aktiv.';
+                    } elseif (!function_exists('ECHOREMOTE_TextCommand')) {
+                        $status = 'Echo Remote unterstützt TextCommand in deiner Installation nicht.';
+                    } else {
+                        $sent = ECHOREMOTE_TextCommand($deviceId, 'frage ' . $invocation . ' befehl hausmusik test') === true;
+                        $status = $sent
+                            ? 'Testbefehl von Echo Remote angenommen. Bitte am ausgewählten Echo hören; Alexa-Log prüfen.'
+                            : 'Echo Remote hat den Testbefehl nicht angenommen.';
+                    }
+                }
+            }
+        } catch (Throwable $ignored) {
+            $status = 'Echo-Test fehlgeschlagen. Echo-Remote-Verbindung prüfen.';
+        }
+        $this->UpdateFormField('OwnAudioEchoStatus', 'caption', $status);
     }
 
     private function readConfigurationArrayFromScript(int $scriptId): ?array
@@ -1551,13 +1599,28 @@ class IPSAlexaHaussteuerung extends IPSModule
         $from = strpos($template, $begin);
         $to = strpos($template, $end);
         if ($from === false || $to === false || $from >= $to) return;
-        if (str_contains($current, $begin) && str_contains($current, $end)) return;
-        if (str_contains($current, $begin) || str_contains($current, $end) || substr_count($current, $anchor) !== 1) {
-            IPS_LogMessage('Alexa', 'Hausmusik: Action-Anker nicht eindeutig; keine Änderung.');
-            return;
-        }
         $block = substr($template, $from, $to + strlen($end) - $from);
-        $next = IAHSymconScriptSource::normalize(str_replace($anchor, $block . "\n" . $anchor, $current));
+        if (substr_count($current, $begin) === 1 && substr_count($current, $end) === 1) {
+            $oldFrom = strpos($current, $begin);
+            $oldTo = strpos($current, $end);
+            if ($oldFrom === false || $oldTo === false || $oldTo <= $oldFrom) return;
+            $length = $oldTo + strlen($end) - $oldFrom;
+            $oldBlock = substr($current, $oldFrom, $length);
+            if ($oldBlock === $block) return;
+            // Upgrade only the known Build 23/24 generated block. Preserve
+            // any user-edited block and all surrounding Action code.
+            if (hash('sha256', str_replace("\r\n", "\n", $oldBlock)) !== 'a41f7e91a42fee485d92afba71168d4704b6c45ef865b0402c21cfd17f6a29e1') {
+                IPS_LogMessage('Alexa', 'Hausmusik: bestehender Action-Block wurde individuell geändert; Update übersprungen.');
+                return;
+            }
+            $next = IAHSymconScriptSource::normalize(substr_replace($current, $block, $oldFrom, $length));
+        } else {
+            if (str_contains($current, $begin) || str_contains($current, $end) || substr_count($current, $anchor) !== 1) {
+                IPS_LogMessage('Alexa', 'Hausmusik: Action-Anker nicht eindeutig; keine Änderung.');
+                return;
+            }
+            $next = IAHSymconScriptSource::normalize(str_replace($anchor, $block . "\n" . $anchor, $current));
+        }
         try {
             $this->createNavigationCatalogBackup($scriptId, 'BeforeOwnAudio', $current);
             IPS_SetScriptContent($scriptId, $next);

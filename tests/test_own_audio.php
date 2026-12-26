@@ -86,6 +86,16 @@ $logs = [];
 $test = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausmusikTestIntent']]]);
 $answer = Execute($test);
 check($answer instanceof TellResponse && $answer->directives[0]['type']==='AudioPlayer.Play', 'Action sends actual directive');
+$props['OwnAudioEchoTestEnabled']=true;
+$existing = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausBefehlIntent',
+    'slots'=>['Frage'=>['value'=>'Hausmusik Test']]]]]);
+$existingAnswer = Execute($existing);
+check($existingAnswer instanceof TellResponse && $existingAnswer->directives[0]['type']==='AudioPlayer.Play', 'Existing HausBefehlIntent opt-in test');
+check($existingAnswer->directives[0]['audioItem']['stream']['url']===$url, 'Existing test uses configured stream');
+$existingAlternate = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausBefehlIntent',
+    'slots'=>['frage'=>['slotValue'=>['value'=>'Haus Musik Test']]]]]]);
+check(Execute($existingAlternate)->directives[0]['type']==='AudioPlayer.Play','Alternate exact phrase');
+$props['OwnAudioEchoTestEnabled']=false;
 $play = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausmusikPlayIntent',
     'slots'=>['stream'=>['value'=>'Müsli']]]]]);
 check(Execute($play)->directives[0]['audioItem']['stream']['url']===$url, 'Action slot');
