@@ -79,6 +79,16 @@ class IPSHausmusik extends IPSModule
         $this->UpdateFormField('MusicLinkStatus','caption',$text);
     }
 
+    public function CreateAlexaMusicTile(): void
+    {
+        try {
+            $source=$this->source();
+            $text=$source>0 && function_exists('IAH_HausmusikStageAplTile')
+                ? IAH_HausmusikStageAplTile($source) : 'Bitte Haussteuerung aktualisieren und verknüpfen.';
+        } catch(Throwable $ignored) { $text='APL-Startkachel konnte nicht angelegt werden.'; }
+        $this->UpdateFormField('AlexaMusicTileStatus','caption',$text);
+    }
+
     /** Stage an explicit one-time import; the button calls IPS_ApplyChanges after successful staging. */
     public function ImportLegacyMusicSettings(): bool
     {
@@ -223,6 +233,9 @@ class IPSHausmusik extends IPSModule
             'MusicDiagStatus'=>['caption'=>$this->diagText($d)],'MusicDiagRows'=>['values'=>array_reverse($d['logs']??[])],
             'MusicDiagExport'=>['value'=>json_encode($d,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE)],
             'MusicIntentReference'=>['value'=>$reference],
+            'AlexaMusicTileStatus'=>['caption'=>match($d['alexaStartTile']??'missing') {
+                'ready'=>'Alexa-Startkachel in PROD vorhanden.', 'conflict'=>'Kachelschlüssel hausmusik ist anders belegt.',
+                default=>'Alexa-Startkachel fehlt in PROD. Über die Schaltfläche in EDIT anlegen.'}],
             'MusicImportButton'=>['enabled'=>$this->source()>0 && IAHMusicSettings::owner($this->source())===0 && !$this->ReadPropertyBoolean('MusicSettingsOwn')]];
         $fill=static function(array &$elements) use(&$fill,$values): void {
             foreach ($elements as &$e) {

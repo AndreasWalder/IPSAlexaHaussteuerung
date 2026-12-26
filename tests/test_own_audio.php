@@ -184,4 +184,27 @@ $last=end($queueCalls);check($last[3]==='HausmusikArtistIntent'&&$last[4]==='Bon
 check(Execute($test)->directives[0]['type']==='AudioPlayer.Play','musicprobe uses active child even when old enabled false');
 check(in_array('Hausmusik.diagnostic voice_artist',$musicLogs,true)&&in_array('Hausmusik.directive nav_play_sent',$musicLogs,true),'isolated diagnostic channel');
 
+// Early APL routing through the installed Action. Native view/play stays on request device.
+class AskResponse extends TellResponse {
+    public static function Create(): self {return new self('');}
+}
+function IAH_HausmusikAplEvent(int $id,string $key,string $args,string $token):string {
+    $GLOBALS['aplCalls'][]=[$id,$key,json_decode($args,true),$token];
+    return json_encode($GLOBALS['aplResult']);
+}
+$aplResult=['handled'=>true,'code'=>'apl_browse','speech'=>'','apl'=>['token'=>'iah-hausmusik','doc'=>['type'=>'APL'],'ds'=>['music'=>[]]]];
+$tile=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['GetHaus','home','hausmusik'],'token'=>'main']]);
+$r=Execute($tile);
+check($r instanceof AskResponse&&$r->directives[0]['type']==='Alexa.Presentation.APL.RenderDocument','actual APL tile action render');
+check($aplCalls[0][1]===hash('sha256','fictional-device')&&$aplCalls[0][2]===['GetHaus','hausmusik'],'actual APL tile hash and normalized click');
+$aplResult=['handled'=>true,'code'=>'nav_play_sent','speech'=>'Musik','directive'=>$answer->directives[0]];
+$tap=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['iahHausmusik','play','artist','artist-id'],'token'=>'iah-hausmusik']]);
+$r=Execute($tap);
+check(!($r instanceof AskResponse)&&count($r->directives)===1&&$r->directives[0]['type']==='AudioPlayer.Play','actual APL play returns only audio directive');
+check($aplCalls[1][2]===['iahHausmusik','play','artist','artist-id'],'APL exact item selection');
+$rejectDirective=true;
+$r=Execute($tap);
+check($r->directives===[]&&in_array($answer->directives[0]['audioItem']['stream']['token'],$rejectedTokens,true),'APL SDK failure rejects pending token');
+$rejectDirective=false;
+
 echo "OK: $count OwnAudio checks\n";

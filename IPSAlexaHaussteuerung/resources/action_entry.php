@@ -1547,7 +1547,7 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_OWN_AUDIO_V1_BEGIN
-        // IAH_OWN_AUDIO_SETTINGS_V6
+        // IAH_OWN_AUDIO_SETTINGS_V7
         // Explicit dedicated intents, plus an opt-in exact test phrase in
         // the existing HausBefehlIntent or GetHaus action slot. No generic "Test".
         $iahMusicProps=$propsEarly;
@@ -1632,6 +1632,57 @@ function Execute($request = null)
         $iahAudioDevice=(array)($iahAudioSystem['device']??[]);
         $iahAudioDeviceId=(string)($iahAudioDevice['deviceId']??'');
         $iahAudioKey=$iahAudioDeviceId!=='' && strlen($iahAudioDeviceId)<=2048 ? hash('sha256',$iahAudioDeviceId) : '';
+        // Native Echo Show page: consume only our own APL events or the exact Hausmusik start tile.
+        if ($iahAudioType==='Alexa.Presentation.APL.UserEvent') {
+            $iahMusicArgs=$iahAudioEvent['arguments']??[];
+            if (is_array($iahMusicArgs) && array_is_list($iahMusicArgs)) {
+                $iahMusicTile=($iahMusicArgs[0]??null)==='GetHaus'
+                    && (($iahMusicArgs[1]??null)==='hausmusik'
+                        || (($iahMusicArgs[1]??null)==='home' && ($iahMusicArgs[2]??null)==='hausmusik'));
+                if ($iahMusicTile || ($iahMusicArgs[0]??null)==='iahHausmusik') {
+                    $iahAplResult=[];
+                    try {
+                        $iahMusicInstances=array_map('intval', IPS_GetInstanceListByModuleID(IAH_MODULE_GUID));
+                        $iahMusicSelf=(int)($_IPS['SELF']??$GLOBALS['_IPS']['SELF']??0);
+                        $iahMusicDirect=iah_resolve_instance_from_object($iahMusicSelf);
+                        $iahMusicVerified=in_array($instanceId,$iahMusicInstances,true)
+                            && ($iahMusicDirect===$instanceId || (count($iahMusicInstances)===1
+                                && !in_array($iahMusicDirect,$iahMusicInstances,true)
+                                && (int)($propsEarly['SystemConfigScriptId']??0)>0
+                                && IPS_ScriptExists((int)$propsEarly['SystemConfigScriptId'])));
+                        if (!$iahMusicVerified || !function_exists('IAH_HausmusikAplEvent'))
+                            throw new RuntimeException('apl_unverified');
+                        if ($iahMusicTile) $iahMusicArgs=['GetHaus','hausmusik'];
+                        $iahAplResult=json_decode(IAH_HausmusikAplEvent($instanceId,$iahAudioKey,
+                            json_encode($iahMusicArgs,JSON_THROW_ON_ERROR), (string)($iahAudioEvent['token']??'')),true);
+                        if (!is_array($iahAplResult)||empty($iahAplResult['handled'])) throw new RuntimeException('apl_unhandled');
+                        $iahMusicLog('info','Hausmusik.apl '.(string)($iahAplResult['code']??'unknown'));
+                        if (is_array($iahAplResult['apl']??null)) {
+                            $iahApl=$iahAplResult['apl'];
+                            $iahMusicResponse=AskResponse::Create();
+                            if (method_exists($iahMusicResponse,'AddAPLRenderDocument')) {
+                                $iahMusicResponse->AddAPLRenderDocument($iahApl['doc'],$iahApl['ds'],$iahApl['token']);
+                            } else {
+                                $iahMusicResponse->AddDirective(['type'=>'Alexa.Presentation.APL.RenderDocument',
+                                    'token'=>$iahApl['token'],'document'=>$iahApl['doc'],'datasources'=>$iahApl['ds']]);
+                            }
+                            return $iahMusicResponse;
+                        }
+                        // Native AudioPlayer playback ends the skill session. Never send an APL RenderDocument alongside it.
+                        $iahMusicResponse=TellResponse::CreatePlainText((string)($iahAplResult['speech']??''));
+                        if (is_array($iahAplResult['directive']??null)) $iahMusicResponse->AddDirective($iahAplResult['directive']);
+                        return $iahMusicResponse;
+                    } catch(Throwable $ignored) {
+                        $iahAplRejected=$iahAplResult['directive']['audioItem']['stream']['token']??'';
+                        if (is_string($iahAplRejected) && $iahAplRejected!=='' && function_exists('IAH_HausmusikRejectDirective')) {
+                            try { IAH_HausmusikRejectDirective($instanceId,$iahAplRejected); } catch(Throwable $ignored2) {}
+                        }
+                        $iahMusicLog('warn','Hausmusik.apl response_error');
+                        return TellResponse::CreatePlainText('Hausmusik konnte nicht geöffnet werden.');
+                    }
+                }
+            }
+        }
         $iahAudioPlayer=(array)($iahAudioContext['AudioPlayer']??[]);
         $iahAudioToken=(string)($iahAudioEvent['token']??$iahAudioPlayer['token']??'');
         $iahAudioOffset=max(0,(int)($iahAudioEvent['offsetInMilliseconds']??$iahAudioPlayer['offsetInMilliseconds']??0));

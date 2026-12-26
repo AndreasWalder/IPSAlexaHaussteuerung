@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../resources/helpers/OwnAudio.php';
 require_once __DIR__.'/MusicQueue.php';
 require_once __DIR__.'/MusicSettings.php';
+require_once __DIR__.'/MusicApl.php';
 
 trait IAHMusicTrait
 {
@@ -29,6 +30,74 @@ trait IAHMusicTrait
         foreach (IAHMusicSettings::DEFAULTS as $name=>$default)
             $p[$name]=is_bool($default)?$this->ReadPropertyBoolean($name):(is_int($default)?$this->ReadPropertyInteger($name):$this->ReadPropertyString($name));
         return $p+['configOwner'=>0];
+    }
+
+    /** Stage only this tile using the existing revision-checked navigation editor. */
+    public function HausmusikStageAplTile(): string
+    {
+        try {
+            $p=$this->musicProps();
+            if (!$p['OwnAudioEnabled']) return 'Hausmusik zuerst aktivieren und übernehmen.';
+            $live=json_decode($this->ReadPropertyString('LaunchCatalog'),true,64,JSON_THROW_ON_ERROR);
+            $draft=json_decode($this->visualNavigationReadProperty('LaunchCatalog'),true,64,JSON_THROW_ON_ERROR);
+            if (!is_array($live)||!array_is_list($live)||!is_array($draft)||!array_is_list($draft))
+                return 'Kachelkonfiguration ungültig. Keine Änderung.';
+            // With an empty list the runtime uses defaults. Do not accidentally replace them.
+            if ($draft===[]) $draft=$this->readLaunchCatalogProperty()['tiles']??[];
+            $liveStatus=IAHMusicApl::tileStatus($live);
+            $draftStatus=IAHMusicApl::tileStatus($draft);
+            if ($liveStatus==='conflict'||$draftStatus==='conflict')
+                return 'Schlüssel hausmusik ist bereits anders belegt. Bitte im APL-Editor prüfen.';
+            if ($liveStatus==='ready'&&$draftStatus==='ready') return 'Hausmusik-Startkachel ist bereits in PROD.';
+            if ($draftStatus==='ready') return 'Hausmusik ist bereits in EDIT. Änderungen prüfen und nach PROD übernehmen.';
+            $draft[]=IAHMusicApl::TILE;
+            $this->visualNavigationStageProperties(['LaunchCatalog'=>json_encode($draft,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)]);
+            return 'Hausmusik-Startkachel in EDIT angelegt. In der Haussteuerung APL-EDIT prüfen und nach PROD übernehmen.';
+        } catch(Throwable $ignored) { return 'APL-Kachel konnte nicht in EDIT angelegt werden. PROD bleibt unverändert.'; }
+    }
+
+    /** The signed Alexa request supplies the current Echo's hashed device key.
+     *  Never use Echo Remote, a client-supplied device ID, or a pending UI command here. */
+    public function HausmusikAplEvent(string $key,string $argsJson,string $documentToken): string
+    {
+        $json=static fn(array $r):string=>json_encode($r,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+        try {
+            if (strlen($argsJson)>4096) return $json(['handled'=>true,'speech'=>'Ungültige Musikauswahl.']);
+            $args=json_decode($argsJson,true,16,JSON_THROW_ON_ERROR);
+            $e=is_array($args)?IAHMusicApl::event($args,$documentToken):null;
+            if ($e===null) return $json(['handled'=>false]);
+            $p=$this->musicProps();
+            if (!preg_match('/^[a-f0-9]{64}$/D',$key)||$e['command']==='invalid')
+                return $json(IAHMusicQueue::result('apl_invalid','Ungültige Musikauswahl.'));
+            $tiles=json_decode($this->ReadPropertyString('LaunchCatalog'),true);
+            if (!is_array($tiles)||IAHMusicApl::tileStatus($tiles)!=='ready')
+                return $json(IAHMusicQueue::result('apl_tile_missing','Hausmusik-Startkachel ist noch nicht veröffentlicht.'));
+            if (!$p['OwnAudioEnabled']||!$p['OwnAudioNavEnabled'])
+                return $json(IAHMusicQueue::result('apl_disabled','Hausmusik oder die Musikbibliothek ist deaktiviert.'));
+            if ($e['command']==='browse') {
+                $s=$this->musicState();$state=IAHMusicQueue::publicState($s['sessions'][$key]??[]);
+                try {
+                    $rows=IAHMusicCatalogue::browse($this->musicCall($p),$e['kind'],'',$e['id'],$e['offset']);
+                    $error='';
+                } catch(Throwable $ignored) { $rows=[];$error='Navidrome nicht erreichbar.'; }
+                return $json(['handled'=>true,'code'=>$error===''?'apl_browse':'apl_nav_error','speech'=>'',
+                    'apl'=>IAHMusicApl::page($e,$rows,$state,$error)]);
+            }
+            if (!$p['OwnAudioQueueEnabled']) return $json(IAHMusicQueue::result('apl_queue_disabled','Musikwarteschlange zuerst aktivieren.'));
+            return $json($this->musicLocked(function(array &$s) use ($key,$p,$e):array {
+                if ($e['command']==='play') {
+                    $tracks=IAHMusicCatalogue::byId($this->musicCall($p),$e['kind'],$e['id']);
+                    if (!$tracks) return IAHMusicQueue::result('apl_no_tracks','Keine abspielbaren Titel gefunden.');
+                    $echo=(int)(array_search($key,$s['mapping'],true)?:0);
+                    $new=IAHMusicQueue::start($tracks,$echo);
+                    $r=IAHMusicQueue::play($new,$p,0);
+                    if (isset($r['directive'])) $s['sessions'][$key]=$new;
+                    return $r;
+                }
+                if (!isset($s['sessions'][$key])) return IAHMusicQueue::result('apl_no_session','Auf diesem Echo läuft keine Hausmusik.');
+                return IAHMusicQueue::control($s['sessions'][$key],$p,$e['control']);
+            }));
+        } catch(Throwable $ignored) { return $json(IAHMusicQueue::result('apl_error','Hausmusik konnte nicht verarbeitet werden.')); }
     }
 
     /** Only routing flags, never NAS credentials or stream URLs. */
@@ -62,19 +131,20 @@ trait IAHMusicTrait
         try {
             $p=$this->musicProps(); $s=$this->musicState();
             $rows=json_decode($this->ReadAttributeString('HausmusikDiagnosticLog'),true);
+            $tileRows=json_decode($this->ReadPropertyString('LaunchCatalog'),true);
             $sessions=[];
             foreach ($s['sessions']??[] as $q) $sessions[]=['echo'=>(int)($q['echo']??0),'status'=>(string)($q['status']??''),'tracks'=>count($q['tracks']??[])];
             $action=0; $migration=false;
             try {
                 $action=$this->getActionScriptId();
-                if ($action>0 && IPS_ScriptExists($action)) $migration=str_contains((string)$this->getScriptContent($action),'IAH_OWN_AUDIO_SETTINGS_V6');
+                if ($action>0 && IPS_ScriptExists($action)) $migration=str_contains((string)$this->getScriptContent($action),'IAH_OWN_AUDIO_SETTINGS_V7');
             } catch(Throwable $ignored) {}
             return json_encode(['owner'=>(int)$p['configOwner'],'musicEnabled'=>$p['OwnAudioEnabled'],'queueEnabled'=>$p['OwnAudioQueueEnabled'],
                 'navEnabled'=>$p['OwnAudioNavEnabled'],'navServerValid'=>IAHNavidrome::localServer($p['OwnAudioNavServer'])!==null,
                 'navUserSet'=>$p['OwnAudioNavUser']!=='','navPasswordSet'=>$p['OwnAudioNavPassword']!=='',
                 'proxyConfigured'=>IAHNavidrome::streamUrl($p,'config-check')!==null,
                 'echoTestEnabled'=>$p['OwnAudioEchoTestEnabled'],'testEcho'=>(int)$p['OwnAudioTestEchoId'],
-                'actionId'=>$action,'actionCurrent'=>$migration,'sessions'=>$sessions,'mappedEchoes'=>count($s['mapping']??[]),
+                'actionId'=>$action,'actionCurrent'=>$migration,'alexaStartTile'=>IAHMusicApl::tileStatus(is_array($tileRows)?$tileRows:[]),'sessions'=>$sessions,'mappedEchoes'=>count($s['mapping']??[]),
                 'pending'=>is_array($s['pending']??null)&&($s['pending']['until']??0)>=time(),'logs'=>is_array($rows)?$rows:[]],
                 JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
         } catch(Throwable $ignored) {return '{"error":"diagnostic_unavailable","logs":[]}';}

@@ -17,12 +17,18 @@ class FakeMusic {
     const ECHO_REMOTE_DEVICE_MODULE='{496AB8B5-396A-40E4-AF41-32F4C48AC90D}';
     public int $InstanceID=1;
     public array $attrs=['HausmusikState'=>'{}'];
+    public array $launch=[IAHMusicApl::TILE]; public ?array $draft=null;
     public function ReadPropertyBoolean(string $n):bool{return true;}
-    public function ReadPropertyString(string $n):string{return ['OwnAudioAllowedHost'=>'audio.example.org','OwnAudioNavSigningKey'=>str_repeat('a',64),'OwnAudioTestInvocation'=>'haussteuerung','OwnAudioStreams'=>'[]'][$n]??'dummy';}
+    public function ReadPropertyString(string $n):string{return ['LaunchCatalog'=>json_encode($this->launch),'OwnAudioAllowedHost'=>'audio.example.org','OwnAudioNavSigningKey'=>str_repeat('a',64),'OwnAudioTestInvocation'=>'haussteuerung','OwnAudioStreams'=>'[]'][$n]??'dummy';}
     public function ReadPropertyInteger(string $n):int{return 11;}
     public function ReadAttributeString(string $n):string{return $this->attrs[$n];}
     public function WriteAttributeString(string $n,string $v):void{$this->attrs[$n]=$v;}
+    private function visualNavigationReadProperty(string $n):string {return json_encode($this->draft??$this->launch);}
+    private function visualNavigationStageProperties(array $p):void {$this->draft=json_decode($p['LaunchCatalog'],true);}
+    private function readLaunchCatalogProperty():array {return ['tiles'=>[['id'=>'licht','title'=>'Licht']]];}
     private function musicCall(array $p):callable {return static fn($m,$a)=>match($m){
+        'getArtists'=>['artists'=>['index'=>[['artist'=>[['id'=>'bon','name'=>'Bon Jovi']]]]]],
+        'getArtist'=>['artist'=>['id'=>'bon','name'=>'Bon Jovi','album'=>[['id'=>'alb','title'=>'Album']]]],
         'getAlbum'=>['album'=>['song'=>[['id'=>'a','title'=>'A'],['id'=>'b','title'=>'B']]]],
         default=>throw new RuntimeException('unsupported')
     };}
@@ -52,4 +58,29 @@ ck($dispatch($key,'IntentRequest','AMAZON.ResumeIntent')['directive']['audioItem
 ck(json_decode($m->HausmusikSetVolume(11,35),true)['ok']&&$volume===[11,35],'direct selected volume');
 ck(!json_decode($m->HausmusikSetVolume(11,101),true)['ok'],'volume bounds');
 ck(!str_contains($m->attrs['HausmusikState'],'https://')&&!str_contains($m->attrs['HausmusikState'],'device1'),'no URL or raw device ID stored');
+$apl=fn($k,$args,$t=IAHMusicApl::TOKEN)=>json_decode($m->HausmusikAplEvent($k,json_encode($args),$t),true);
+$r=$apl($key,['GetHaus','hausmusik'],'home-token');
+ck($r['code']==='apl_browse'&&$r['apl']['ds']['music']['rows'][0]['title']==='Bon Jovi','APL initial artist list');
+ck($r['apl']['doc']['type']==='APL'&&!str_contains(json_encode($r),'https://'),'native APL without stream URL');
+$r=$apl($key,['iahHausmusik','browse','artistAlbums','bon',0]);
+ck($r['apl']['ds']['music']['rows'][0]['id']==='alb','artist drilldown');
+$r=$apl($key,['iahHausmusik','browse','albumSongs','alb',0]);
+ck(count($r['apl']['ds']['music']['rows'])===2,'album track list');
+$r=$apl($other,['iahHausmusik','play','album','alb']);
+ck($r['directive']['type']==='AudioPlayer.Play'&&$r['code']==='nav_play_sent','native APL plays selected album on current echo');
+ck(count($sent)===2,'native APL does not send Echo Remote command');
+$aplToken=$r['directive']['audioItem']['stream']['token'];
+ck($dispatch($key,'AudioPlayer.PlaybackStarted','',$aplToken)['code']==='queue_stale','APL callback cannot alter another device');
+ck($dispatch($other,'AudioPlayer.PlaybackStarted','',$aplToken)['code']==='queue_playing','APL callback binds current device');
+ck($apl($other,['iahHausmusik','play','album','alb'],'other-token')['code']==='apl_invalid','wrong APL token rejected');
+ck($apl($other,['iahHausmusik','play','album','https://bad.example/x'])['code']==='apl_invalid','no injected URL');
+ck($apl($other,['iahHausmusik','control','next'])['directive']['audioItem']['metadata']['title']==='B','current echo controls own queue');
+ck(!$apl($other,['GetHaus','home'])['handled'],'home remains existing route');
+ck(IAHMusicApl::tileStatus([IAHMusicApl::TILE,IAHMusicApl::TILE])==='conflict','duplicate tile detected');
+$m->launch=[['id'=>'licht','title'=>'Licht','custom'=>'original']];$m->draft=null;
+ck(str_contains($m->HausmusikStageAplTile(),'in EDIT angelegt'),'stage APL tile');
+ck(count($m->launch)===1&&count($m->draft)===2&&$m->draft[0]===$m->launch[0],'preserve PROD and existing tile data');
+ck(str_contains($m->HausmusikStageAplTile(),'bereits in EDIT')&&count($m->draft)===2,'stage idempotent');
+$m->launch=[['id'=>'hausmusik','title'=>'Andere Aktion','actionType'=>'ai_query','target'=>'Test']];$m->draft=null;
+ck(str_contains($m->HausmusikStageAplTile(),'anders belegt')&&$m->draft===null,'tile conflict fail closed');
 echo "OK: $count integration checks\n";

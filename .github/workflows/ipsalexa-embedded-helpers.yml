@@ -49,3 +49,16 @@ jobs:
         run: php tests/test_visual_navigation_dynamic_editor.php
       - name: Test grouped Alexa wizard and atomic backups
         run: php tests/test_visual_navigation_group_wizard.php
+      - name: Syntax Hausmusik and Action
+        run: |
+          php -l IPSAlexaHaussteuerung/src/MusicApl.php
+          php -l IPSAlexaHaussteuerung/src/MusicTrait.php
+          php -l IPSAlexaHaussteuerung/resources/action_entry.php
+          php -l IPSHausmusik/module.php
+      - name: Test Hausmusik native APL and voice routing
+        run: |
+          php tests/test_own_audio.php
+          php tests/test_music_integration.php
+          php tests/test_music_settings.php
+          php tests/test_music_queue.php
+          php tests/test_navidrome_audio.php
