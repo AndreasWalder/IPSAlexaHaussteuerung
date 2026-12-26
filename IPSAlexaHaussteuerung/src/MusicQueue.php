@@ -281,7 +281,7 @@ final class IAHMusicQueue
         $s['updated']=time();
         return self::result($enqueue ? 'queue_enqueued' : 'nav_play_sent', $enqueue ? '' : 'Ich starte '.$t['title'].'.',
             ['type'=>'AudioPlayer.Play','playBehavior'=>$enqueue?'ENQUEUE':'REPLACE_ALL',
-             'audioItem'=>['stream'=>$stream,'metadata'=>['title'=>$t['title'],'subtitle'=>$t['artist']?:'Hausmusik']]]);
+             'audioItem'=>IAHOwnAudio::audioItem($props,$stream,$t['title'],$t['artist'],(string)($t['coverId']??''))]);
     }
     public static function control(array &$s,array $props,string $command): array
     {

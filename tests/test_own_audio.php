@@ -15,7 +15,7 @@ $host = 'audio.example.org';
 $url = 'https://' . $host . '/own-audio/private-test/test.mp3';
 $row = ['enabled'=>true, 'name'=>'Eigener Test', 'aliases'=>'Test, MÜSli', 'url'=>$url];
 $props = ['SystemConfigScriptId'=>14, 'LOG_LEVEL'=>'info', 'OwnAudioEnabled'=>true, 'OwnAudioTestAlias'=>'test',
-    'OwnAudioAllowedHost'=>$host, 'OwnAudioStreams'=>json_encode([$row])];
+    'OwnAudioAllowedHost'=>$host, 'OwnAudioStreams'=>json_encode([$row]),'OwnAudioNavSigningKey'=>str_repeat('a',64),'musicArtworkBase'=>'https://icons.example.org','musicArtworkSource'=>42];
 
 $result = IAHOwnAudio::decide($props, 'HausmusikTestIntent', '');
 check($result['code']==='play_sent' && $result['directive']['type']==='AudioPlayer.Play', 'play');

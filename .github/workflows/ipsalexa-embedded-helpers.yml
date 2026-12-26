@@ -2,7 +2,7 @@ name: Alexa embedded PHP helper guards
 
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/hausmusik-artwork-checks"]
     paths:
       - 'IPSAlexaHaussteuerung/src/WeatherForecastTrait.php'
       - 'IPSAlexaHaussteuerung/src/VoiceRuleEditorTrait.php'
@@ -53,6 +53,9 @@ jobs:
         run: |
           php -l IPSAlexaHaussteuerung/src/MusicApl.php
           php -l IPSAlexaHaussteuerung/src/MusicTrait.php
+          php -l IPSAlexaHaussteuerung/resources/helpers/HausmusikArtworkHook.php
+          php -l IPSAlexaHaussteuerung/resources/helpers/OwnAudio.php
+          php -l IPSAlexaHaussteuerung/src/MusicQueue.php
           php -l IPSAlexaHaussteuerung/resources/action_entry.php
           php -l IPSHausmusik/module.php
       - name: Test Hausmusik native APL and voice routing
@@ -62,3 +65,4 @@ jobs:
           php tests/test_music_settings.php
           php tests/test_music_queue.php
           php tests/test_navidrome_audio.php
+          php tests/test_music_artwork.php

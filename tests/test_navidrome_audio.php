@@ -13,7 +13,7 @@ $props = [
     'OwnAudioEnabled'=>true, 'OwnAudioNavEnabled'=>true, 'OwnAudioAllowedHost'=>'audio.example.org',
     'OwnAudioTestAlias'=>'test','OwnAudioStreams'=>'[]','OwnAudioNavServer'=>'http://192.168.10.5:4533',
     'OwnAudioNavUser'=>'fictional-user','OwnAudioNavPassword'=>'fictional-password',
-    'OwnAudioNavSigningKey'=>str_repeat('a',64),
+    'OwnAudioNavSigningKey'=>str_repeat('a',64),'musicArtworkBase'=>'https://icons.example.org','musicArtworkSource'=>42,
 ];
 $song = ['id'=>'track_a','title'=>'Test title','artist'=>'Example artist','album'=>'Example album'];
 $other = ['id'=>'track_b','title'=>'Other title','artist'=>'Someone else'];

@@ -19,7 +19,7 @@ class FakeMusic {
     public array $attrs=['HausmusikState'=>'{}'];
     public array $launch=[IAHMusicApl::TILE]; public ?array $draft=null;
     public function ReadPropertyBoolean(string $n):bool{return true;}
-    public function ReadPropertyString(string $n):string{return ['LaunchCatalog'=>json_encode($this->launch),'OwnAudioAllowedHost'=>'audio.example.org','OwnAudioNavSigningKey'=>str_repeat('a',64),'OwnAudioTestInvocation'=>'haussteuerung','OwnAudioStreams'=>'[]'][$n]??'dummy';}
+    public function ReadPropertyString(string $n):string{return ['BaseUrl'=>'https://icons.example.org','LaunchCatalog'=>json_encode($this->launch),'OwnAudioAllowedHost'=>'audio.example.org','OwnAudioNavSigningKey'=>str_repeat('a',64),'OwnAudioTestInvocation'=>'haussteuerung','OwnAudioStreams'=>'[]'][$n]??'dummy';}
     public function ReadPropertyInteger(string $n):int{return 11;}
     public function ReadAttributeString(string $n):string{return $this->attrs[$n];}
     public function WriteAttributeString(string $n,string $v):void{$this->attrs[$n]=$v;}

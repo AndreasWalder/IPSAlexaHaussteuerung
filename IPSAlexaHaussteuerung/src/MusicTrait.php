@@ -25,11 +25,12 @@ trait IAHMusicTrait
     {
         $owner=IAHMusicSettings::owner($this->InstanceID);
         if ($owner<0) return array_replace(IAHMusicSettings::DEFAULTS,['OwnAudioQueueEnabled'=>false, 'configOwner'=>-1]);
-        if ($owner>0) return IAHMusicSettings::legacy($owner)+['configOwner'=>$owner];
+        $artwork=['musicArtworkBase'=>$this->ReadPropertyString('BaseUrl'),'musicArtworkSource'=>$this->InstanceID];
+        if ($owner>0) return IAHMusicSettings::legacy($owner)+['configOwner'=>$owner]+$artwork;
         $p=[];
         foreach (IAHMusicSettings::DEFAULTS as $name=>$default)
             $p[$name]=is_bool($default)?$this->ReadPropertyBoolean($name):(is_int($default)?$this->ReadPropertyInteger($name):$this->ReadPropertyString($name));
-        return $p+['configOwner'=>0];
+        return $p+['configOwner'=>0]+$artwork;
     }
 
     /** Stage only this tile using the existing revision-checked navigation editor. */
@@ -345,6 +346,40 @@ trait IAHMusicTrait
             $result=IAHMusicCatalogue::browse($this->musicCall($this->musicProps()),$kind,$query,$id,$offset);
             return json_encode(['ok'=>true]+$result,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
         } catch(Throwable $ignored) { return json_encode(['ok'=>false,'message'=>'Navidrome nicht erreichbar oder Musik deaktiviert.']); }
+    }
+
+    /** Only the dedicated signed image hook uses this endpoint. */
+    public function HausmusikArtworkRequest(string $kind,string $cover,int $expires,string $signature): string
+    {
+        try {
+            $p=$this->musicProps();
+            if (!$p['OwnAudioEnabled'] || !IAHOwnAudio::artworkAuthorized($p,$kind,$cover,$expires,$signature))
+                return json_encode(['ok'=>false]);
+            $bytes=false;
+            if ($kind==='art' && $cover!=='' && $p['OwnAudioNavEnabled']) {
+                try {
+                    $image=IAHNavidrome::cover($p,$cover,512);
+                    $raw=is_array($image)?base64_decode((string)($image['data']??''),true):false;
+                    if (is_string($raw) && ($image['mime']??'')==='image/jpeg') $bytes=$raw;
+                    // The URL uses .jpg and always returns real JPEG bytes.
+                    elseif (is_string($raw) && function_exists('imagecreatefromstring') && function_exists('imagejpeg')) {
+                        $gd=@imagecreatefromstring($raw);
+                        if ($gd!==false) {
+                            ob_start();
+                            try { $written=@imagejpeg($gd,null,85); $jpeg=ob_get_contents(); }
+                            finally { ob_end_clean(); imagedestroy($gd); }
+                            if ($written && is_string($jpeg)) $bytes=$jpeg;
+                        }
+                    }
+                } catch (Throwable $ignored) {}
+            }
+            if (!is_string($bytes) || strlen($bytes)>768*1024) {
+                $file=$kind==='background'?'HausmusikBackground.jpg':'HausmusikArtwork.jpg';
+                $bytes=@file_get_contents(dirname(__DIR__).'/resources/images/'.$file);
+            }
+            if (!is_string($bytes) || strlen($bytes)>768*1024) return json_encode(['ok'=>false]);
+            return json_encode(['ok'=>true,'mime'=>'image/jpeg','data'=>base64_encode($bytes)],JSON_THROW_ON_ERROR);
+        } catch (Throwable $ignored) { return json_encode(['ok'=>false]); }
     }
 
     public function HausmusikCover(string $id): string

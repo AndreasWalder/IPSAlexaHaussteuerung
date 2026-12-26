@@ -32,6 +32,59 @@ if (!class_exists('IAHOwnAudio', false)) {
                 && strlen((string)($p['path'] ?? '')) > 1;
         }
 
+        /** Separate, short-lived image capability. Never expose the global icon token or NAS credentials. */
+        public static function artworkSignature(string $secret, int $source, string $kind, string $cover, int $expires): string
+        {
+            return hash_hmac('sha256', "iah-art-v1\n".$source."\n".$kind."\n".$cover."\n".$expires,$secret);
+        }
+
+        public static function artworkAuthorized(array $props, string $kind, string $cover, int $expires, string $signature, ?int $now=null): bool
+        {
+            $secret=(string)($props['OwnAudioNavSigningKey']??'');
+            $source=(int)($props['musicArtworkSource']??0);
+            $now=$now??time();
+            if ($source<=0 || !preg_match('/^[a-fA-F0-9]{64}$/D',$secret)
+                || !in_array($kind,['art','background'],true)
+                || ($cover!=='' && !IAHNavidrome::validId($cover))
+                || ($kind==='background' && $cover!=='')
+                || $expires<=$now || $expires>$now+2*60*60+60
+                || !preg_match('/^[a-f0-9]{64}$/D',$signature)) return false;
+            return hash_equals(self::artworkSignature($secret,$source,$kind,$cover,$expires),$signature);
+        }
+
+        public static function artworkUrl(array $props, string $kind, string $cover='', ?int $now=null): ?string
+        {
+            $base=rtrim((string)($props['musicArtworkBase']??''),'/');
+            $host=parse_url($base,PHP_URL_HOST);
+            $parts=parse_url($base);
+            if (!is_string($host) || !is_array($parts)
+                || isset($parts['query']) || isset($parts['fragment'])) return null;
+            $secret=(string)($props['OwnAudioNavSigningKey']??'');
+            $source=(int)($props['musicArtworkSource']??0);
+            $expires=($now??time())+2*60*60;
+            if ($source<=0 || !preg_match('/^[a-fA-F0-9]{64}$/D',$secret)) return null;
+            $signature=self::artworkSignature($secret,$source,$kind,$cover,$expires);
+            if (!self::artworkAuthorized($props,$kind,$cover,$expires,$signature,$now)) return null;
+            $url=$base.'/hook/iah-hausmusik-art.jpg?'.http_build_query(
+                ['source'=>$source,'kind'=>$kind,'cover'=>$cover,'expires'=>$expires,'sig'=>$signature],'','&',PHP_QUERY_RFC3986);
+            return self::validUrl($url,$host)?$url:null;
+        }
+
+        /** Alexa requires all four metadata fields or none. */
+        public static function audioItem(array $props,array $stream,string $title,string $subtitle,string $cover=''): array
+        {
+            $item=['stream'=>$stream];
+            if ($cover!=='' && !IAHNavidrome::validId($cover)) $cover='';
+            $art=self::artworkUrl($props,'art',$cover);
+            $background=self::artworkUrl($props,'background');
+            if ($art!==null && $background!==null) {
+                $item['metadata']=['title'=>$title,'subtitle'=>$subtitle?:'Hausmusik',
+                    'art'=>['sources'=>[['url'=>$art]]],
+                    'backgroundImage'=>['sources'=>[['url'=>$background]]]];
+            }
+            return $item;
+        }
+
         /** Preserve the Patami SDK object; audio callbacks must not contain speech or session fields. */
         public static function silentEventResponse(object $answer, array $directive): ?object
         {
@@ -120,10 +173,9 @@ if (!class_exists('IAHOwnAudio', false)) {
                 'directive'=>[
                     'type'=>'AudioPlayer.Play',
                     'playBehavior'=>'REPLACE_ALL',
-                    'audioItem'=>[
-                        'stream'=>['token'=>'iah-audio-' . bin2hex(random_bytes(16)), 'url'=>$url, 'offsetInMilliseconds'=>0],
-                        'metadata'=>['title'=>$name, 'subtitle'=>'Hausmusik'],
-                    ],
+                    'audioItem'=>self::audioItem($props,
+                        ['token'=>'iah-audio-' . bin2hex(random_bytes(16)), 'url'=>$url, 'offsetInMilliseconds'=>0],
+                        $name,'Hausmusik'),
                 ]];
         }
     }
@@ -211,7 +263,7 @@ if (!class_exists('IAHNavidrome', false)) {
         }
 
         /** Small raster cover, requested only from the user's configured private NAS. */
-        public static function cover(array $props, string $id): ?array
+        public static function cover(array $props, string $id, int $size=180): ?array
         {
             if (!self::validId($id) || !function_exists('curl_init')) return null;
             $base=self::localServer((string)($props['OwnAudioNavServer']??''));
@@ -219,27 +271,27 @@ if (!class_exists('IAHNavidrome', false)) {
             if ($base===null || $user==='' || $pass==='') return null;
             $salt=bin2hex(random_bytes(16));
             $query=http_build_query(['u'=>$user,'t'=>md5($pass.$salt),'s'=>$salt,'v'=>'1.16.1','c'=>'IAHHausmusik',
-                'id'=>$id,'size'=>180],'','&',PHP_QUERY_RFC3986);
+                'id'=>$id,'size'=>max(64,min(512,$size))],'','&',PHP_QUERY_RFC3986);
             $h=curl_init($base.'/rest/getCoverArt.view?'.$query);
             if ($h===false) return null;
-            $body='';
+            $body=''; $maxBytes=$size>180?768*1024:192*1024;
             try {
                 $options=[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROXY=>'',CURLOPT_CONNECTTIMEOUT_MS=>1000,
                     CURLOPT_TIMEOUT_MS=>1800,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
-                    CURLOPT_WRITEFUNCTION=>static function($h,string $chunk) use(&$body): int {
-                        if (strlen($body)+strlen($chunk)>192*1024) return 0;
+                    CURLOPT_WRITEFUNCTION=>static function($h,string $chunk) use(&$body,$maxBytes): int {
+                        if (strlen($body)+strlen($chunk)>$maxBytes) return 0;
                         $body.=$chunk; return strlen($chunk);
                     }];
                 if (defined('CURLOPT_PROTOCOLS_STR')) $options[constant('CURLOPT_PROTOCOLS_STR')]='HTTP,HTTPS';
                 else $options[CURLOPT_PROTOCOLS]=CURLPROTO_HTTP|CURLPROTO_HTTPS;
                 if (!curl_setopt_array($h,$options) || curl_exec($h)!==true || curl_getinfo($h,CURLINFO_RESPONSE_CODE)!==200) return null;
             } finally {curl_close($h);}
-            return self::rasterCover($body);
+            return self::rasterCover($body,$maxBytes);
         }
 
-        public static function rasterCover(string $body): ?array
+        public static function rasterCover(string $body,int $maxBytes=192*1024): ?array
         {
-            if (strlen($body)<16 || strlen($body)>192*1024 || !function_exists('getimagesizefromstring')) return null;
+            if (strlen($body)<16 || strlen($body)>min(768*1024,$maxBytes) || !function_exists('getimagesizefromstring')) return null;
             $info=@getimagesizefromstring($body);
             $mime=is_array($info)?(string)($info['mime']??''):'';
             if (!in_array($mime,['image/png','image/jpeg','image/webp'],true) || $info[0]<1 || $info[1]<1
@@ -331,10 +383,10 @@ if (!class_exists('IAHNavidrome', false)) {
                 $title = self::text((string)$song['title']);
                 $artist = self::text((string)($song['artist'] ?? ''));
                 return ['code'=>'nav_play_sent','speech'=>'Ich starte ' . $title . ($artist !== '' ? ' von ' . $artist : '') . '.',
-                    'directive'=>['type'=>'AudioPlayer.Play','playBehavior'=>'REPLACE_ALL','audioItem'=>[
-                        'stream'=>['token'=>'iah-audio-' . bin2hex(random_bytes(16)), 'url'=>$url,'offsetInMilliseconds'=>0],
-                        'metadata'=>['title'=>$title,'subtitle'=>$artist !== '' ? $artist : 'Hausmusik'],
-                    ]]];
+                    'directive'=>['type'=>'AudioPlayer.Play','playBehavior'=>'REPLACE_ALL',
+                        'audioItem'=>IAHOwnAudio::audioItem($props,
+                            ['token'=>'iah-audio-' . bin2hex(random_bytes(16)), 'url'=>$url, 'offsetInMilliseconds'=>0],
+                            $title,$artist,(string)($song['coverArt']??''))]];
             } catch (Throwable $ignored) {
                 return ['code'=>'nav_lookup_failed','speech'=>'Ich konnte Navidrome gerade nicht erreichen oder abfragen.'];
             }

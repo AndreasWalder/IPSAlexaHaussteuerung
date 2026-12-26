@@ -1996,6 +1996,10 @@ class IPSAlexaHaussteuerung extends IPSModule
             __DIR__ . '/resources/helpers/TileAutoLoginCredential.php'
         );
 
+        $musicArtwork = $this->ensureScriptTemplate(
+            $helperCategory, 'HausmusikArtworkHook', 'iahHausmusikArtworkHook',
+            __DIR__ . '/resources/helpers/HausmusikArtworkHook.php'
+        );
         $icons = $this->ensureScriptTemplate(
             $helperCategory, 'AlexaIconsHook', 'iahAlexaIconsHook',
             __DIR__ . '/resources/helpers/WebHookIcons.php'
@@ -2067,6 +2071,7 @@ class IPSAlexaHaussteuerung extends IPSModule
             // Exklusiver Endpunkt fuer Kachel-Icons; vorhandene
             // /hook/icons-Registrierungen bleiben unangetastet.
             '/hook/iah-alexa-icons' => $icons,
+            '/hook/iah-hausmusik-art.jpg' => $musicArtwork,
             '/hook/iah-alexa-html-debug' => $receiver,
             '/hook/iah-alexa-tile-credential' => $tileCredential
         ] as $name => $target) {

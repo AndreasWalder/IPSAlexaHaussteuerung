@@ -4,7 +4,7 @@ require_once __DIR__.'/../IPSAlexaHaussteuerung/resources/helpers/OwnAudio.php';
 require_once __DIR__.'/../IPSAlexaHaussteuerung/src/MusicQueue.php';
 $count=0;
 function ck(bool $b,string $label): void {global $count;if(!$b)throw new RuntimeException($label);++$count;}
-$p=['OwnAudioAllowedHost'=>'audio.example.org','OwnAudioNavSigningKey'=>str_repeat('a',64)];
+$p=['OwnAudioAllowedHost'=>'audio.example.org','OwnAudioNavSigningKey'=>str_repeat('a',64),'musicArtworkBase'=>'https://icons.example.org','musicArtworkSource'=>42];
 $songs=[['id'=>'a','title'=>'Eins','artist'=>'Artist','artistId'=>'art','album'=>'Album','duration'=>240],
         ['id'=>'b','title'=>'Zwei','artist'=>'Artist','artistId'=>'art','duration'=>200],
         ['id'=>'c','title'=>'Drei','artist'=>'Artist','artistId'=>'art']];

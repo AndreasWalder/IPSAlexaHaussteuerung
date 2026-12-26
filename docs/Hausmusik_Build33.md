@@ -1,0 +1,9 @@
+# Build 33 – Native Wiedergabeanzeige auf dem Echo Show
+
+Alexa erwartet bei AudioPlayer-Metadaten alle vier Felder: Titel, Untertitel, Albumgrafik und Hintergrundgrafik. Build 32 hatte nur Titel/Interpret. Die neue Wiedergabeantwort (auch bei ENQUEUE und Titelsprung) enthält alle vier Felder, sofern ein sicherer Bildzugang konfiguriert ist. Ohne diesen Zugang werden die optionalen Metadaten vollständig weggelassen; Alexa kann ihre Standardanzeige verwenden.
+
+Die öffentlich erreichbare BaseUrl der Haussteuerung wird für einen separaten WebHook verwendet. Zwei Stunden gültige HMAC-Bild-URLs verwenden den vorhandenen Hausmusik-Signaturschlüssel und sind an die Haussteuerungsinstanz, Bildtyp und Cover-ID gebunden. Der WebHook liefert JPEG; Cover stammen ausschließlich aus der eigenen Navidrome-Bibliothek. Fehlt ein Cover oder kann es nicht als JPEG bereitgestellt werden, liefert er eine mitgelieferte Hausmusik-Grafik. NAS-Zugangsdaten und der allgemeine Icon-Token stehen nicht in URLs. Keine Änderung an NAS, Caddy oder Musikstreaming-Port erforderlich.
+
+IP-Symcon: Beide vorhandenen Instanzen nach dem Modulupdate übernehmen. In Haussteuerung muss die bestehende BaseUrl ein öffentlich erreichbarer HTTPS-Zugang zu Symcon sein. Das Modul registriert den zusätzlichen Bild-WebHook ohne vorhandene fremde Hooks zu überschreiben.
+
+**Sprachsteuerung:** Alexa-Standard-Intents AMAZON.NextIntent, AMAZON.PreviousIntent, AMAZON.PauseIntent und AMAZON.ResumeIntent müssen im vorhandenen Alexa-Modell vorhanden bzw. an ein Action-Skript des gleichen Patami-WebHooks zugeordnet sein. Die Hausmusik-Verwaltung kann das Modell ergänzen, die Zuordnung prüfen und fehlende Instanzen synchronisieren. Das Alexa-Modell selbst wird nicht automatisch veröffentlicht. Die Native AudioPlayer-Anzeige bleibt eine von Alexa gesteuerte Anzeige; die ursprüngliche APL-Skill-Seite wird nicht im Hintergrund offen gehalten.
