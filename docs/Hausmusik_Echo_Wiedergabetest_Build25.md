@@ -1,4 +1,10 @@
-# Build 25 – Wiedergabetest auf einem ausgewählten Echo
+# Build 25/26 – Wiedergabetest auf einem ausgewählten Echo
+
+**Build 26:** Ein echter Test erreichte den HausBefehlIntent, aber Alexa
+transkribierte „Hausmusik Test“ als „house musiktest“. Die exakten Varianten
+werden jetzt erkannt; der kürzere bevorzugte Testtext ist „Musikprobe“.
+Der Button sendet nun „sage haussteuerung befehl musikprobe“. Zur isolierten
+Prüfung: „Alexa, starte Haussteuerung“, danach „Befehl Musikprobe“ sagen.
 
 Keine Änderungen an Navidrome, Docker oder Caddy erforderlich. Der
 vorhandene Custom Skill und **sein bereits eingerichteter HausBefehlIntent**
@@ -19,7 +25,7 @@ Bestätigung der Musikwiedergabe.
    - Übernehmen.
 4. **Musiktest auf ausgewähltem Echo starten** klicken.
 
-Der Befehl lautet intern: `frage haussteuerung befehl hausmusik test`.
+Der Befehl lautet intern ab Build 26: `sage haussteuerung befehl musikprobe`.
 Der bereits konfigurierte Intent muss das Sample `befehl {Frage}` mit dem
 Slot `Frage` besitzen und auf das vorhandene Action-Skript zeigen. Der genaue
 Testtext wird nur bei aktiviertem Testschalter als Musiktest behandelt;
@@ -28,8 +34,7 @@ unverändert.
 
 Falls der vorhandene Skill den Befehl nicht erkennt, prüfe zunächst die
 bestehende Intent-Zuordnung (HausBefehlIntent). Alternativ dieselbe Phrase
-am gewünschten Echo sprechen: „Alexa, frage Haussteuerung, Befehl Hausmusik
-Test.“ Kein neuer Alexa-Intent wird automatisch erstellt.
+am gewünschten Echo sprechen: „Alexa, starte Haussteuerung“, danach „Befehl Musikprobe“. Kein neuer Alexa-Intent wird automatisch erstellt.
 
 Das Modul sendet mit Echo Remote nur einen Textbefehl an die ausgewählte
 Geräteinstanz, niemals an alle Geräte. Die tatsächliche Audiowiedergabe
@@ -52,7 +57,7 @@ deaktiviert werden.
   oder andere Echo-Geräte umstellen.
 
 Die Action-Installation ersetzt nur den unveränderten, bereits markierten
-Build-23/24-Hausmusik-Block. Sie erstellt davor ein verifiziertes Action-
+Build-23/24/25-Hausmusik-Block. Sie erstellt davor ein verifiziertes Action-
 Backup und erhält bestehende individuelle Skriptänderungen außerhalb des
 Blocks; bei verändertem alten Block erfolgt keine Ersetzung.
 

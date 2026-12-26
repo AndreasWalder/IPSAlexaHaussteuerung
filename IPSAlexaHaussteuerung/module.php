@@ -587,12 +587,12 @@ class IPSAlexaHaussteuerung extends IPSModule
                     ['type'=>'Label','caption'=>'Die URL eines Titels wird für 30 Minuten signiert. Der separate Synology-Musikproxy ist erforderlich. Zufall, Künstler/Titel/Album und Playlist-Auswahl starten im ersten Schritt jeweils einen Titel.'],
                 ]],
                 ['type'=>'ExpansionPanel', 'caption'=>'Echo-Wiedergabetest ohne neue Intents', 'expanded'=>true, 'items'=>[
-                    ['type'=>'CheckBox','name'=>'OwnAudioEchoTestEnabled','caption'=>'Vorhandenen HausBefehlIntent für den exakten Hausmusik-Test freigeben'],
+                    ['type'=>'CheckBox','name'=>'OwnAudioEchoTestEnabled','caption'=>'Vorhandenen HausBefehlIntent für Musikprobe freigeben'],
                     ['type'=>'SelectInstance','name'=>'OwnAudioTestEchoId','caption'=>'Einzelnes Echo-Gerät (Echo Remote 2)','moduleID'=>self::ECHO_REMOTE_DEVICE_MODULE],
                     ['type'=>'ValidationTextBox','name'=>'OwnAudioTestInvocation','caption'=>'Aufrufname des vorhandenen Alexa-Skills'],
                     ['type'=>'Button','caption'=>'MUSIKTEST AUF AUSGEWÄHLTEM ECHO STARTEN','onClick'=>'IAH_TestOwnAudioEcho($id);'],
                     ['type'=>'Label','name'=>'OwnAudioEchoStatus','caption'=>'Gerät auswählen, Einstellungen übernehmen, dann testen. Kein Amazon-Musik-Skill nötig.'],
-                    ['type'=>'Label','caption'=>'Voraussetzung: vorhandener HausBefehlIntent mit dem Sample befehl {Frage}. Der Test sendet genau einen Sprachbefehl über Echo Remote 2; keine automatische Wiedergabe auf anderen Geräten.'],
+                    ['type'=>'Label','caption'=>'Voraussetzung: vorhandener HausBefehlIntent. Sprachtest: Haussteuerung starten, dann Befehl Musikprobe sagen. Der Button sendet genau einen Textbefehl an das ausgewählte Echo.'],
                 ]],
                 ['type'=>'Label', 'caption'=>'Nach Übernehmen: HausmusikTestIntent, HausmusikPlayIntent und HausmusikStopIntent dem vorhandenen Action-Skript zuordnen. Status im Alexa-Log: play_sent / nav_play_sent ist noch keine bestätigte Wiedergabe.'],
             ]];
@@ -644,7 +644,7 @@ class IPSAlexaHaussteuerung extends IPSModule
                     } elseif (!function_exists('ECHOREMOTE_TextCommand')) {
                         $status = 'Echo Remote unterstützt TextCommand in deiner Installation nicht.';
                     } else {
-                        $sent = ECHOREMOTE_TextCommand($deviceId, 'frage ' . $invocation . ' befehl hausmusik test') === true;
+                        $sent = ECHOREMOTE_TextCommand($deviceId, 'sage ' . $invocation . ' befehl musikprobe') === true;
                         $status = $sent
                             ? 'Testbefehl von Echo Remote angenommen. Bitte am ausgewählten Echo hören; Alexa-Log prüfen.'
                             : 'Echo Remote hat den Testbefehl nicht angenommen.';
@@ -1607,9 +1607,12 @@ class IPSAlexaHaussteuerung extends IPSModule
             $length = $oldTo + strlen($end) - $oldFrom;
             $oldBlock = substr($current, $oldFrom, $length);
             if ($oldBlock === $block) return;
-            // Upgrade only the known Build 23/24 generated block. Preserve
+            // Upgrade only the known Build 23–25 generated blocks. Preserve
             // any user-edited block and all surrounding Action code.
-            if (hash('sha256', str_replace("\r\n", "\n", $oldBlock)) !== 'a41f7e91a42fee485d92afba71168d4704b6c45ef865b0402c21cfd17f6a29e1') {
+            if (!in_array(hash('sha256', str_replace("\r\n", "\n", $oldBlock)), [
+                'a41f7e91a42fee485d92afba71168d4704b6c45ef865b0402c21cfd17f6a29e1',
+                '3c715975fffdf29ddea567125ab661c224a39046357a14dc68d440d8aa218993',
+            ], true)) {
                 IPS_LogMessage('Alexa', 'Hausmusik: bestehender Action-Block wurde individuell geändert; Update übersprungen.');
                 return;
             }

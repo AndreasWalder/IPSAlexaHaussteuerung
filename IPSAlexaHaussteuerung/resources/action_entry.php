@@ -1547,7 +1547,7 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_OWN_AUDIO_V1_BEGIN
-        // IAH_OWN_AUDIO_ECHO_TEST_V2
+        // IAH_OWN_AUDIO_ECHO_TEST_V3
         // Explicit dedicated intents, plus an opt-in exact test phrase in
         // the EXISTING HausBefehlIntent. No generic "Test" or house routing.
         $iahAudioEvent = (array)(((array)$rawData)['request'] ?? []);
@@ -1561,7 +1561,11 @@ function Execute($request = null)
             $iahEchoTestRaw = $iahEchoTestSlot['value'] ?? ((array)($iahEchoTestSlot['slotValue'] ?? []))['value'] ?? '';
             if (is_string($iahEchoTestRaw)) {
                 $iahEchoTestText = strtolower(trim(preg_replace('/\s+/u', ' ', $iahEchoTestRaw) ?? ''));
-                if (in_array($iahEchoTestText, ['hausmusik test', 'haus musik test'], true)) {
+                // Exact aliases only, including the actual Alexa transcription
+                // observed in the test. Do not match substrings or house commands.
+                if (in_array($iahEchoTestText, ['musikprobe', 'musik probe', 'musiktest', 'musik test',
+                    'hausmusik test', 'hausmusiktest', 'haus musik test', 'haus musiktest',
+                    'house musiktest', 'house musik test', 'housemusiktest', 'housemusik test'], true)) {
                     $iahAudioIntent = 'HausmusikTestIntent';
                 }
             }

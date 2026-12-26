@@ -95,6 +95,11 @@ check($existingAnswer->directives[0]['audioItem']['stream']['url']===$url, 'Exis
 $existingAlternate = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausBefehlIntent',
     'slots'=>['frage'=>['slotValue'=>['value'=>'Haus Musik Test']]]]]]);
 check(Execute($existingAlternate)->directives[0]['type']==='AudioPlayer.Play','Alternate exact phrase');
+foreach (['house musiktest', 'musikprobe', 'Musik Probe', 'musiktest', 'hausmusiktest'] as $phrase) {
+    $recognized = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausBefehlIntent',
+        'slots'=>['Frage'=>['value'=>$phrase]]]]]);
+    check(Execute($recognized)->directives[0]['type']==='AudioPlayer.Play', 'Exact observed/short test alias: ' . $phrase);
+}
 $props['OwnAudioEchoTestEnabled']=false;
 $play = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausmusikPlayIntent',
     'slots'=>['stream'=>['value'=>'Müsli']]]]]);
