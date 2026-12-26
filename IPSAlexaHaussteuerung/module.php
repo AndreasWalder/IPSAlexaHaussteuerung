@@ -80,6 +80,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterPropertyBoolean('OwnAudioEnabled', false);
         $this->RegisterPropertyBoolean('OwnAudioQueueEnabled', true);
         $this->RegisterAttributeString('HausmusikState', '{}');
+        $this->RegisterAttributeString('HausmusikDiagnosticLog', '[]');
         $this->RegisterPropertyString('OwnAudioAllowedHost', '');
         $this->RegisterPropertyString('OwnAudioTestAlias', 'test');
         $this->RegisterPropertyString('OwnAudioStreams', '[]');
@@ -556,7 +557,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $form['elements'][] = $visual;
         $form['elements'][]=$this->buildVoiceRuleEditorForm();
         $form['elements'][]=$this->buildEchoRemotePanel();
-        $form['elements'][] = $this->buildOwnAudioPanel();
+        $form['elements'][] = ['type'=>'Label','caption'=>'Hausmusik: Einstellungen, Musiktests, Diagnose und Kachel in der eigenständigen Hausmusik-Instanz. Alte Werte bleiben bis zur einmaligen Übernahme wirksam.'];
         $form['elements'][]=$this->buildWeatherForecastPanel();
         $form['elements'][]=$this->buildHomeConnectPanel();
         $form['elements'][]=$this->buildAnnouncementPanel();
@@ -565,101 +566,14 @@ class IPSAlexaHaussteuerung extends IPSModule
         return json_encode($form, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
-    private function buildOwnAudioPanel(): array
-    {
-        return ['type'=>'ExpansionPanel', 'caption'=>'Hausmusik – eigene Audiostreams (Test)',
-            'expanded'=>false, 'items'=>[
-                ['type'=>'Label', 'caption'=>'Nur eigene oder ausdrücklich autorisierte Streams. HTTPS auf Port 443; keine Zugangsdaten in URLs. Wiedergabe auf dem angesprochenen Echo.'],
-                ['type'=>'CheckBox', 'name'=>'OwnAudioEnabled', 'caption'=>'Hausmusik aktivieren'],
-                ['type'=>'ValidationTextBox', 'name'=>'OwnAudioAllowedHost', 'caption'=>'Erlaubter DNS-Hostname (ohne https://, Pfad oder Port)'],
-                ['type'=>'ValidationTextBox', 'name'=>'OwnAudioTestAlias', 'caption'=>'Alias für den Hausmusik-Test'],
-                ['type'=>'List', 'name'=>'OwnAudioStreams', 'caption'=>'Eigene Streams (URLs bleiben in Symcon)',
-                    'add'=>true, 'delete'=>true, 'rowCount'=>5, 'columns'=>[
-                        ['name'=>'enabled', 'caption'=>'Aktiv', 'width'=>'70px', 'add'=>false, 'edit'=>['type'=>'CheckBox']],
-                        ['name'=>'name', 'caption'=>'Name', 'width'=>'200px', 'add'=>'', 'edit'=>['type'=>'ValidationTextBox']],
-                        ['name'=>'aliases', 'caption'=>'Aliase (Komma-getrennt)', 'width'=>'220px', 'add'=>'', 'edit'=>['type'=>'ValidationTextBox']],
-                        ['name'=>'url', 'caption'=>'HTTPS-Stream-URL (privat halten)', 'width'=>'auto', 'add'=>'', 'edit'=>['type'=>'ValidationTextBox']],
-                    ]],
-                ['type'=>'ExpansionPanel', 'caption'=>'Navidrome – dynamische Musikbibliothek', 'expanded'=>true, 'items'=>[
-                    ['type'=>'CheckBox', 'name'=>'OwnAudioNavEnabled', 'caption'=>'Navidrome-Suche aktivieren'],
-                    ['type'=>'ValidationTextBox', 'name'=>'OwnAudioNavServer', 'caption'=>'Lokale Navidrome-URL (private IPv4, z. B. http://192.168.1.10:4533)'],
-                    ['type'=>'ValidationTextBox', 'name'=>'OwnAudioNavUser', 'caption'=>'Navidrome-Benutzer (kein Administrator)'],
-                    ['type'=>'PasswordTextBox', 'name'=>'OwnAudioNavPassword', 'caption'=>'Navidrome-Passwort'],
-                    ['type'=>'PasswordTextBox', 'name'=>'OwnAudioNavSigningKey', 'caption'=>'Signaturschlüssel des Synology-Musikproxys (64 Hex-Zeichen)'],
-                    ['type'=>'Button', 'caption'=>'NAVIDROME VERBINDUNG TESTEN', 'onClick'=>'IAH_TestOwnAudioNavidrome($id);'],
-                    ['type'=>'Label', 'name'=>'OwnAudioNavStatus','caption'=>'Erst Einstellungen übernehmen, dann testen.'],
-                    ['type'=>'CheckBox','name'=>'OwnAudioQueueEnabled','caption'=>'Musikwarteschlange und Musik-Visu aktivieren'],
-                    ['type'=>'Label','caption'=>'Bis zu 200 Titel pro Auswahl. Jeder Titel erhält beim Start eine neue signierte URL. Automatische Folge benötigt AudioPlayer-Ereignisse vom Patami-WebHook.'],
-                ]],
-                ['type'=>'ExpansionPanel', 'caption'=>'Echo-Wiedergabetest ohne neue Intents', 'expanded'=>true, 'items'=>[
-                    ['type'=>'CheckBox','name'=>'OwnAudioEchoTestEnabled','caption'=>'Vorhandene Sprachbefehle für Musikprobe freigeben'],
-                    ['type'=>'SelectInstance','name'=>'OwnAudioTestEchoId','caption'=>'Einzelnes Echo-Gerät (Echo Remote 2)','moduleID'=>self::ECHO_REMOTE_DEVICE_MODULE],
-                    ['type'=>'ValidationTextBox','name'=>'OwnAudioTestInvocation','caption'=>'Aufrufname des vorhandenen Alexa-Skills'],
-                    ['type'=>'Button','caption'=>'MUSIKTEST AUF AUSGEWÄHLTEM ECHO STARTEN','onClick'=>'IAH_TestOwnAudioEcho($id);'],
-                    ['type'=>'Label','name'=>'OwnAudioEchoStatus','caption'=>'Gerät auswählen, Einstellungen übernehmen, dann testen. Kein Amazon-Musik-Skill nötig.'],
-                    ['type'=>'Label','caption'=>'Voraussetzung: vorhandener HausBefehlIntent. Sprachtest: Haussteuerung starten, dann Befehl Musikprobe sagen. Der Button sendet genau einen Textbefehl an das ausgewählte Echo.'],
-                ]],
-                ['type'=>'Label', 'caption'=>'Für die Musik-Visu: zusätzliche Instanz IPSHausmusik erstellen und diese Haussteuerung auswählen. Sprachintents optional über den vorhandenen Intent-Abgleich zuordnen. Status play_sent ist noch keine bestätigte Wiedergabe.'],
-            ]];
-    }
-
+    // Legacy script entry points: runtime settings now come from the uniquely linked Hausmusik instance.
     public function TestOwnAudioNavidrome(): void
     {
-        // Test the saved settings only. Never return credentials, URLs or API error bodies.
-        try {
-            require_once __DIR__ . '/resources/helpers/OwnAudio.php';
-            $props = [
-                'OwnAudioNavServer'=>$this->ReadPropertyString('OwnAudioNavServer'),
-                'OwnAudioNavUser'=>$this->ReadPropertyString('OwnAudioNavUser'),
-                'OwnAudioNavPassword'=>$this->ReadPropertyString('OwnAudioNavPassword'),
-                'OwnAudioNavSigningKey'=>$this->ReadPropertyString('OwnAudioNavSigningKey'),
-                'OwnAudioAllowedHost'=>$this->ReadPropertyString('OwnAudioAllowedHost'),
-            ];
-            IAHNavidrome::request($props, 'ping');
-            $status = IAHNavidrome::streamUrl($props, 'config-check') !== null
-                ? 'Navidrome erreichbar; Signaturschlüssel und HTTPS-Hostname formal gültig. Proxy und Echo separat testen.'
-                : 'Navidrome erreichbar; HTTPS-Hostname oder Signaturschlüssel fehlen bzw. sind ungültig.';
-        } catch (Throwable $ignored) {
-            $status = 'Navidrome nicht erreichbar oder Anmeldung fehlgeschlagen. Lokale URL und Zugangsdaten prüfen.';
-        }
-        $this->UpdateFormField('OwnAudioNavStatus', 'caption', $status);
+        $this->HausmusikTestConnection();
     }
-
-    /** Sends an explicit, fixed voice command to one selected Echo Remote device. */
     public function TestOwnAudioEcho(): void
     {
-        $status = 'Echo-Test nicht gestartet.';
-        try {
-            if (!$this->ReadPropertyBoolean('OwnAudioEnabled') || !$this->ReadPropertyBoolean('OwnAudioEchoTestEnabled')) {
-                $status = 'Hausmusik und den Echo-Wiedergabetest aktivieren und übernehmen.';
-            } else {
-                $deviceId = $this->ReadPropertyInteger('OwnAudioTestEchoId');
-                $invocation = trim($this->ReadPropertyString('OwnAudioTestInvocation'));
-                if ($deviceId <= 0 || !IPS_InstanceExists($deviceId)) {
-                    $status = 'Bitte eine einzelne Echo-Remote-Geräteinstanz auswählen und übernehmen.';
-                } elseif (!preg_match('/^[a-zA-ZäöüÄÖÜß][a-zA-ZäöüÄÖÜß ]{0,62}$/uD', $invocation)) {
-                    $status = 'Bitte den gültigen Aufrufnamen des bestehenden Skills eingeben.';
-                } else {
-                    $device = IPS_GetInstance($deviceId);
-                    $parent = (int)($device['ConnectionID'] ?? 0);
-                    if (strtoupper((string)($device['ModuleInfo']['ModuleID'] ?? '')) !== self::ECHO_REMOTE_DEVICE_MODULE
-                        || (int)($device['InstanceStatus'] ?? 0) !== 102 || $parent <= 0
-                        || !IPS_InstanceExists($parent) || (int)(IPS_GetInstance($parent)['InstanceStatus'] ?? 0) !== 102) {
-                        $status = 'Die ausgewählte Echo-Remote-Geräteinstanz oder ihre Verbindung ist nicht aktiv.';
-                    } elseif (!function_exists('ECHOREMOTE_TextCommand')) {
-                        $status = 'Echo Remote unterstützt TextCommand in deiner Installation nicht.';
-                    } else {
-                        $sent = ECHOREMOTE_TextCommand($deviceId, 'sage ' . $invocation . ' befehl musikprobe') === true;
-                        $status = $sent
-                            ? 'Testbefehl von Echo Remote angenommen. Bitte am ausgewählten Echo hören; Alexa-Log prüfen.'
-                            : 'Echo Remote hat den Testbefehl nicht angenommen.';
-                    }
-                }
-            }
-        } catch (Throwable $ignored) {
-            $status = 'Echo-Test fehlgeschlagen. Echo-Remote-Verbindung prüfen.';
-        }
-        $this->UpdateFormField('OwnAudioEchoStatus', 'caption', $status);
+        $this->HausmusikTestEcho();
     }
 
     private function readConfigurationArrayFromScript(int $scriptId): ?array
@@ -1612,13 +1526,14 @@ class IPSAlexaHaussteuerung extends IPSModule
             $length = $oldTo + strlen($end) - $oldFrom;
             $oldBlock = substr($current, $oldFrom, $length);
             if ($oldBlock === $block) return;
-            // Upgrade only the known Build 23–27 generated blocks. Preserve
+            // Upgrade only the known Build 23–29 generated blocks. Preserve
             // any user-edited block and all surrounding Action code.
             if (!in_array(hash('sha256', str_replace("\r\n", "\n", $oldBlock)), [
                 'a41f7e91a42fee485d92afba71168d4704b6c45ef865b0402c21cfd17f6a29e1',
                 '3c715975fffdf29ddea567125ab661c224a39046357a14dc68d440d8aa218993',
                 '7dd5d933ee94f53f05b91b21e73a8741dc30b32f1280efc7cb93a0a791252266',
                 'ba6473b03e984757e0b42fb10980a306d2f6d70d297c98129893a3ec74214dfb',
+                '8d1ba4904441a9d5e5ed97cfb20337cfd58b5dd3bb63ac67d971f79697718247',
             ], true)) {
                 IPS_LogMessage('Alexa', 'Hausmusik: bestehender Action-Block wurde individuell geändert; Update übersprungen.');
                 return;

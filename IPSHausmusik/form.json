@@ -1,12 +1,72 @@
 {
   "elements": [
     {"type":"SelectInstance","name":"HaussteuerungID","caption":"Vorhandene Haussteuerung","moduleID":"{F528D4D0-5729-4315-AE88-9BBABDBD0392}"},
-    {"type":"Label","caption":"Die Musik-Visu verwendet die vorhandenen Navidrome-Einstellungen. Ziehe diese Instanz in die gewünschte Kachelvisualisierung und vergrößere die Kachel oder öffne sie im Vollbild."},
-    {"type":"Label","caption":"Nur Einzelgeräte auswählen. Automatische Titelübergänge und bestätigter Wiedergabestatus setzen AudioPlayer-Ereignisse des vorhandenen Patami-Gateways voraus."}
+    {"type":"Label","name":"MusicMigrationStatus","caption":"Einstellungen können aus der bestehenden Haussteuerung übernommen werden."},
+    {"type":"RowLayout","items":[
+      {"type":"Button","name":"MusicImportButton","caption":"Bisherige Einstellungen übernehmen","confirm":"Die bisherigen Musik-Einstellungen inklusive Zugangsdaten in diese Hausmusik-Instanz kopieren und sie als einzige aktive Musik-Konfiguration verwenden? Der bisherige Stand bleibt als Rückfall erhalten.","onClick":"if (IAHMUSIC_ImportLegacyMusicSettings($id)) { IPS_ApplyChanges($id); IAHMUSIC_RefreshMusicDiagnostics($id); }"},
+      {"type":"Button","caption":"Eigene gespeicherte Einstellungen aktivieren","confirm":"Die in dieser Hausmusik-Instanz gespeicherten Werte als Musik-Konfiguration verwenden?","onClick":"if (IAHMUSIC_ActivateLocalSettings($id)) { IPS_ApplyChanges($id); IAHMUSIC_RefreshMusicDiagnostics($id); }"}
+    ]},
+    {"type":"ExpansionPanel","caption":"Musikbibliothek & Synology","expanded":true,"items":[
+      {"type":"CheckBox","name":"OwnAudioEnabled","caption":"Hausmusik aktivieren"},
+      {"type":"CheckBox","name":"OwnAudioNavEnabled","caption":"Navidrome-Musikbibliothek aktivieren"},
+      {"type":"ValidationTextBox","name":"OwnAudioNavServer","caption":"Lokale Navidrome-URL (private IPv4)"},
+      {"type":"ValidationTextBox","name":"OwnAudioNavUser","caption":"Navidrome-Benutzer"},
+      {"type":"PasswordTextBox","name":"OwnAudioNavPassword","caption":"Navidrome-Passwort"},
+      {"type":"ValidationTextBox","name":"OwnAudioAllowedHost","caption":"HTTPS-Hostname des Synology-Musikproxys (ohne https://)"},
+      {"type":"PasswordTextBox","name":"OwnAudioNavSigningKey","caption":"Signaturschlüssel des Musikproxys"},
+      {"type":"CheckBox","name":"OwnAudioQueueEnabled","caption":"Musikwarteschlange und Musik-Visu aktivieren"},
+      {"type":"Button","caption":"Navidrome-Verbindung testen","onClick":"IAHMUSIC_MusicTestConnection($id);"},
+      {"type":"Label","caption":"Die bisherigen Synology-Dateien bleiben unverändert. Zugangsdaten werden nicht im Musik-Log oder der Visu angezeigt."}
+    ]},
+    {"type":"ExpansionPanel","caption":"Alexa & Wiedergabegeräte","expanded":true,"items":[
+      {"type":"CheckBox","name":"OwnAudioEchoTestEnabled","caption":"Musikprobe und Wiedergabe über Echo Remote freigeben"},
+      {"type":"ValidationTextBox","name":"OwnAudioTestInvocation","caption":"Aufrufname des vorhandenen Alexa-Skills"},
+      {"type":"SelectInstance","name":"OwnAudioTestEchoId","caption":"Standard-Echo (ein einzelnes Gerät)","moduleID":"{496AB8B5-396A-40E4-AF41-32F4C48AC90D}"},
+      {"type":"ValidationTextBox","name":"OwnAudioTestAlias","caption":"Alias für Musikprobe"},
+      {"type":"Button","caption":"Musikprobe auf ausgewähltem Echo starten","onClick":"IAHMUSIC_MusicTestEcho($id);"},
+      {"type":"Label","name":"MusicTestStatus","caption":"Erst Einstellungen übernehmen, anschließend testen."}
+    ]},
+    {"type":"ExpansionPanel","caption":"Eigene Audiostreams","expanded":false,"items":[
+      {"type":"Label","caption":"Eigene oder ausdrücklich autorisierte HTTPS-Streams auf Port 443."},
+      {"type":"List","name":"OwnAudioStreams","caption":"Eigene Streams (URLs bleiben in Symcon)","add":true,"delete":true,"rowCount":5,"columns":[
+        {"name":"enabled","caption":"Aktiv","width":"70px","add":false,"edit":{"type":"CheckBox"}},
+        {"name":"name","caption":"Name","width":"200px","add":"","edit":{"type":"ValidationTextBox"}},
+        {"name":"aliases","caption":"Aliase (Komma-getrennt)","width":"220px","add":"","edit":{"type":"ValidationTextBox"}},
+        {"name":"url","caption":"HTTPS-Stream-URL (privat halten)","width":"auto","add":"","edit":{"type":"ValidationTextBox"}}
+      ]}
+    ]},
+    {"type":"ExpansionPanel","caption":"Musik-Visualisierung","expanded":true,"items":[
+      {"type":"SelectCategory","name":"MusicVisualizationCategory","caption":"Sichtbare Zielkategorie deiner Kachelvisualisierung (optional)"},
+      {"type":"Button","caption":"Musik-Kachel / Verknüpfungen erstellen","onClick":"IAHMUSIC_CreateMusicLinks($id); IAHMUSIC_RefreshMusicDiagnostics($id);"},
+      {"type":"Label","name":"MusicLinkStatus","caption":"Die Hausmusik-Verknüpfung wird automatisch unter der Haussteuerung angelegt. Für eine andere sichtbare Kachelseite eine Zielkategorie wählen und übernehmen."},
+      {"type":"Label","caption":"Die interaktive Kachel erscheint in der Kachelvisualisierung, nicht im Konfigurationsformular. Öffne dort die Hausmusik. HTML-SDK benötigt Symcon 7.1 oder neuer."}
+    ]},
+    {"type":"ExpansionPanel","caption":"Alexa-Musik-Intents","expanded":true,"items":[
+      {"type":"Label","caption":"Alexa-Modell aus JSON Editor einfügen, Musik-Intents ergänzen, das Ergebnis in Alexa speichern und Build Model ausführen. Anschließend die Zuordnung in Symcon prüfen."},
+      {"type":"SelectInstance","name":"MusicIntentReference","caption":"Vorhandene GetHaus-Skript-Intent-Instanz","moduleID":"{F14921A2-405D-4576-A389-95FB9A5CD730}","value":0},
+      {"type":"ValidationTextBox","name":"MusicModelJson","caption":"Vollständiges Alexa-Interaktionsmodell (JSON)","multiline":true,"width":"100%","value":""},
+      {"type":"RowLayout","items":[
+        {"type":"Button","caption":"Musik-Intents im JSON ergänzen","onClick":"IAHMUSIC_PrepareMusicModel($id, (string)$MusicModelJson);"},
+        {"type":"Button","caption":"Musik-Intent-Zuordnung prüfen","onClick":"IAHMUSIC_SyncMusicIntents($id, (int)$MusicIntentReference, (string)$MusicModelJson, false);"},
+        {"type":"Button","caption":"Musik-Intents synchronisieren","confirm":"Nur fehlende Musik-Skript-Intents gemäß der letzten Vorschau anlegen? Andere Haussteuerungs-Intents bleiben unverändert.","onClick":"IAHMUSIC_SyncMusicIntents($id, (int)$MusicIntentReference, (string)$MusicModelJson, true);"}
+      ]},
+      {"type":"Label","name":"MusicIntentStatus","caption":"Noch keine Vorschau."},
+      {"type":"List","name":"MusicIntentRows","caption":"Musik-Intent-Zuordnung","rowCount":10,"add":false,"delete":false,"loadValuesFromConfiguration":false,"columns":[
+        {"name":"intent","caption":"Intent","width":"225px","save":false},{"name":"id","caption":"ID","width":"85px","save":false},
+        {"name":"result","caption":"Status","width":"130px","save":false},{"name":"detail","caption":"Hinweis","width":"auto","save":false}],"values":[]}
+    ]}
   ],
-  "actions": [],
-  "status": [
-    {"code":102,"icon":"active","caption":"Aktiv"},
-    {"code":104,"icon":"inactive","caption":"Inaktiv: Haussteuerung auswählen oder Symcon ab 7.1 verwenden"}
-  ]
+  "actions": [
+    {"type":"ExpansionPanel","caption":"Hausmusik-Diagnose","expanded":true,"items":[
+      {"type":"Label","name":"MusicDiagStatus","caption":"Diagnose noch nicht geladen."},
+      {"type":"RowLayout","items":[
+        {"type":"Button","caption":"Diagnose aktualisieren","onClick":"IAHMUSIC_RefreshMusicDiagnostics($id);"},
+        {"type":"Button","caption":"Nur Musik-Log leeren","confirm":"Die gespeicherten Musik-Diagnosemeldungen löschen? Wiedergabe und Einstellungen bleiben erhalten.","onClick":"IAHMUSIC_ClearMusicDiagnostics($id);"}
+      ]},
+      {"type":"List","name":"MusicDiagRows","caption":"Letzte 200 Musik-Ereignisse (neueste zuerst)","rowCount":15,"add":false,"delete":false,"loadValuesFromConfiguration":false,"columns":[
+        {"name":"at","caption":"Datum/Uhrzeit","width":"180px","save":false},{"name":"message","caption":"Musik-Diagnose","width":"auto","save":false}],"values":[]},
+      {"type":"ValidationTextBox","name":"MusicDiagExport","caption":"Musik-Diagnose als JSON kopieren (ohne Zugangsdaten und Stream-URLs)","multiline":true,"width":"100%","value":""}
+    ]}
+  ],
+  "status":[{"code":102,"icon":"active","caption":"Aktiv"},{"code":104,"icon":"inactive","caption":"Haussteuerung oder HTML-SDK fehlt"}]
 }

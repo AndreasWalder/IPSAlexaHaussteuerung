@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../resources/helpers/OwnAudio.php';
 require_once __DIR__.'/MusicQueue.php';
+require_once __DIR__.'/MusicSettings.php';
 
 trait IAHMusicTrait
 {
@@ -21,13 +22,100 @@ trait IAHMusicTrait
 
     private function musicProps(): array
     {
-        $p=['OwnAudioEnabled'=>$this->ReadPropertyBoolean('OwnAudioEnabled'),
-            'OwnAudioNavEnabled'=>$this->ReadPropertyBoolean('OwnAudioNavEnabled'),
-            'OwnAudioEchoTestEnabled'=>$this->ReadPropertyBoolean('OwnAudioEchoTestEnabled')];
-        foreach (['OwnAudioAllowedHost','OwnAudioNavServer','OwnAudioNavUser','OwnAudioNavPassword','OwnAudioNavSigningKey',
-            'OwnAudioStreams','OwnAudioTestAlias','OwnAudioTestInvocation'] as $name) $p[$name]=$this->ReadPropertyString($name);
-        return $p;
+        $owner=IAHMusicSettings::owner($this->InstanceID);
+        if ($owner<0) return array_replace(IAHMusicSettings::DEFAULTS,['OwnAudioQueueEnabled'=>false, 'configOwner'=>-1]);
+        if ($owner>0) return IAHMusicSettings::legacy($owner)+['configOwner'=>$owner];
+        $p=[];
+        foreach (IAHMusicSettings::DEFAULTS as $name=>$default)
+            $p[$name]=is_bool($default)?$this->ReadPropertyBoolean($name):(is_int($default)?$this->ReadPropertyInteger($name):$this->ReadPropertyString($name));
+        return $p+['configOwner'=>0];
     }
+
+    /** Only routing flags, never NAS credentials or stream URLs. */
+    public function HausmusikRuntimeFlags(): string
+    {
+        try {
+            $p=$this->musicProps();
+            return json_encode(array_intersect_key($p,array_flip(['OwnAudioEnabled','OwnAudioQueueEnabled','OwnAudioEchoTestEnabled','configOwner'])));
+        } catch(Throwable $ignored) { return json_encode(['OwnAudioEnabled'=>false,'OwnAudioQueueEnabled'=>false,'OwnAudioEchoTestEnabled'=>false,'configOwner'=>-1]); }
+    }
+
+    public function HausmusikDiagnostic(string $message): void
+    {
+        // Accept only bounded fixed diagnostic words/codes, not URLs, tokens or arbitrary exception strings.
+        if (!preg_match('/^[A-Za-z0-9 ._=-]{1,200}$/D',$message)) return;
+        try {
+            IPS_LogMessage('Hausmusik',$message);
+            $lock='IAH.MusicLog.'.$this->InstanceID;
+            if (!IPS_SemaphoreEnter($lock,500)) return;
+            try {
+                $rows=json_decode($this->ReadAttributeString('HausmusikDiagnosticLog'),true);
+                if (!is_array($rows)) $rows=[];
+                $rows[]=['at'=>date('d.m.Y H:i:s'),'message'=>$message];
+                $this->WriteAttributeString('HausmusikDiagnosticLog',json_encode(array_slice($rows,-200),JSON_THROW_ON_ERROR));
+            } finally { IPS_SemaphoreLeave($lock); }
+        } catch(Throwable $ignored) {}
+    }
+
+    public function HausmusikDiagnosticData(): string
+    {
+        try {
+            $p=$this->musicProps(); $s=$this->musicState();
+            $rows=json_decode($this->ReadAttributeString('HausmusikDiagnosticLog'),true);
+            $sessions=[];
+            foreach ($s['sessions']??[] as $q) $sessions[]=['echo'=>(int)($q['echo']??0),'status'=>(string)($q['status']??''),'tracks'=>count($q['tracks']??[])];
+            $action=0; $migration=false;
+            try {
+                $action=$this->getActionScriptId();
+                if ($action>0 && IPS_ScriptExists($action)) $migration=str_contains((string)$this->getScriptContent($action),'IAH_OWN_AUDIO_SETTINGS_V6');
+            } catch(Throwable $ignored) {}
+            return json_encode(['owner'=>(int)$p['configOwner'],'musicEnabled'=>$p['OwnAudioEnabled'],'queueEnabled'=>$p['OwnAudioQueueEnabled'],
+                'navEnabled'=>$p['OwnAudioNavEnabled'],'navServerValid'=>IAHNavidrome::localServer($p['OwnAudioNavServer'])!==null,
+                'navUserSet'=>$p['OwnAudioNavUser']!=='','navPasswordSet'=>$p['OwnAudioNavPassword']!=='',
+                'proxyConfigured'=>IAHNavidrome::streamUrl($p,'config-check')!==null,
+                'echoTestEnabled'=>$p['OwnAudioEchoTestEnabled'],'testEcho'=>(int)$p['OwnAudioTestEchoId'],
+                'actionId'=>$action,'actionCurrent'=>$migration,'sessions'=>$sessions,'mappedEchoes'=>count($s['mapping']??[]),
+                'pending'=>is_array($s['pending']??null)&&($s['pending']['until']??0)>=time(),'logs'=>is_array($rows)?$rows:[]],
+                JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+        } catch(Throwable $ignored) {return '{"error":"diagnostic_unavailable","logs":[]}';}
+    }
+    public function HausmusikClearDiagnostic(): void
+    {
+        $lock='IAH.MusicLog.'.$this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock,500)) return;
+        try {$this->WriteAttributeString('HausmusikDiagnosticLog','[]');} finally {IPS_SemaphoreLeave($lock);}
+    }
+
+    public function HausmusikTestConnection(): string
+    {
+        try {
+            $p=$this->musicProps();
+            IAHNavidrome::request($p,'ping');
+            $ok=IAHNavidrome::streamUrl($p,'config-check')!==null;
+            $this->HausmusikDiagnostic($ok?'nav_connection_ok proxy_config_ok':'nav_connection_ok proxy_config_missing');
+            return json_encode(['ok'=>$ok,'message'=>$ok?'Navidrome erreichbar; Proxy-Konfiguration formal gültig. Echo-Wiedergabe separat testen.':'Navidrome erreichbar; Proxy-Hostname oder Signaturschlüssel ungültig.']);
+        } catch(Throwable $ignored) {
+            $this->HausmusikDiagnostic('nav_connection_failed');
+            return json_encode(['ok'=>false,'message'=>'Navidrome nicht erreichbar oder Anmeldung fehlgeschlagen.']);
+        }
+    }
+
+    public function HausmusikTestEcho(): string
+    {
+        try {
+            $p=$this->musicProps();$echo=(int)$p['OwnAudioTestEchoId'];$invocation=trim($p['OwnAudioTestInvocation']);
+            if (!$p['OwnAudioEnabled'] || !$p['OwnAudioEchoTestEnabled'] || !$this->musicEchoValid($echo)
+                || !function_exists('ECHOREMOTE_TextCommand') || !preg_match('/^[a-zA-ZäöüÄÖÜß][a-zA-ZäöüÄÖÜß ]{0,62}$/uD',$invocation))
+                throw new RuntimeException('echo_not_ready');
+            $ok=ECHOREMOTE_TextCommand($echo,'sage '.$invocation.' befehl musikprobe')===true;
+            $this->HausmusikDiagnostic($ok?'echo_test_command_accepted':'echo_test_command_rejected');
+            return json_encode(['ok'=>$ok,'message'=>$ok?'Musikprobe an ausgewähltes Echo gesendet. Noch keine bestätigte Wiedergabe.':'Echo Remote hat den Befehl abgelehnt.']);
+        } catch(Throwable $ignored) {
+            $this->HausmusikDiagnostic('echo_test_not_ready');
+            return json_encode(['ok'=>false,'message'=>'Hausmusik, Musikprobe, einzelnes Echo und Aufrufname prüfen.']);
+        }
+    }
+
     private function musicCall(array $p): callable
     {
         if (!$p['OwnAudioEnabled'] || !$p['OwnAudioNavEnabled']) throw new RuntimeException('music_disabled');
@@ -59,7 +147,11 @@ trait IAHMusicTrait
     public function HausmusikDispatch(string $key,string $type,string $intent,string $alias,string $token,int $offset): string
     {
         $p=$this->musicProps(); $result=['handled'=>false,'code'=>'queue_unhandled','speech'=>''];
-        if (!$this->ReadPropertyBoolean('OwnAudioQueueEnabled') || !$p['OwnAudioEnabled']) return json_encode($result);
+        if (!$p['OwnAudioEnabled']) return json_encode($result);
+        if ($intent==='HausmusikArtistIntent') { $intent='HausmusikPlayIntent'; $alias='musik von '.$alias; }
+        if ($intent==='HausmusikTestIntent' || (!$p['OwnAudioQueueEnabled'] && in_array($intent,['HausmusikPlayIntent','HausmusikStopIntent'],true)))
+            return json_encode(IAHOwnAudio::decide($p,$intent,$alias)+['handled'=>true],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+        if (!$p['OwnAudioQueueEnabled']) return json_encode($result);
         try {
             if (!preg_match('/^[a-f0-9]{64}$/D',$key)) $key='';
             $offset=max(0,min(12*60*60*1000,$offset));
@@ -199,16 +291,18 @@ trait IAHMusicTrait
                 if ($var && IPS_VariableExists($var) && (int)(IPS_GetVariable($var)['VariableType']??-1)===1)
                     $volume=max(0,min(100,(int)GetValue($var)));
             }
-            return json_encode(['ok'=>true,'devices'=>$devices,'volume'=>$volume,'defaultEcho'=>$this->ReadPropertyInteger('OwnAudioTestEchoId'),
-                'waiting'=>$waiting,'enabled'=>$this->ReadPropertyBoolean('OwnAudioQueueEnabled') && $this->ReadPropertyBoolean('OwnAudioEnabled')
-                    && $this->ReadPropertyBoolean('OwnAudioEchoTestEnabled'),'state'=>IAHMusicQueue::publicState($q)],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+             $p=$this->musicProps();
+            return json_encode(['ok'=>true,'devices'=>$devices,'volume'=>$volume,'defaultEcho'=>$p['OwnAudioTestEchoId'],
+                'waiting'=>$waiting,'enabled'=>$p['OwnAudioQueueEnabled'] && $p['OwnAudioEnabled']
+                    && $p['OwnAudioEchoTestEnabled'],'state'=>IAHMusicQueue::publicState($q)],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
         } catch(Throwable $ignored) { return json_encode(['ok'=>false,'message'=>'Musikstatus nicht verfügbar.']); }
     }
 
     public function HausmusikSetVolume(int $echo,int $volume): string
     {
         try {
-            if (!$this->ReadPropertyBoolean('OwnAudioEnabled') || !$this->ReadPropertyBoolean('OwnAudioEchoTestEnabled')
+             $p=$this->musicProps();
+            if (!$p['OwnAudioEnabled'] || !$p['OwnAudioEchoTestEnabled']
                 || !$this->musicEchoValid($echo) || $volume<0 || $volume>100 || !function_exists('ECHOREMOTE_SetVolume'))
                 throw new RuntimeException('volume');
             $ok=ECHOREMOTE_SetVolume($echo,$volume)===true;
@@ -222,7 +316,7 @@ trait IAHMusicTrait
         try {
             $p=$this->musicProps();
             $invocation=trim($p['OwnAudioTestInvocation']);
-            if (!$this->ReadPropertyBoolean('OwnAudioQueueEnabled') || !$p['OwnAudioEnabled'] || !$p['OwnAudioEchoTestEnabled']
+            if (!$p['OwnAudioQueueEnabled'] || !$p['OwnAudioEnabled'] || !$p['OwnAudioEchoTestEnabled']
                 || !$this->musicEchoValid($echo) || !function_exists('ECHOREMOTE_TextCommand')
                 || !preg_match('/^[a-zA-ZäöüÄÖÜß][a-zA-ZäöüÄÖÜß ]{0,62}$/uD',$invocation))
                 return json_encode(['ok'=>false,'message'=>'Hausmusik, Musikprobe und ein einzelnes aktives Echo konfigurieren.']);
@@ -240,13 +334,16 @@ trait IAHMusicTrait
                 return ['ok'=>true];
             });
             if (empty($r['ok'])) return json_encode(['ok'=>false,'message'=>$r['message']??'Musik beschäftigt.']);
-            if (ECHOREMOTE_TextCommand($echo,'sage '.$invocation.' befehl musikstart')===true)
+            if (ECHOREMOTE_TextCommand($echo,'sage '.$invocation.' befehl musikstart')===true) {
+                $this->HausmusikDiagnostic('ui_echo_command_accepted');
                 return json_encode(['ok'=>true,'message'=>'Echo-Befehl angenommen; warte auf Alexa.']);
+            }
         } catch(Throwable $ignored) {}
         if ($lease!=='') $this->musicLocked(static function(array &$s) use($lease): array {
             if (($s['pending']['lease']??'')===$lease) $s['pending']=null;
             return [];
         });
+        $this->HausmusikDiagnostic('ui_echo_command_failed');
         return json_encode(['ok'=>false,'message'=>'Echo konnte nicht gestartet werden.']);
     }
 }

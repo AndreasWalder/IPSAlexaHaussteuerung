@@ -74,4 +74,18 @@ class FakeEventResponse implements JsonSerializable {
 $d=['type'=>'AudioPlayer.Stop'];$response=new FakeEventResponse($d);
 ck(IAHOwnAudio::silentEventResponse($response,$d)===$response,'same SDK object returned');
 ck(json_decode(json_encode($response),true)===['response'=>['directives'=>[$d]]],'audio event has no speech/session/card');
+$oldModel=$initial;
+$oldModel['interactionModel']['languageModel']['intents'][]=['name'=>'HausmusikPlayIntent','slots'=>[['name'=>'stream','type'=>'AMAZON.SearchQuery']],'samples'=>['spiele musik von {stream}','spiele hausmusik {stream}','mein eigener sample {stream}']];
+$updated=IAHMusicModel::merge(json_encode($oldModel),$spec);
+$intents=array_column($updated['model']['interactionModel']['languageModel']['intents'],null,'name');
+ck(isset($intents['HausmusikArtistIntent']),'new dedicated artist intent');
+ck(!in_array('spiele musik von {stream}',$intents['HausmusikPlayIntent']['samples'],true),'no duplicate previous artist carrier');
+ck(in_array('spiele {stream} ab',$intents['HausmusikPlayIntent']['samples'],true)&&in_array('mein eigener sample {stream}',$intents['HausmusikPlayIntent']['samples'],true),'natural play form and custom sample preserved');
+ck(IAHMusicModel::merge(json_encode($updated['model']),$spec)['updated']===[],'sample migration idempotent');
+$conflictModel=$initial;$conflictModel['interactionModel']['languageModel']['intents'][0]['samples'][]='spiele {action} ab';
+$conflict=IAHMusicModel::merge(json_encode($conflictModel),$spec);
+ck(isset($conflict['conflicts']['spiele {stream} ab']),'duplicate carrier conflict reported, not overwritten');
+$subset=json_decode(IAHMusicModel::subset(json_encode($updated['model']),$spec),true);
+ck(in_array('GetHaus',array_column($subset['interactionModel']['languageModel']['intents'],'name'),true),'music-only sync keeps GetHaus reference');
+
 echo "OK: $count queue and model checks\n";

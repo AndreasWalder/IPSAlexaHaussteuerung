@@ -147,14 +147,63 @@ final class IAHMusicModel
             $names[strtolower($i['name'])]=true;
         }
         if (!isset($names['gethaus'])) throw new RuntimeException('model_gethaus');
-        $added=[];
+        $canonical=static fn(string $sample):string=>strtolower(trim(preg_replace('/\{[^}]+\}/','{}',$sample)??$sample));
+        $occupied=[]; $conflicts=[];
+        foreach ($intents as $i) {
+            if (in_array($i['name']??'',['HausmusikPlayIntent','HausmusikArtistIntent'],true)) continue;
+            foreach ($i['samples']??[] as $sample) if (is_string($sample)) $occupied[$canonical($sample)]=(string)$i['name'];
+        }
+        $allow=static function(string $sample) use($canonical,$occupied,&$conflicts):bool {
+            if (!isset($occupied[$canonical($sample)])) return true;
+            $conflicts[$sample]=$occupied[$canonical($sample)];return false;
+        };
+        $added=[]; $updated=[];
         foreach ($add as $i) {
             $name=$i['name'];
             if (isset($names[strtolower($name)])) continue;
+            if (in_array($name,['HausmusikPlayIntent','HausmusikArtistIntent'],true)) {
+                $i['samples']=array_values(array_filter($i['samples']??[],$allow));
+                if (!$i['samples']) continue;
+            }
             $intents[]=$i; $names[strtolower($name)]=true; $added[]=$name;
         }
+        // Migrate only the exact old generated carrier phrase; no edits to GetHaus or custom home intents.
+        $artistCompatible=false;
+        foreach ($intents as $i) if (($i['name']??'')==='HausmusikArtistIntent') {
+            foreach ($i['slots']??[] as $slot) if (($slot['name']??'')==='artist' && ($slot['type']??'')==='AMAZON.SearchQuery') $artistCompatible=true;
+        }
+        foreach ($intents as &$i) {
+            $name=$i['name']??'';
+            if (!in_array($name,['HausmusikPlayIntent','HausmusikArtistIntent'],true)) continue;
+            $slotName=$name==='HausmusikPlayIntent'?'stream':'artist';
+            $compatible=false;
+            foreach ($i['slots']??[] as $slot) if (($slot['name']??'')===$slotName && ($slot['type']??'')==='AMAZON.SearchQuery') $compatible=true;
+            if (!$compatible) continue;
+            $old=$i['samples']??[]; if (!is_array($old)) continue;
+            $samples=$old;
+            if ($name==='HausmusikPlayIntent') {
+                if ($artistCompatible) $samples=array_values(array_filter($samples,static fn($v)=>$v!=='spiele musik von {stream}'));
+                if (!in_array('spiele {stream} ab',$samples,true) && $allow('spiele {stream} ab')) $samples[]='spiele {stream} ab';
+            } else {
+                foreach (['spiele musik von {artist}','musik von {artist}','spiele lieder von {artist}'] as $sample)
+                    if (!in_array($sample,$samples,true) && $allow($sample)) $samples[]=$sample;
+            }
+            // Avoid adding conflicting samples already assigned to other intents.
+            if ($samples!==$old) { $i['samples']=$samples; $updated[]=$name; }
+        }
+        unset($i);
         $model['interactionModel']['languageModel']['intents']=$intents;
-        return ['model'=>$model,'added'=>$added];
+        return ['model'=>$model,'added'=>$added,'updated'=>$updated,'conflicts'=>$conflicts];
+    }
+    public static function subset(string $raw,array $spec): string
+    {
+        if (strlen($raw)>1024*1024) throw new RuntimeException('model_size');
+        $model=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+        $intents=$model['interactionModel']['languageModel']['intents']??null;
+        if (!is_array($intents) || !array_is_list($intents)) throw new RuntimeException('model_intents');
+        $names=array_merge(['GetHaus'],array_column($spec,'name'));
+        $model['interactionModel']['languageModel']['intents']=array_values(array_filter($intents,static fn($i)=>in_array($i['name']??'',$names,true)));
+        return json_encode($model,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
     }
 }
 

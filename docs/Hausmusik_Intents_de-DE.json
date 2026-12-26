@@ -20,8 +20,22 @@
       "spiele hausmusik {stream}",
       "spiele aus meiner musiksammlung {stream}",
       "spiele {stream} aus meiner musik",
-      "spiele musik von {stream}",
-      "spiele aus meiner musik {stream}"
+      "spiele aus meiner musik {stream}",
+      "spiele {stream} ab"
+    ]
+  },
+  {
+    "name": "HausmusikArtistIntent",
+    "slots": [
+      {
+        "name": "artist",
+        "type": "AMAZON.SearchQuery"
+      }
+    ],
+    "samples": [
+      "spiele musik von {artist}",
+      "musik von {artist}",
+      "spiele lieder von {artist}"
     ]
   },
   {

@@ -166,4 +166,22 @@ $rejectDirective=false;
 $before=count($queueCalls);
 check(Execute($test)->directives[0]['type']==='AudioPlayer.Play'&&count($queueCalls)===$before,'legacy Musikprobe remains independent');
 
+if (!function_exists('IAH_HausmusikRuntimeFlags')) {
+    function IAH_HausmusikRuntimeFlags(int $instance): string {return json_encode(['configOwner'=>55,'OwnAudioEnabled'=>true,'OwnAudioQueueEnabled'=>true,'OwnAudioEchoTestEnabled'=>true]);}
+    function IAH_HausmusikDiagnostic(int $instance,string $message):void {$GLOBALS['musicLogs'][]=$message;}
+}
+$props['OwnAudioEnabled']=false; // The migrated module is now the sole source.
+$queueResult=['handled'=>true,'code'=>'nav_play_sent','speech'=>'Musik','directive'=>$answer->directives[0]];
+$voiceArtist=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'GetHaus','slots'=>['action'=>['value'=>'spiele Musik von Bon Jovi']]]]]);
+check(Execute($voiceArtist)->directives[0]['type']==='AudioPlayer.Play','existing GetHaus explicit artist voice');
+$last=end($queueCalls);check($last[3]==='HausmusikArtistIntent'&&$last[4]==='Bon Jovi','artist selector preserves actual artist');
+$voicePlay=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausBefehlIntent','slots'=>['Frage'=>['value'=>'Spiele Bon Jovi ab']]]]]);
+check(Execute($voicePlay)->directives[0]['type']==='AudioPlayer.Play','existing house play phrase');
+$last=end($queueCalls);check($last[3]==='HausmusikPlayIntent'&&$last[4]==='Bon Jovi','play suffix stripped');
+$dedicated=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausmusikArtistIntent','slots'=>['artist'=>['value'=>'Bon Jovi']]]]]);
+check(Execute($dedicated)->directives[0]['type']==='AudioPlayer.Play','dedicated artist intent');
+$last=end($queueCalls);check($last[3]==='HausmusikArtistIntent'&&$last[4]==='Bon Jovi','dedicated artist exact slot');
+check(Execute($test)->directives[0]['type']==='AudioPlayer.Play','musicprobe uses active child even when old enabled false');
+check(in_array('Hausmusik.diagnostic voice_artist',$musicLogs,true)&&in_array('Hausmusik.directive nav_play_sent',$musicLogs,true),'isolated diagnostic channel');
+
 echo "OK: $count OwnAudio checks\n";

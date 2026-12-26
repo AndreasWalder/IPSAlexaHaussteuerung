@@ -45,7 +45,7 @@ function renderState(){const t=state.track;const nextCover=t?.coverId||'';if(nex
  $('pause').textContent=['paused','pausing','stopped','finished','failed'].includes(state.status)?'Start':'Pause';$('pause').dataset.command=$('pause').textContent==='Start'?'resume':'pause';
  $('shuffle').dataset.command=state.shuffle?'shuffle_off':'shuffle_on';$('shuffle').classList.toggle('active-toggle',!!state.shuffle);
  $('loop').dataset.command=state.loop?'loop_off':'loop_on';$('loop').classList.toggle('active-toggle',!!state.loop);
- $('info').textContent=state.status==='sent'?'Wiedergabebefehl erstellt; AudioPlayer-Bestätigung steht noch aus.':(!enabled?'Hausmusik und Musikprobe in der Haussteuerung aktivieren.':'');
+ $('info').textContent=state.status==='sent'?'Wiedergabebefehl erstellt; AudioPlayer-Bestätigung steht noch aus.':(!enabled?'Hausmusik und Musikprobe in der Hausmusik-Instanz aktivieren.':'');
  // Only display a playback position confirmed by the gateway instead of estimating unconfirmed progress.
  const sec=(state.offset||0)/1000, duration=t?.duration||0;$('elapsed').textContent=t?fmt(sec):'–';$('dur').textContent=duration?fmt(duration):'–';$('bar').style.width=(duration?Math.min(100,100*sec/duration):0)+'%';controls();}
 window.handleMessage=function(raw){let m;try{m=typeof raw==='string'?JSON.parse(raw):raw;}catch(e){return;}if(!m||m.client!==client)return;const d=m.data||{};

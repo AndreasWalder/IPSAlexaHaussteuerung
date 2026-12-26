@@ -40,7 +40,6 @@ trait IAHAlexaIntentSyncTrait
             ['type'=>'CheckBox', 'name'=>'AlexaIntentSyncRetarget',
                 'caption'=>'Auch vorhandene Skript-Intents auf das gemeinsame Action-Skript umstellen', 'value'=>false],
             ['type'=>'RowLayout', 'items'=>[
-                ['type'=>'Button', 'caption'=>'Musik-Intents im JSON ergänzen', 'onClick'=>'IAH_PrepareHausmusikModel($id, (string)$AlexaIntentSyncJson);'],
                 ['type'=>'Button', 'caption'=>'Vorschau prüfen', 'onClick'=>'IAH_PreviewAlexaIntentSync($id, '.$args.');'],
                 ['type'=>'Button', 'caption'=>'Alexa-Intents synchronisieren',
                     'confirm'=>'Die Änderungen aus der aktuellen Vorschau in IP-Symcon übernehmen?',
@@ -192,27 +191,30 @@ trait IAHAlexaIntentSyncTrait
                 JSON_THROW_ON_ERROR))];
     }
 
-    private function intentSyncOutput(string $caption, array $rows): void
+    private function intentSyncOutput(string $caption, array $rows, bool $updateForm=true): string
     {
-        $this->UpdateFormField('AlexaIntentSyncStatus', 'caption', $caption);
-        $this->UpdateFormField('AlexaIntentSyncRows', 'values', json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        if ($updateForm) {
+            $this->UpdateFormField('AlexaIntentSyncStatus', 'caption', $caption);
+            $this->UpdateFormField('AlexaIntentSyncRows', 'values', json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        }
+        return json_encode(['caption'=>$caption,'rows'=>$rows],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
     }
 
-    public function PreviewAlexaIntentSync(int $reference, string $modelJson, bool $retarget = false): void
+    public function PreviewAlexaIntentSync(int $reference, string $modelJson, bool $retarget = false, bool $updateForm = true): string
     {
         $this->WriteAttributeString('AlexaIntentSyncPreview', '');
         try {
             $plan = $this->intentSyncPlan($reference, $modelJson, $retarget);
             $this->WriteAttributeString('AlexaIntentSyncPreview', json_encode(
                 ['hash'=>$plan['hash'], 'at'=>time()], JSON_THROW_ON_ERROR));
-            $this->intentSyncOutput(sprintf('WebHook %d, Action %d. %d Änderung(en) geplant. Noch nichts geändert.',
-                $plan['hook'], $plan['action'], count($plan['ops'])), $plan['rows']);
+            return $this->intentSyncOutput(sprintf('WebHook %d, Action %d. %d Änderung(en) geplant. Noch nichts geändert.',
+                $plan['hook'], $plan['action'], count($plan['ops'])), $plan['rows'],$updateForm);
         } catch (Throwable $error) {
-            $this->intentSyncOutput('Vorschau nicht möglich. '.$error->getMessage(), []);
+            return $this->intentSyncOutput('Vorschau nicht möglich. '.$error->getMessage(), [],$updateForm);
         }
     }
 
-    public function ApplyAlexaIntentSync(int $reference, string $modelJson, bool $retarget = false): void
+    public function ApplyAlexaIntentSync(int $reference, string $modelJson, bool $retarget = false, bool $updateForm = true): string
     {
         $lock = '';
         $locked = false;
@@ -292,10 +294,10 @@ trait IAHAlexaIntentSyncTrait
                 }
             }
             unset($row);
-            $this->intentSyncOutput(sprintf('%d Instanz(en) synchronisiert, %d Fehler. GetHaus und Alexa-Modell unverändert.',
-                count($done), count($errors)), $plan['rows']);
+            return $this->intentSyncOutput(sprintf('%d Instanz(en) synchronisiert, %d Fehler. GetHaus und Alexa-Modell unverändert.',
+                count($done), count($errors)), $plan['rows'],$updateForm);
         } catch (Throwable $error) {
-            $this->intentSyncOutput('Synchronisierung nicht möglich. '.$error->getMessage(), []);
+            return $this->intentSyncOutput('Synchronisierung nicht möglich. '.$error->getMessage(), [],$updateForm);
         } finally {
             if ($locked) IPS_SemaphoreLeave($lock);
         }
