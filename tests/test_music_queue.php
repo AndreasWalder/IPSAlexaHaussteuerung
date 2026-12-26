@@ -88,4 +88,26 @@ ck(isset($conflict['conflicts']['spiele {stream} ab']),'duplicate carrier confli
 $subset=json_decode(IAHMusicModel::subset(json_encode($updated['model']),$spec),true);
 ck(in_array('GetHaus',array_column($subset['interactionModel']['languageModel']['intents'],'name'),true),'music-only sync keeps GetHaus reference');
 
+// Selection keeps duplicate playlist entries distinct and supports late pages.
+$catalog=[['id'=>'a','title'=>'A'],['id'=>'b','title'=>'B'],['id'=>'a','title'=>'A again']];
+$selection=static fn($method,$args)=>['playlist'=>['entry'=>$catalog]];
+$selected=IAHMusicCatalogue::fromList($selection,'playlist','list','a',2);
+ck($selected['position']===2&&count($selected['tracks'])===3,'duplicate playlist entry exact index');
+ck(IAHMusicCatalogue::fromList($selection,'playlist','list','a',1)===[],'ambiguous moved playlist entry fails');
+ck(IAHMusicCatalogue::fromList($selection,'playlist','list','b',0)['position']===1,'unique moved entry recovered');
+$long=[];
+for($i=0;$i<350;$i++)$long[]=['id'=>'song-'.$i,'title'=>'Song '.$i];
+$selected=IAHMusicCatalogue::fromList(static fn($m,$a)=>['playlist'=>['entry'=>$long]],'playlist','list','song-300',300);
+ck(count($selected['tracks'])<=200&&$selected['tracks'][$selected['position']]['id']==='song-300','late selection bounded and exact');
+$interrupt=IAHMusicQueue::start($catalog);
+$r=IAHMusicQueue::play($interrupt,$p,0);$current=$r['directive']['audioItem']['stream']['token'];
+IAHMusicQueue::event($interrupt,$p,'AudioPlayer.PlaybackStarted',$current,0);
+$r=IAHMusicQueue::event($interrupt,$p,'AudioPlayer.PlaybackNearlyFinished',$current,50);
+$pendingToken=$r['directive']['audioItem']['stream']['token'];
+IAHMusicQueue::event($interrupt,$p,'AudioPlayer.PlaybackStopped',$current,60);
+ck($interrupt['interrupted']&&$interrupt['nextToken']===$pendingToken,'voice interruption preserves already queued track');
+ck(IAHMusicQueue::event($interrupt,$p,'AudioPlayer.PlaybackStarted',$current,60)['code']==='queue_playing','same token resumes after voice interaction');
+IAHMusicQueue::control($interrupt,$p,'pause');
+IAHMusicQueue::event($interrupt,$p,'AudioPlayer.PlaybackStopped',$current,60);
+ck(IAHMusicQueue::event($interrupt,$p,'AudioPlayer.PlaybackStarted',$current,60)['code']==='queue_stale','explicit pause rejects unexpected same-token start');
 echo "OK: $count queue and model checks\n";

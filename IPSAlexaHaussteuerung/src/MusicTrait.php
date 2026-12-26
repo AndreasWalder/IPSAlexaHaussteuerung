@@ -85,12 +85,16 @@ trait IAHMusicTrait
             }
             if (!$p['OwnAudioQueueEnabled']) return $json(IAHMusicQueue::result('apl_queue_disabled','Musikwarteschlange zuerst aktivieren.'));
             return $json($this->musicLocked(function(array &$s) use ($key,$p,$e):array {
-                if ($e['command']==='play') {
-                    $tracks=IAHMusicCatalogue::byId($this->musicCall($p),$e['kind'],$e['id']);
+                if (in_array($e['command'],['play','playFrom'],true)) {
+                    $call=$this->musicCall($p);
+                    $selected=$e['command']==='playFrom'
+                        ? IAHMusicCatalogue::fromList($call,$e['kind'],$e['id'],$e['songId'],$e['index'])
+                        : ['tracks'=>IAHMusicCatalogue::byId($call,$e['kind'],$e['id']),'position'=>0];
+                    $tracks=$selected['tracks']??[];
                     if (!$tracks) return IAHMusicQueue::result('apl_no_tracks','Keine abspielbaren Titel gefunden.');
                     $echo=(int)(array_search($key,$s['mapping'],true)?:0);
                     $new=IAHMusicQueue::start($tracks,$echo);
-                    $r=IAHMusicQueue::play($new,$p,0);
+                    $r=IAHMusicQueue::play($new,$p,(int)$selected['position']);
                     if (isset($r['directive'])) $s['sessions'][$key]=$new;
                     return $r;
                 }
@@ -133,11 +137,14 @@ trait IAHMusicTrait
             $rows=json_decode($this->ReadAttributeString('HausmusikDiagnosticLog'),true);
             $tileRows=json_decode($this->ReadPropertyString('LaunchCatalog'),true);
             $sessions=[];
-            foreach ($s['sessions']??[] as $q) $sessions[]=['echo'=>(int)($q['echo']??0),'status'=>(string)($q['status']??''),'tracks'=>count($q['tracks']??[])];
+            foreach ($s['sessions']??[] as $q) $sessions[]=['echo'=>(int)($q['echo']??0),'status'=>(string)($q['status']??''),
+                'tracks'=>count($q['tracks']??[]),'position'=>(int)($q['pos']??0)+1,
+                'nextAvailable'=>isset($q['order'][(int)($q['pos']??0)+1])||!empty($q['loop']),
+                'nextEnqueued'=>!empty($q['nextToken']),'interrupted'=>!empty($q['interrupted'])];
             $action=0; $migration=false;
             try {
                 $action=$this->getActionScriptId();
-                if ($action>0 && IPS_ScriptExists($action)) $migration=str_contains((string)$this->getScriptContent($action),'IAH_OWN_AUDIO_SETTINGS_V7');
+                if ($action>0 && IPS_ScriptExists($action)) $migration=str_contains((string)$this->getScriptContent($action),'IAH_OWN_AUDIO_SETTINGS_V8');
             } catch(Throwable $ignored) {}
             return json_encode(['owner'=>(int)$p['configOwner'],'musicEnabled'=>$p['OwnAudioEnabled'],'queueEnabled'=>$p['OwnAudioQueueEnabled'],
                 'navEnabled'=>$p['OwnAudioNavEnabled'],'navServerValid'=>IAHNavidrome::localServer($p['OwnAudioNavServer'])!==null,
@@ -239,10 +246,17 @@ trait IAHMusicTrait
                     if ($resolved==='' || !isset($s['sessions'][$resolved])) return IAHMusicQueue::result('queue_event_unmatched');
                     $q=&$s['sessions'][$resolved];
                     if (str_starts_with($type,'PlaybackController.')) {
-                        if (($q['token']??'')!==$token) return IAHMusicQueue::result('queue_stale');
                         $cmd=['PlaybackController.NextCommandIssued'=>'next','PlaybackController.PreviousCommandIssued'=>'previous',
                             'PlaybackController.PauseCommandIssued'=>'pause','PlaybackController.PlayCommandIssued'=>'resume'][$type]??'';
-                        return $cmd!=='' ? IAHMusicQueue::control($q,$p,$cmd) : IAHMusicQueue::result('queue_ignored');
+                        if ($cmd==='') return IAHMusicQueue::result('queue_ignored');
+                        // Some gateways omit AudioPlayer context on screen taps. The verified request
+                        // for this skill and same device may control its existing (not ended) queue.
+                        $sameToken=IAHMusicQueue::owned($token)&&($q['token']??'')===$token;
+                        $sameDeviceTap=$token===''&&$key!==''&&$resolved===$key
+                            && IAHMusicQueue::owned((string)($q['token']??''))
+                            && in_array($q['status']??'', ['sent','playing','transition','paused','pausing'],true);
+                        if (!$sameToken&&!$sameDeviceTap) return IAHMusicQueue::result('queue_stale');
+                        return IAHMusicQueue::control($q,$p,$cmd);
                     }
                     return IAHMusicQueue::event($q,$p,$type,$token,$offset);
                 }

@@ -103,6 +103,28 @@ final class IAHMusicCatalogue
         return array_slice($r, 0, self::MAX_TRACKS);
     }
 
+    /** Select a song in its original album/playlist, preserving the queue order.
+     *  Use the absolute index to distinguish duplicate songs in playlists.
+     *  If an entry moved, only a unique exact ID match can be recovered. */
+    public static function fromList(callable $call,string $kind,string $id,string $songId,int $index): array
+    {
+        if (!in_array($kind,['album','playlist'],true)||!IAHNavidrome::validId($id)
+            ||!IAHNavidrome::validId($songId)||$index<0||$index>=5000) return [];
+        $rows=$kind==='album'
+            ? self::rows($call('getAlbum',['id'=>$id])['album']['song']??[],'song')
+            : self::rows($call('getPlaylist',['id'=>$id])['playlist']['entry']??[],'song');
+        if (($rows[$index]['id']??'')!==$songId) {
+            $matches=[];
+            foreach ($rows as $j=>$r) if ($r['id']===$songId) $matches[]=$j;
+            if (count($matches)!==1) return [];
+            $index=$matches[0];
+        }
+        // Keep the entire album if small. For a large playlist select a bounded
+        // window containing the requested song, earlier songs and following ones.
+        $start=min(max(0,$index-50),max(0,count($rows)-self::MAX_TRACKS));
+        return ['tracks'=>array_slice($rows,$start,self::MAX_TRACKS),'position'=>$index-$start];
+    }
+
     public static function byVoice(callable $call, string $phrase): array
     {
         $q = self::normal($phrase);
@@ -224,7 +246,7 @@ final class IAHMusicQueue
         $tracks = array_slice(IAHMusicCatalogue::rows($tracks,'song'),0,IAHMusicCatalogue::MAX_TRACKS);
         return ['tracks'=>$tracks,'order'=>$tracks ? range(0,count($tracks)-1) : [],'pos'=>0,
             'token'=>'','nextToken'=>'','nextPos'=>-1,'offset'=>0,'status'=>'ready','shuffle'=>false,
-            'loop'=>false,'echo'=>$echo,'updated'=>time()];
+            'loop'=>false,'interrupted'=>false,'echo'=>$echo,'updated'=>time()];
     }
     public static function result(string $code, string $speech = '', ?array $directive = null): array
     {
@@ -254,7 +276,7 @@ final class IAHMusicQueue
             $s['nextToken']=$token; $s['nextPos']=$pos;
         } else {
             $s['pos']=$pos; $s['token']=$token; $s['offset']=$offset;
-            $s['nextToken']=''; $s['nextPos']=-1; $s['status']='sent';
+            $s['nextToken']=''; $s['nextPos']=-1; $s['status']='sent'; $s['interrupted']=false;
         }
         $s['updated']=time();
         return self::result($enqueue ? 'queue_enqueued' : 'nav_play_sent', $enqueue ? '' : 'Ich starte '.$t['title'].'.',
@@ -268,7 +290,7 @@ final class IAHMusicQueue
         $pos=(int)$s['pos'];
         switch ($command) {
             case 'pause': case 'stop':
-                $s['status']=$command==='pause'?'pausing':'stopped';
+                $s['status']=$command==='pause'?'pausing':'stopped'; $s['interrupted']=false;
                 if ($command==='stop') $s['offset']=0;
                 $s['nextToken']=''; $s['nextPos']=-1;
                 return self::result('queue_'.$command,$command==='pause'?'Pausiert.':'Gestoppt.',['type'=>'AudioPlayer.Stop']);
@@ -299,11 +321,11 @@ final class IAHMusicQueue
         $next=($s['nextToken']??'')===$token;
         if (!$current && !$next) return self::result('queue_stale');
         if ($type==='AudioPlayer.PlaybackStarted' && ($current||$next)) {
-            if (in_array($s['status'],['stopped','pausing','paused'],true)) return self::result('queue_stale');
+            if (in_array($s['status'],['stopped','pausing'],true) || ($s['status']==='paused' && empty($s['interrupted']))) return self::result('queue_stale');
             if ($next) {
                 $s['pos']=$s['nextPos']; $s['token']=$token; $s['nextToken']=''; $s['nextPos']=-1;
             }
-            $s['status']='playing'; $s['offset']=max(0,$offset); $s['updated']=time();
+            $s['status']='playing'; $s['interrupted']=false; $s['offset']=max(0,$offset); $s['updated']=time();
             return self::result('queue_playing');
         }
         if ($next && $type==='AudioPlayer.PlaybackFailed') {
@@ -313,8 +335,14 @@ final class IAHMusicQueue
         }
         if (!$current) return self::result('queue_stale');
         if ($type==='AudioPlayer.PlaybackStopped') {
+            // Alexa interrupts playback for speech; it can resume the same
+            // token after the voice interaction. Do not lose an already queued next item.
+            $temporary=in_array($s['status'],['playing','sent','transition'],true)
+                || ($s['status']==='paused'&&!empty($s['interrupted']));
             if ($s['status']!=='stopped') { $s['status']='paused'; $s['offset']=max(0,$offset); }
-            $s['nextToken']=''; $s['nextPos']=-1; $s['updated']=time(); return self::result('queue_stopped');
+            $s['interrupted']=$temporary;
+            if (!$temporary) { $s['nextToken']=''; $s['nextPos']=-1; }
+            $s['updated']=time(); return self::result('queue_stopped');
         }
         if (in_array($s['status'],['stopped','paused','pausing','failed','finished'],true)) return self::result('queue_stale');
         if ($type==='AudioPlayer.PlaybackFailed') {

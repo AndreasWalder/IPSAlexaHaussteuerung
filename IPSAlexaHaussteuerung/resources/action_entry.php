@@ -1547,7 +1547,7 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_OWN_AUDIO_V1_BEGIN
-        // IAH_OWN_AUDIO_SETTINGS_V7
+        // IAH_OWN_AUDIO_SETTINGS_V8
         // Explicit dedicated intents, plus an opt-in exact test phrase in
         // the existing HausBefehlIntent or GetHaus action slot. No generic "Test".
         $iahMusicProps=$propsEarly;
@@ -1695,7 +1695,24 @@ function Execute($request = null)
         $iahAudioSession=(array)(((array)$rawData)['session']??[]);
         if (in_array($iahAudioIntent,['AMAZON.StopIntent','AMAZON.CancelIntent'],true)
             && ($iahAudioSession['new']??null)===false) $iahAudioControl=false;
-        if ($iahAudioCallback && !str_starts_with($iahAudioToken,'iah-audio-')) return null;
+        // Record callback arrival before the ownership/token gate. No raw device
+        // identifiers, tokens or user speech are written to the music diagnostics.
+        $iahTapEvent=in_array($iahAudioType,['PlaybackController.NextCommandIssued','PlaybackController.PreviousCommandIssued',
+            'PlaybackController.PauseCommandIssued','PlaybackController.PlayCommandIssued'],true);
+        $iahMusicRequestKnown=$iahAudioCallback || in_array($iahAudioIntent,['AMAZON.NextIntent','AMAZON.PreviousIntent',
+            'AMAZON.PauseIntent','AMAZON.ResumeIntent'],true);
+        if ($iahMusicRequestKnown && ($iahMusicProps['OwnAudioEnabled']??false)===true) {
+            $iahMusicRequestName=$iahAudioCallback?$iahAudioType:$iahAudioIntent;
+            if (preg_match('/^[A-Za-z0-9.]{1,70}$/D',$iahMusicRequestName))
+                $iahMusicLog('info','Hausmusik.event_received type='.$iahMusicRequestName.' token='
+                    .($iahAudioToken===''?'missing':(str_starts_with($iahAudioToken,'iah-audio-')?'owned':'foreign'))
+                    .' device='.($iahAudioKey===''?'missing':'present'));
+        }
+        // A known PlaybackController tap without a token is resolved only on the
+        // verified requesting device by HausmusikDispatch. Foreign tokens still fail closed.
+        $iahMusicTokenlessTap=$iahTapEvent && $iahAudioToken==='' && $iahAudioKey!==''
+            && function_exists('IAH_HausmusikDispatch');
+        if ($iahAudioCallback && !str_starts_with($iahAudioToken,'iah-audio-') && !$iahMusicTokenlessTap) return null;
         if ($iahAudioCallback || ($iahAudioType==='IntentRequest' && ($iahAudioExplicit || $iahAudioControl))) {
             if (($iahMusicProps['OwnAudioEnabled']??false)!==true) {
                 if ($iahAudioCallback) return null;

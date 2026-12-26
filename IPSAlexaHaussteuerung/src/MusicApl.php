@@ -38,6 +38,12 @@ final class IAHMusicApl
             && in_array($args[2],['artist','album','song','playlist','random'],true)
             && ($args[2]==='random'?$args[3]==='':IAHNavidrome::validId($args[3])))
             return ['command'=>'play','kind'=>$args[2],'id'=>$args[3]];
+        if (count($args)===6 && ($args[1]??null)==='playFrom'
+            && in_array($args[2],['album','playlist'],true) && is_string($args[3]) && is_string($args[4])
+            && IAHNavidrome::validId($args[3]) && IAHNavidrome::validId($args[4])
+            && (is_int($args[5]) || (is_string($args[5])&&ctype_digit($args[5])))
+            && (int)$args[5]>=0 && (int)$args[5]<5000)
+            return ['command'=>'playFrom','kind'=>$args[2],'id'=>$args[3],'songId'=>$args[4],'index'=>(int)$args[5]];
         if (count($args)===3 && ($args[1]??null)==='control' && in_array($args[2],['pause','resume','stop','next','previous'],true))
             return ['command'=>'control','control'=>$args[2]];
         return ['command'=>'invalid'];
@@ -65,13 +71,16 @@ final class IAHMusicApl
             $buttons[]=self::button($label,['iahHausmusik','browse',$k,'',0],$k===$kind?'#087E80':'#284252');
         $buttons[]=self::button('Zufall',['iahHausmusik','play','random','']);
         $list=[];
-        foreach (array_slice($rows['rows']??[],0,self::PAGE_SIZE) as $r) {
+        foreach (array_slice($rows['rows']??[],0,self::PAGE_SIZE) as $rowIndex=>$r) {
             $rkind=(string)($r['kind']??'');$rid=(string)($r['id']??'');
             if (!IAHNavidrome::validId($rid) || !in_array($rkind,['artist','album','playlist','song'],true)) continue;
             $nested=['artist'=>'artistAlbums','album'=>'albumSongs','playlist'=>'playlistSongs'][$rkind]??'';
             $list[]=['title'=>IAHMusicCatalogue::clean($r['title']??''),'subtitle'=>IAHMusicCatalogue::clean($r['artist']??''),
-                'kind'=>$rkind,'id'=>$rid,'nested'=>$nested];
+                'kind'=>$rkind,'id'=>$rid,'nested'=>$nested,'index'=>$offset+$rowIndex];
         }
+        $playArgs=in_array($kind,['albumSongs','playlistSongs'],true)
+            ? ['iahHausmusik','playFrom',$parentKind,$id,'${data.id}','${data.index}']
+            : ['iahHausmusik','play','${data.kind}','${data.id}'];
         $track=$state['track']??[];
         $status=['idle'=>'Keine Wiedergabe','playing'=>'Wiedergabe bestätigt','sent'=>'Wiedergabe angefordert',
             'paused'=>'Pausiert','stopped'=>'Gestoppt','finished'=>'Beendet','failed'=>'Wiedergabefehler'][$state['status']??'idle']??'Status unbekannt';
@@ -83,13 +92,13 @@ final class IAHMusicApl
                     'onPress'=>['type'=>'SendEvent','arguments'=>['iahHausmusik','${data.nested != "" ? "browse" : "play"}',
                         '${data.nested != "" ? data.nested : data.kind}','${data.id}',0]],
                     'item'=>['type'=>'Container','items'=>[$text,['type'=>'Text','text'=>'${data.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]]]],
-                self::button('Abspielen',['iahHausmusik','play','${data.kind}','${data.id}'])
+                self::button('Abspielen',$playArgs)
             ]]];
         // Exact 4-argument play events; separate wrappers for playable single songs.
         $row['item']['items'][0]['when']='${data.nested != ""}';
         $row['item']['items'][0]['onPress']['arguments']=['iahHausmusik','browse','${data.nested}','${data.id}',0];
         array_splice($row['item']['items'],1,0,[['type'=>'TouchWrapper','when'=>'${data.nested == ""}','grow'=>1,'shrink'=>1,
-            'accessibilityLabel'=>'${data.title}','onPress'=>['type'=>'SendEvent','arguments'=>['iahHausmusik','play','${data.kind}','${data.id}']],
+            'accessibilityLabel'=>'${data.title}','onPress'=>['type'=>'SendEvent','arguments'=>$playArgs],
             'item'=>['type'=>'Container','items'=>[$text,['type'=>'Text','text'=>'${data.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]]]]]);
         $header=['type'=>'Container','direction'=>'row','alignItems'=>'center','items'=>[
             ['type'=>'Text','text'=>'Hausmusik','fontWeight'=>'bold','fontSize'=>'${viewport.width >= 700 ? 34 : 24}',
@@ -116,6 +125,6 @@ final class IAHMusicApl
             'parameters'=>['payload'],'items'=>[['type'=>'Container','width'=>'100%','height'=>'100%','padding'=>'12dp',
                 'backgroundColor'=>'#13232F','items'=>$items]]]],
             'ds'=>['music'=>['rows'=>$list,'message'=>$error!==''?$error:($list===[]?'Keine Einträge gefunden.':''),
-                'status'=>$status,'track'=>IAHMusicCatalogue::clean($track['title']??'')]]];
+                'status'=>$status.(!empty($state['total'])?' · Titel '.((int)$state['position']+1).' / '.(int)$state['total']:''),'track'=>IAHMusicCatalogue::clean($track['title']??'')]]];
     }
 }

@@ -1,0 +1,7 @@
+# Build 32 – Album/Playlist-Warteschlange und Rückmeldungen
+
+Eine Auswahl eines einzelnen Songs innerhalb einer APL-Album-/Playlist-Liste verliert nicht mehr die übrigen Titel. Beide Klickflächen senden den Listen-Kontext, den Song und dessen Index mit. Der ausgewählte Titel startet an seiner Position, vorherige und folgende Titel bleiben in der Warteschlange (maximal 200 Titel pro Auswahlfenster). Das gilt auch bei mehrfach vorkommenden Titeln einer Playlist.
+
+Die Hausmusik-Diagnose zeigt Position, nächsten Titel verfügbar, vorgeladen und temporäre Unterbrechung. Außerdem werden eingehende AudioPlayer-, PlaybackController- und relevante Standard-Wiedergabe-Intents bereits vor der Besitzprüfung mit Typ sowie Token-/Gerätekontext vorhanden/nicht vorhanden gezählt/protokolliert. Keine rohen Geräte-IDs oder Stream-URLs. Verifizierte native Touch-Weiter-Befehle ohne Token dürfen nur die vorhandene, nicht beendete Warteschlange des anfragenden Echo bedienen; fremde Token und fehlende Gerätezuordnung werden nicht akzeptiert. Eine temporäre Unterbrechung durch Sprachanfragen darf danach denselben Titel wieder aufnehmen, ein expliziter Stopp/Pause dagegen nicht.
+
+Native Wiedergabe schließt weiterhin die Skill-Sitzung. Automatische Übergänge und Weiter-Befehle benötigen die tatsächlichen Rückmeldungen von Alexa/Patami. Fehlen in der Diagnose trotz mehrerer Titel die event_received-Einträge, ist der Weiterleitungsweg außerhalb des Moduls zu prüfen.

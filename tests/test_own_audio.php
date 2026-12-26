@@ -207,4 +207,16 @@ $r=Execute($tap);
 check($r->directives===[]&&in_array($answer->directives[0]['audioItem']['stream']['token'],$rejectedTokens,true),'APL SDK failure rejects pending token');
 $rejectDirective=false;
 
+// Tokenless physical playback controls must reach the dispatcher with
+// a verified current device; the module checks that device's queue.
+$queueResult=['handled'=>true,'code'=>'nav_play_sent','speech'=>'','directive'=>$answer->directives[0]];
+$tapNext=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'PlaybackController.NextCommandIssued']]);
+$r=Execute($tapNext);
+check($r instanceof TellResponse&&$r->directives[0]['type']==='AudioPlayer.Play','tokenless native next forwarded');
+$last=end($queueCalls);
+check($last[1]===hash('sha256','fictional-device')&&$last[2]==='PlaybackController.NextCommandIssued'&&$last[5]==='','tokenless current device only');
+check(in_array('Hausmusik.event_received type=PlaybackController.NextCommandIssued token=missing device=present',$musicLogs,true),'arrival logged before token guard');
+$foreign=new AudioTestRequest(['context'=>array_replace($device,['AudioPlayer'=>['token'=>'foreign']]),'request'=>['type'=>'PlaybackController.NextCommandIssued']]);
+$before=count($queueCalls);
+check(Execute($foreign)===null&&count($queueCalls)===$before,'foreign token still ignored');
 echo "OK: $count OwnAudio checks\n";

@@ -77,6 +77,22 @@ ck($apl($other,['iahHausmusik','play','album','https://bad.example/x'])['code']=
 ck($apl($other,['iahHausmusik','control','next'])['directive']['audioItem']['metadata']['title']==='B','current echo controls own queue');
 ck(!$apl($other,['GetHaus','home'])['handled'],'home remains existing route');
 ck(IAHMusicApl::tileStatus([IAHMusicApl::TILE,IAHMusicApl::TILE])==='conflict','duplicate tile detected');
+// A song in an album must select the correct position, not create a one-track queue.
+$r=$apl($other,['iahHausmusik','browse','albumSongs','alb',0]);
+ck(str_contains(json_encode($r['apl']['doc']),'playFrom'),'song tap sends album context');
+ck($r['apl']['ds']['music']['rows'][1]['index']===1,'absolute song index in APL data');
+$r=$apl($other,['iahHausmusik','playFrom','album','alb','a',0]);
+$fromToken=$r['directive']['audioItem']['stream']['token'];
+ck($r['directive']['audioItem']['metadata']['title']==='A','start first selected song');
+ck(count(json_decode($m->attrs['HausmusikState'],true)['sessions'][$other]['tracks'])===2,'selected song preserves album');
+$r=$dispatch($other,'PlaybackController.NextCommandIssued','');
+ck($r['directive']['audioItem']['metadata']['title']==='B','tokenless tap next on known requesting device');
+ck($dispatch(hash('sha256','unknown'),'PlaybackController.NextCommandIssued','')['code']==='queue_event_unmatched','tokenless tap cannot guess another device');
+ck($dispatch($other,'PlaybackController.PreviousCommandIssued','','foreign-token')['code']==='queue_stale','foreign token rejected');
+$r=$apl($other,['iahHausmusik','playFrom','album','alb','b',1]);
+ck($r['directive']['audioItem']['metadata']['title']==='B','play from later album track');
+ck($apl($other,['iahHausmusik','control','previous'])['directive']['audioItem']['metadata']['title']==='A','previous remains in album');
+ck($apl($other,['iahHausmusik','playFrom','album','alb','unknown',1])['code']==='apl_no_tracks','missing song not silently substituted');
 $m->launch=[['id'=>'licht','title'=>'Licht','custom'=>'original']];$m->draft=null;
 ck(str_contains($m->HausmusikStageAplTile(),'in EDIT angelegt'),'stage APL tile');
 ck(count($m->launch)===1&&count($m->draft)===2&&$m->draft[0]===$m->launch[0],'preserve PROD and existing tile data');
