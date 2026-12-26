@@ -74,6 +74,11 @@ class IPSAlexaHaussteuerung extends IPSModule
         parent::Create();
 
         // Core settings
+        // Independent, opt-in Custom Skill AudioPlayer test (not Amazon Music API).
+        $this->RegisterPropertyBoolean('OwnAudioEnabled', false);
+        $this->RegisterPropertyString('OwnAudioAllowedHost', '');
+        $this->RegisterPropertyString('OwnAudioTestAlias', 'test');
+        $this->RegisterPropertyString('OwnAudioStreams', '[]');
         $this->RegisterPropertyBoolean('EchoRemoteEnabled', false);
         $this->RegisterPropertyInteger('EchoRemoteDeviceId', 0);
         $this->RegisterPropertyBoolean('EchoRemoteAllDevices', true);
@@ -539,12 +544,32 @@ class IPSAlexaHaussteuerung extends IPSModule
         $form['elements'][] = $visual;
         $form['elements'][]=$this->buildVoiceRuleEditorForm();
         $form['elements'][]=$this->buildEchoRemotePanel();
+        $form['elements'][] = $this->buildOwnAudioPanel();
         $form['elements'][]=$this->buildWeatherForecastPanel();
         $form['elements'][]=$this->buildHomeConnectPanel();
         $form['elements'][]=$this->buildAnnouncementPanel();
         $form['actions'][]=$this->buildAlexaIntentSyncForm();
 
         return json_encode($form, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    private function buildOwnAudioPanel(): array
+    {
+        return ['type'=>'ExpansionPanel', 'caption'=>'Hausmusik – eigene Audiostreams (Test)',
+            'expanded'=>false, 'items'=>[
+                ['type'=>'Label', 'caption'=>'Nur eigene oder ausdrücklich autorisierte Streams. HTTPS auf Port 443; keine Zugangsdaten in URLs. Wiedergabe auf dem angesprochenen Echo.'],
+                ['type'=>'CheckBox', 'name'=>'OwnAudioEnabled', 'caption'=>'Hausmusik aktivieren'],
+                ['type'=>'ValidationTextBox', 'name'=>'OwnAudioAllowedHost', 'caption'=>'Erlaubter DNS-Hostname (ohne https://, Pfad oder Port)'],
+                ['type'=>'ValidationTextBox', 'name'=>'OwnAudioTestAlias', 'caption'=>'Alias für den Hausmusik-Test'],
+                ['type'=>'List', 'name'=>'OwnAudioStreams', 'caption'=>'Eigene Streams (URLs bleiben in Symcon)',
+                    'add'=>true, 'delete'=>true, 'rowCount'=>5, 'columns'=>[
+                        ['name'=>'enabled', 'caption'=>'Aktiv', 'width'=>'70px', 'add'=>false, 'edit'=>['type'=>'CheckBox']],
+                        ['name'=>'name', 'caption'=>'Name', 'width'=>'200px', 'add'=>'', 'edit'=>['type'=>'ValidationTextBox']],
+                        ['name'=>'aliases', 'caption'=>'Aliase (Komma-getrennt)', 'width'=>'220px', 'add'=>'', 'edit'=>['type'=>'ValidationTextBox']],
+                        ['name'=>'url', 'caption'=>'HTTPS-Stream-URL (privat halten)', 'width'=>'auto', 'add'=>'', 'edit'=>['type'=>'ValidationTextBox']],
+                    ]],
+                ['type'=>'Label', 'caption'=>'Nach Übernehmen: HausmusikTestIntent, HausmusikPlayIntent und HausmusikStopIntent dem vorhandenen Action-Skript zuordnen. Status im Alexa-Log: play_sent ist noch keine bestätigte Wiedergabe.'],
+            ]];
     }
 
     private function readConfigurationArrayFromScript(int $scriptId): ?array
@@ -1414,6 +1439,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->patchActionScriptAplTileRoute((int)$id);
         $this->patchActionScriptAiStatusPage((int)$id);
         $this->patchActionScriptCooking((int)$id);
+        $this->patchActionScriptOwnAudio((int)$id);
 
         $current = $this->getScriptContent((int)$id);
         if (is_string($current)) {
@@ -1473,6 +1499,37 @@ class IPSAlexaHaussteuerung extends IPSModule
             IPS_SetScriptContent($scriptId, IAHSymconScriptSource::normalize($next));
         } catch (Throwable $error) {
             IPS_LogMessage('Alexa', 'Kochen: Action-Skript konnte nicht ergänzt werden.');
+        }
+    }
+
+    /** Preserve the customized Action script and insert only one verified block. */
+    private function patchActionScriptOwnAudio(int $scriptId): void
+    {
+        $current = $this->getScriptContent($scriptId);
+        $template = @file_get_contents(__DIR__ . '/resources/action_entry.php');
+        $begin = '        // IAH_OWN_AUDIO_V1_BEGIN';
+        $end = '        // IAH_OWN_AUDIO_V1_END';
+        $anchor = '        $CFG = iah_build_system_configuration($instanceId);';
+        if (!is_string($current) || !is_string($template)) return;
+        $from = strpos($template, $begin);
+        $to = strpos($template, $end);
+        if ($from === false || $to === false || $from >= $to) return;
+        if (str_contains($current, $begin) && str_contains($current, $end)) return;
+        if (str_contains($current, $begin) || str_contains($current, $end) || substr_count($current, $anchor) !== 1) {
+            IPS_LogMessage('Alexa', 'Hausmusik: Action-Anker nicht eindeutig; keine Änderung.');
+            return;
+        }
+        $block = substr($template, $from, $to + strlen($end) - $from);
+        $next = IAHSymconScriptSource::normalize(str_replace($anchor, $block . "\n" . $anchor, $current));
+        try {
+            $this->createNavigationCatalogBackup($scriptId, 'BeforeOwnAudio', $current);
+            IPS_SetScriptContent($scriptId, $next);
+            if ($this->getScriptContent($scriptId) !== $next) {
+                IPS_SetScriptContent($scriptId, $current);
+                IPS_LogMessage('Alexa', 'Hausmusik: Action-Update nicht verifiziert.');
+            }
+        } catch (Throwable $ignored) {
+            IPS_LogMessage('Alexa', 'Hausmusik: Action-Update abgebrochen.');
         }
     }
 
@@ -2287,6 +2344,7 @@ PHP;
             ['name' => 'KI_IntentParser', 'ident' => 'kiIntentParserScript', 'file' => __DIR__ . '/resources/helpers/KIIntentParser.php'],
             ['name' => 'KIHouseController', 'ident' => 'kiHouseControllerScript', 'file' => __DIR__ . '/resources/helpers/KIHouseController.php'],
             ['name' => 'VoiceIntentRouter', 'ident' => 'voiceIntentRouterScript', 'file' => __DIR__ . '/resources/helpers/VoiceIntentRouter.php'],
+            ['name' => 'OwnAudio', 'ident' => 'ownAudioScript', 'file' => __DIR__ . '/resources/helpers/OwnAudio.php'],
             ['name' => 'NavigationRuntime', 'ident' => 'navigationRuntimeScript', 'file' => __DIR__ . '/resources/helpers/NavigationRuntime.php'],
             ['name' => 'ExternalHtmlProbe', 'ident' => 'externalHtmlProbeScript', 'file' => __DIR__ . '/resources/helpers/ExternalHtmlProbe.php'],
         ];

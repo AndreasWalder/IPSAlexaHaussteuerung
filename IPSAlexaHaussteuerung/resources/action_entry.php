@@ -1546,6 +1546,59 @@ function Execute($request = null)
 
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
+        // IAH_OWN_AUDIO_V1_BEGIN
+        // Explicit dedicated intents only; never feed audio events into house control.
+        $iahAudioEvent = (array)(((array)$rawData)['request'] ?? []);
+        $iahAudioType = (string)($iahAudioEvent['type'] ?? '');
+        $iahAudioIntent = (string)(((array)($iahAudioEvent['intent'] ?? []))['name'] ?? '');
+        if ((($propsEarly['OwnAudioEnabled'] ?? false) === true
+                || str_starts_with((string)($iahAudioEvent['token'] ?? ''), 'iah-audio-'))
+            && (str_starts_with($iahAudioType, 'AudioPlayer.')
+                || str_starts_with($iahAudioType, 'PlaybackController.'))) {
+            if (($propsEarly['OwnAudioEnabled'] ?? false) === true
+                && in_array($iahAudioType, ['AudioPlayer.PlaybackStarted', 'AudioPlayer.PlaybackFinished',
+                    'AudioPlayer.PlaybackStopped', 'AudioPlayer.PlaybackFailed', 'AudioPlayer.PlaybackNearlyFinished'], true)
+                && str_starts_with((string)($iahAudioEvent['token'] ?? ''), 'iah-audio-')) {
+                // No token, URL, Amazon IDs or error payload in logs.
+                $logEarly('info', 'Hausmusik.event ' . $iahAudioType);
+            }
+            // AudioPlayer requests cannot contain speech. Patami event delivery
+            // and its empty-response handling must be verified on the live gateway.
+            return null;
+        }
+        if ($iahAudioType === 'IntentRequest'
+            && in_array($iahAudioIntent, ['HausmusikTestIntent', 'HausmusikPlayIntent', 'HausmusikStopIntent'], true)) {
+            if (($propsEarly['OwnAudioEnabled'] ?? false) !== true) {
+                return TellResponse::CreatePlainText('Hausmusik ist deaktiviert.');
+            }
+            try {
+                if ($instanceId <= 0 || iah_resolve_instance_from_object((int)($_IPS['SELF'] ?? $GLOBALS['_IPS']['SELF'] ?? 0)) !== $instanceId) {
+                    throw new RuntimeException('instance_unverified');
+                }
+                // Resolve only the module's installed helper; never read a URL supplied by Alexa.
+                $iahAudioParent = iah_get_child_object($instanceId, 'iahHelper', 'Alexa new devices helper');
+                $iahAudioHelper = iah_get_child_object($iahAudioParent, 'ownAudioScript', 'OwnAudio');
+                if ($iahAudioHelper <= 0 || !IPS_ScriptExists($iahAudioHelper)) {
+                    throw new RuntimeException('helper_missing');
+                }
+                require_once IPS_GetScriptFile($iahAudioHelper);
+                $iahAudioSlots = (array)(((array)($iahAudioEvent['intent'] ?? []))['slots'] ?? []);
+                $iahAudioSlot = (array)($iahAudioSlots['stream'] ?? []);
+                $iahAudioAlias = $iahAudioSlot['value'] ?? ((array)($iahAudioSlot['slotValue'] ?? []))['value'] ?? '';
+                $iahAudioResult = IAHOwnAudio::decide($propsEarly, $iahAudioIntent,
+                    is_string($iahAudioAlias) ? $iahAudioAlias : '');
+                $iahAudioResponse = TellResponse::CreatePlainText($iahAudioResult['speech']);
+                if (isset($iahAudioResult['directive'])) {
+                    $iahAudioResponse->AddDirective($iahAudioResult['directive']);
+                }
+                $logEarly('info', 'Hausmusik.directive ' . $iahAudioResult['code']);
+                return $iahAudioResponse;
+            } catch (Throwable $ignored) {
+                $logEarly('warn', 'Hausmusik.directive sdk_or_helper_error');
+                return TellResponse::CreatePlainText('Hausmusik konnte nicht gestartet werden.');
+            }
+        }
+        // IAH_OWN_AUDIO_V1_END
         $CFG = iah_build_system_configuration($instanceId);
         if (!empty($CFG['missing'])) {
             return TellResponse::CreatePlainText('Fehler: Folgende IDs fehlen oder konnten nicht erzeugt werden: ' . implode(', ', $CFG['missing']));
