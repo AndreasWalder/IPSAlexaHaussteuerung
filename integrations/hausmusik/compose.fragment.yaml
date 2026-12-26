@@ -1,0 +1,18 @@
+# Add under services: in the existing Synology compose file.
+  hausmusik-bridge:
+    image: python:3.13-alpine
+    network_mode: host
+    restart: unless-stopped
+    command: ["python", "-u", "/app/hausmusik-bridge.py"]
+    env_file:
+      - ./hausmusik-bridge.env
+    volumes:
+      - ./hausmusik-bridge.py:/app/hausmusik-bridge.py:ro
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"

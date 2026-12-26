@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** Pure, local AudioPlayer response policy. No HTTP, device actions or catalog AI. */
+/** AudioPlayer policy for configured streams and optional private Navidrome lookups. */
 if (!class_exists('IAHOwnAudio', false)) {
     final class IAHOwnAudio
     {
@@ -33,7 +33,7 @@ if (!class_exists('IAHOwnAudio', false)) {
         }
 
         /** @return array{code:string,speech:string,directive?:array} */
-        public static function decide(array $props, string $intent, string $alias): array
+        public static function decide(array $props, string $intent, string $alias, ?callable $transport = null): array
         {
             if (!in_array($intent, self::INTENTS, true)) return ['code'=>'unhandled', 'speech'=>''];
             if (($props['OwnAudioEnabled'] ?? false) !== true) {
@@ -61,7 +61,7 @@ if (!class_exists('IAHOwnAudio', false)) {
             }
             if (count($matches) !== 1) {
                 return count($matches) === 0
-                    ? ['code'=>'not_found', 'speech'=>'Diesen eigenen Stream habe ich nicht gefunden.']
+                    ? IAHNavidrome::decide($props, $search, $intent === 'HausmusikTestIntent', $transport)
                     : ['code'=>'duplicate_alias', 'speech'=>'Dieser Streamname ist mehrfach vergeben.'];
             }
             $row = $matches[0];
@@ -81,6 +81,182 @@ if (!class_exists('IAHOwnAudio', false)) {
                         'metadata'=>['title'=>$name, 'subtitle'=>'Hausmusik'],
                     ],
                 ]];
+        }
+    }
+}
+
+/**
+ * Private OpenSubsonic lookup. Only known read-only methods on a configured
+ * RFC1918 IPv4 endpoint; signed media URLs contain no Subsonic credentials.
+ */
+if (!class_exists('IAHNavidrome', false)) {
+    final class IAHNavidrome
+    {
+        private const METHODS = ['ping', 'search3', 'getRandomSongs', 'getPlaylists', 'getPlaylist'];
+        public const STREAM_TTL = 30 * 60;
+
+        public static function localServer(string $raw): ?string
+        {
+            $p = parse_url(trim($raw));
+            if (!is_array($p) || !in_array(($p['scheme'] ?? ''), ['http','https'], true)
+                || isset($p['user']) || isset($p['pass']) || isset($p['query']) || isset($p['fragment'])
+                || !in_array(($p['path'] ?? ''), ['', '/'], true)) return null;
+            $ip = (string)($p['host'] ?? '');
+            if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+                || !preg_match('/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/', $ip)) return null;
+            $port = $p['port'] ?? null;
+            if ($port !== null && ($port < 1 || $port > (256 * 256 - 1))) return null;
+            return $p['scheme'] . '://' . $ip . ($port === null ? '' : ':' . $port);
+        }
+
+        public static function validId(string $id): bool
+        {
+            return preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $id) === 1;
+        }
+
+        public static function streamUrl(array $props, string $id, ?int $now = null): ?string
+        {
+            $host = strtolower(trim((string)($props['OwnAudioAllowedHost'] ?? '')));
+            $secret = (string)($props['OwnAudioNavSigningKey'] ?? '');
+            if (!self::validId($id) || !preg_match('/^[a-fA-F0-9]{64}$/D', $secret)) return null;
+            $expires = ($now ?? time()) + self::STREAM_TTL;
+            $signature = hash_hmac('sha256', "v1\n" . $id . "\n" . $expires, $secret);
+            $url = 'https://' . $host . '/hausmusik/v1/audio/' . $id . '/' . $expires . '/' . $signature . '.mp3';
+            return IAHOwnAudio::validUrl($url, $host) ? $url : null;
+        }
+
+        /** Call the exact private NAS IP via a bounded request, without redirects or proxies. */
+        public static function request(array $props, string $method, array $parameters = []): array
+        {
+            if (!in_array($method, self::METHODS, true)) throw new RuntimeException('nav_method');
+            $base = self::localServer((string)($props['OwnAudioNavServer'] ?? ''));
+            $user = (string)($props['OwnAudioNavUser'] ?? '');
+            $pass = (string)($props['OwnAudioNavPassword'] ?? '');
+            if ($base === null || trim($user) === '' || $pass === '' || !function_exists('curl_init')) {
+                throw new RuntimeException('nav_config');
+            }
+            $salt = bin2hex(random_bytes(16));
+            $query = http_build_query(['u'=>$user,'t'=>md5($pass . $salt),'s'=>$salt,
+                'v'=>'1.16.1','c'=>'IAHHausmusik','f'=>'json'] + $parameters, '', '&', PHP_QUERY_RFC3986);
+            $handle = curl_init($base . '/rest/' . $method . '.view?' . $query);
+            if ($handle === false) throw new RuntimeException('nav_connection');
+            $body = '';
+            try {
+                $options = [
+                    CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROXY=>'', CURLOPT_CONNECTTIMEOUT_MS=>1000,
+                    CURLOPT_TIMEOUT_MS=>1800,
+                    CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
+                    CURLOPT_WRITEFUNCTION=>static function ($handle, string $chunk) use (&$body): int {
+                        if (strlen($body) + strlen($chunk) > 2 * 1024 * 1024) return 0;
+                        $body .= $chunk;
+                        return strlen($chunk);
+                    },
+                ];
+                if (defined('CURLOPT_PROTOCOLS_STR')) $options[constant('CURLOPT_PROTOCOLS_STR')] = 'HTTP,HTTPS';
+                else $options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+                if (!curl_setopt_array($handle, $options)) throw new RuntimeException('nav_connection');
+                if (curl_exec($handle) !== true || curl_getinfo($handle, CURLINFO_RESPONSE_CODE) !== 200) {
+                    throw new RuntimeException('nav_connection');
+                }
+            } finally { curl_close($handle); }
+            $decoded = json_decode($body, true);
+            $result = is_array($decoded) ? ($decoded['subsonic-response'] ?? null) : null;
+            if (!is_array($result)) throw new RuntimeException('nav_response');
+            if (($result['status'] ?? '') !== 'ok') throw new RuntimeException('nav_auth_or_api');
+            return $result;
+        }
+
+        private static function normal(string $s): string
+        {
+            $s = trim(preg_replace('/\s+/u', ' ', $s) ?? '');
+            return function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8')
+                : strtolower(strtr($s, ['Ä'=>'ä','Ö'=>'ö','Ü'=>'ü','ẞ'=>'ß']));
+        }
+
+        private static function text(string $s): string
+        {
+            $s = trim(preg_replace('/[\x00-\x1f\x7f<>]/u', '', $s) ?? '');
+            return preg_match('/^.{0,100}/us', $s, $m) ? $m[0] : '';
+        }
+
+        private static function songs($items): array
+        {
+            if (!is_array($items)) return [];
+            if (isset($items['id'])) $items = [$items];
+            return array_values(array_filter($items, static function ($item): bool {
+                return is_array($item) && is_string($item['id'] ?? null) && self::validId($item['id'])
+                    && is_string($item['title'] ?? null) && self::text($item['title']) !== ''
+                    && ($item['isDir'] ?? false) !== true;
+            }));
+        }
+
+        /** Select one track. Automatic queue advancement requires a verified Alexa event gateway. */
+        public static function select(string $phrase, bool $test, callable $call): ?array
+        {
+            $q = self::normal($phrase);
+            if ($test || in_array($q, ['zufall','zufällig','zufällige musik','zufallsmusik','random'], true)) {
+                $songs = self::songs($call('getRandomSongs', ['size'=>1])['randomSongs']['song'] ?? []);
+                return $songs[0] ?? null;
+            }
+            if (preg_match('/^(?:meine?\s+)?(?:playlist|wiedergabeliste)\s+(.+)$/u', $q, $m)
+                || preg_match('/^(?:meine?\s+)?(.+?)[\s-]+(?:playlist|wiedergabeliste)$/u', $q, $m)) {
+                $name = trim($m[1]);
+                $rows = $call('getPlaylists', [])['playlists']['playlist'] ?? [];
+                if (!is_array($rows)) return null;
+                if (isset($rows['id'])) $rows = [$rows];
+                $matches = array_values(array_filter($rows, static fn($r): bool =>
+                    is_array($r) && self::normal((string)($r['name'] ?? '')) === $name
+                    && self::validId((string)($r['id'] ?? ''))));
+                if (count($matches) !== 1) return null;
+                $songs = self::songs($call('getPlaylist', ['id'=>$matches[0]['id']])['playlist']['entry'] ?? []);
+                return $songs[0] ?? null;
+            }
+            $artistOnly = preg_match('/^(?:musik von|von|künstler)\s+(.+)$/u', $q, $m) === 1;
+            if ($artistOnly) $q = trim($m[1]);
+            if ($q === '' || strlen($q) > 160 || preg_match('/[\x00-\x1f\x7f<>]/', $q)) return null;
+            // Do not turn arbitrary pasted URLs into a search or remote fetch.
+            if (str_contains($q, '://')) return null;
+            $songs = self::songs($call('search3', ['query'=>$q,'songCount'=>30,'albumCount'=>0,'artistCount'=>0])
+                ['searchResult3']['song'] ?? []);
+            $best = null;
+            $score = 0;
+            foreach ($songs as $song) {
+                $title = self::normal((string)$song['title']);
+                $artist = self::normal((string)($song['artist'] ?? ''));
+                $album = self::normal((string)($song['album'] ?? ''));
+                $rank = $artistOnly ? ($artist === $q ? 5 : 0)
+                    : ($title === $q ? 6 : ($artist === $q ? 5 : ($album === $q ? 4 :
+                        (str_contains($title . ' ' . $artist . ' ' . $album, $q) ? 2 : 1))));
+                if ($rank > $score) { $score = $rank; $best = $song; }
+            }
+            return $best;
+        }
+
+        public static function decide(array $props, string $phrase, bool $test, ?callable $transport = null): array
+        {
+            if (($props['OwnAudioNavEnabled'] ?? false) !== true) return ['code'=>'not_found','speech'=>'Diesen eigenen Stream habe ich nicht gefunden.'];
+            if (self::streamUrl($props, 'config-check') === null
+                || self::localServer((string)($props['OwnAudioNavServer'] ?? '')) === null
+                || trim((string)($props['OwnAudioNavUser'] ?? '')) === ''
+                || (string)($props['OwnAudioNavPassword'] ?? '') === '') {
+                return ['code'=>'nav_config','speech'=>'Navidrome oder der geschützte Musikzugang ist noch nicht eingerichtet.'];
+            }
+            try {
+                $call = $transport ?? static fn(string $method, array $params): array => self::request($props, $method, $params);
+                $song = self::select($phrase, $test, $call);
+                if ($song === null) return ['code'=>'nav_no_match','speech'=>'Ich habe keinen passenden Titel in deiner Musikbibliothek gefunden.'];
+                $url = self::streamUrl($props, (string)$song['id']);
+                if ($url === null) return ['code'=>'nav_config','speech'=>'Der geschützte Musikzugang ist noch nicht eingerichtet.'];
+                $title = self::text((string)$song['title']);
+                $artist = self::text((string)($song['artist'] ?? ''));
+                return ['code'=>'nav_play_sent','speech'=>'Ich starte ' . $title . ($artist !== '' ? ' von ' . $artist : '') . '.',
+                    'directive'=>['type'=>'AudioPlayer.Play','playBehavior'=>'REPLACE_ALL','audioItem'=>[
+                        'stream'=>['token'=>'iah-audio-' . bin2hex(random_bytes(16)), 'url'=>$url,'offsetInMilliseconds'=>0],
+                        'metadata'=>['title'=>$title,'subtitle'=>$artist !== '' ? $artist : 'Hausmusik'],
+                    ]]];
+            } catch (Throwable $ignored) {
+                return ['code'=>'nav_lookup_failed','speech'=>'Ich konnte Navidrome gerade nicht erreichen oder abfragen.'];
+            }
         }
     }
 }

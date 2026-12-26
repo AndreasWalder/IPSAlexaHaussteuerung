@@ -79,6 +79,11 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterPropertyString('OwnAudioAllowedHost', '');
         $this->RegisterPropertyString('OwnAudioTestAlias', 'test');
         $this->RegisterPropertyString('OwnAudioStreams', '[]');
+        $this->RegisterPropertyBoolean('OwnAudioNavEnabled', false);
+        $this->RegisterPropertyString('OwnAudioNavServer', '');
+        $this->RegisterPropertyString('OwnAudioNavUser', '');
+        $this->RegisterPropertyString('OwnAudioNavPassword', '');
+        $this->RegisterPropertyString('OwnAudioNavSigningKey', '');
         $this->RegisterPropertyBoolean('EchoRemoteEnabled', false);
         $this->RegisterPropertyInteger('EchoRemoteDeviceId', 0);
         $this->RegisterPropertyBoolean('EchoRemoteAllDevices', true);
@@ -568,8 +573,40 @@ class IPSAlexaHaussteuerung extends IPSModule
                         ['name'=>'aliases', 'caption'=>'Aliase (Komma-getrennt)', 'width'=>'220px', 'add'=>'', 'edit'=>['type'=>'ValidationTextBox']],
                         ['name'=>'url', 'caption'=>'HTTPS-Stream-URL (privat halten)', 'width'=>'auto', 'add'=>'', 'edit'=>['type'=>'ValidationTextBox']],
                     ]],
-                ['type'=>'Label', 'caption'=>'Nach Übernehmen: HausmusikTestIntent, HausmusikPlayIntent und HausmusikStopIntent dem vorhandenen Action-Skript zuordnen. Status im Alexa-Log: play_sent ist noch keine bestätigte Wiedergabe.'],
+                ['type'=>'ExpansionPanel', 'caption'=>'Navidrome – dynamische Musikbibliothek', 'expanded'=>true, 'items'=>[
+                    ['type'=>'CheckBox', 'name'=>'OwnAudioNavEnabled', 'caption'=>'Navidrome-Suche aktivieren'],
+                    ['type'=>'ValidationTextBox', 'name'=>'OwnAudioNavServer', 'caption'=>'Lokale Navidrome-URL (private IPv4, z. B. http://192.168.1.10:4533)'],
+                    ['type'=>'ValidationTextBox', 'name'=>'OwnAudioNavUser', 'caption'=>'Navidrome-Benutzer (kein Administrator)'],
+                    ['type'=>'PasswordTextBox', 'name'=>'OwnAudioNavPassword', 'caption'=>'Navidrome-Passwort'],
+                    ['type'=>'PasswordTextBox', 'name'=>'OwnAudioNavSigningKey', 'caption'=>'Signaturschlüssel des Synology-Musikproxys (64 Hex-Zeichen)'],
+                    ['type'=>'Button', 'caption'=>'NAVIDROME VERBINDUNG TESTEN', 'onClick'=>'IAH_TestOwnAudioNavidrome($id);'],
+                    ['type'=>'Label', 'name'=>'OwnAudioNavStatus','caption'=>'Erst Einstellungen übernehmen, dann testen.'],
+                    ['type'=>'Label','caption'=>'Die URL eines Titels wird für 30 Minuten signiert. Der separate Synology-Musikproxy ist erforderlich. Zufall, Künstler/Titel/Album und Playlist-Auswahl starten im ersten Schritt jeweils einen Titel.'],
+                ]],
+                ['type'=>'Label', 'caption'=>'Nach Übernehmen: HausmusikTestIntent, HausmusikPlayIntent und HausmusikStopIntent dem vorhandenen Action-Skript zuordnen. Status im Alexa-Log: play_sent / nav_play_sent ist noch keine bestätigte Wiedergabe.'],
             ]];
+    }
+
+    public function TestOwnAudioNavidrome(): void
+    {
+        // Test the saved settings only. Never return credentials, URLs or API error bodies.
+        try {
+            require_once __DIR__ . '/resources/helpers/OwnAudio.php';
+            $props = [
+                'OwnAudioNavServer'=>$this->ReadPropertyString('OwnAudioNavServer'),
+                'OwnAudioNavUser'=>$this->ReadPropertyString('OwnAudioNavUser'),
+                'OwnAudioNavPassword'=>$this->ReadPropertyString('OwnAudioNavPassword'),
+                'OwnAudioNavSigningKey'=>$this->ReadPropertyString('OwnAudioNavSigningKey'),
+                'OwnAudioAllowedHost'=>$this->ReadPropertyString('OwnAudioAllowedHost'),
+            ];
+            IAHNavidrome::request($props, 'ping');
+            $status = IAHNavidrome::streamUrl($props, 'config-check') !== null
+                ? 'Navidrome erreichbar; Signaturschlüssel und HTTPS-Hostname formal gültig. Proxy und Echo separat testen.'
+                : 'Navidrome erreichbar; HTTPS-Hostname oder Signaturschlüssel fehlen bzw. sind ungültig.';
+        } catch (Throwable $ignored) {
+            $status = 'Navidrome nicht erreichbar oder Anmeldung fehlgeschlagen. Lokale URL und Zugangsdaten prüfen.';
+        }
+        $this->UpdateFormField('OwnAudioNavStatus', 'caption', $status);
     }
 
     private function readConfigurationArrayFromScript(int $scriptId): ?array

@@ -1,0 +1,11 @@
+# Add inside the EXISTING http://:5080 { ... } block, before the final
+# catch-all "handle { respond ... 404 }"; leave all other routes unchanged.
+    @hausmusik_audio {
+        method GET HEAD
+        path /hausmusik/v1/audio/*
+    }
+    handle @hausmusik_audio {
+        reverse_proxy 127.0.0.1:5081 {
+            flush_interval -1
+        }
+    }

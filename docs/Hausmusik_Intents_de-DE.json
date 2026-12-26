@@ -2,16 +2,33 @@
   {
     "name": "HausmusikTestIntent",
     "slots": [],
-    "samples": ["starte hausmusik test", "spiele den hausmusik test", "teste hausmusik"]
+    "samples": [
+      "starte hausmusik test",
+      "spiele den hausmusik test",
+      "teste hausmusik"
+    ]
   },
   {
     "name": "HausmusikPlayIntent",
-    "slots": [{"name": "stream", "type": "AMAZON.SearchQuery"}],
-    "samples": ["spiele hausmusik {stream}", "starte meinen audiostream {stream}"]
+    "slots": [
+      {
+        "name": "stream",
+        "type": "AMAZON.SearchQuery"
+      }
+    ],
+    "samples": [
+      "spiele hausmusik {stream}",
+      "starte meinen audiostream {stream}",
+      "spiele aus meiner musiksammlung {stream}",
+      "spiele musik von {stream}"
+    ]
   },
   {
     "name": "HausmusikStopIntent",
     "slots": [],
-    "samples": ["stoppe hausmusik", "beende hausmusik"]
+    "samples": [
+      "stoppe hausmusik",
+      "beende hausmusik"
+    ]
   }
 ]

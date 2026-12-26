@@ -1,5 +1,7 @@
 # Hausmusik – Test mit bestehendem Alexa-Custom-Skill
 
+Für Build 24 und die vorhandene Navidrome-Bibliothek: [dynamische Navidrome-Suche](Hausmusik_Navidrome_Build24.md). Diese Anleitung beschreibt weiterhin die optionale einzelne Stream-URL aus Build 23.
+
 ## Was dieser Test macht
 
 Kein neuer Skill, kein Music-Skill-API-Zugriff, kein SMAPI-Setup und keine
