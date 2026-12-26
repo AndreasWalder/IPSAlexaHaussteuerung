@@ -1,0 +1,77 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../IPSAlexaHaussteuerung/resources/helpers/OwnAudio.php';
+require_once __DIR__.'/../IPSAlexaHaussteuerung/src/MusicQueue.php';
+$count=0;
+function ck(bool $b,string $label): void {global $count;if(!$b)throw new RuntimeException($label);++$count;}
+$p=['OwnAudioAllowedHost'=>'audio.example.org','OwnAudioNavSigningKey'=>str_repeat('a',64)];
+$songs=[['id'=>'a','title'=>'Eins','artist'=>'Artist','artistId'=>'art','album'=>'Album','duration'=>240],
+        ['id'=>'b','title'=>'Zwei','artist'=>'Artist','artistId'=>'art','duration'=>200],
+        ['id'=>'c','title'=>'Drei','artist'=>'Artist','artistId'=>'art']];
+$api=static function(string $m,array $args) use ($songs):array {return match($m){
+ 'getArtists'=>['artists'=>['index'=>[['name'=>'A','artist'=>[['id'=>'art','name'=>'Artist']]]]]],
+ 'getArtist'=>['artist'=>['id'=>'art','name'=>'Artist','album'=>[['id'=>'alb','name'=>'Album']]]],
+ 'getAlbum'=>['album'=>['song'=>$songs]], 'getSong'=>['song'=>$songs[0]],
+ 'getAlbumList2'=>['albumList2'=>['album'=>[['id'=>'alb','name'=>'Album']]]],
+ 'getPlaylists'=>['playlists'=>['playlist'=>[['id'=>'pls','name'=>'Party']]]],
+ 'getPlaylist'=>['playlist'=>['entry'=>[$songs[1],$songs[0]]]],
+ 'getRandomSongs'=>['randomSongs'=>['song'=>$songs]],
+ 'search3'=>['searchResult3'=>['song'=>$songs,'artist'=>[['id'=>'art','name'=>'Artist']],'album'=>[['id'=>'alb','name'=>'Album']]]],
+ default=>throw new RuntimeException('Unexpected method'),
+};};
+ck(IAHMusicCatalogue::browse($api,'artist')['rows'][0]['title']==='Artist','artist list');
+ck(IAHMusicCatalogue::browse($api,'artistAlbums','','art')['rows'][0]['id']==='alb','artist albums');
+ck(count(IAHMusicCatalogue::browse($api,'albumSongs','','alb')['rows'])===3,'album titles');
+ck(count(IAHMusicCatalogue::browse($api,'playlistSongs','','pls')['rows'])===2,'playlist titles');
+ck(IAHMusicCatalogue::browse($api,'playlist','missing')['rows']===[],'playlist query');
+ck(IAHMusicCatalogue::browse($api,'song','Eins')['rows'][0]['id']==='a','search');
+ck(IAHMusicCatalogue::byId($api,'song','a')[0]['id']==='a','select ID');
+ck(IAHMusicCatalogue::byId($api,'song','b')===[],'no mismatching Song ID');
+ck(count(IAHMusicCatalogue::byId($api,'album','alb'))===3,'all album tracks');
+ck(count(IAHMusicCatalogue::byId($api,'artist','art'))===3,'all matched artist');
+ck(IAHMusicCatalogue::byVoice($api,'Playlist Party')[0]['id']==='b','playlist order');
+ck(count(IAHMusicCatalogue::byVoice($api,'Album Album'))===3,'voice album queue');
+ck(count(IAHMusicCatalogue::byVoice($api,'von Artist'))===3,'voice artist queue');
+ck(count(IAHMusicCatalogue::byVoice($api,'zufällige musik'))===3,'random queue');
+ck(IAHMusicCatalogue::byVoice($api,'Eins')[0]['id']==='a','exact song');
+ck(IAHMusicCatalogue::byVoice($api,'https://evil.example.org')===[],'reject URL');
+ck(IAHMusicCatalogue::byId($api,'album','../x')===[],'reject ID');
+$q=IAHMusicQueue::start($songs,123);
+$r=IAHMusicQueue::play($q,$p,0);$t=$r['directive']['audioItem']['stream']['token'];
+ck($r['directive']['playBehavior']==='REPLACE_ALL'&&$q['status']==='sent','start');
+ck(IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackStarted',$t,0)['code']==='queue_playing','confirmed');
+$r=IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackNearlyFinished',$t,200000);$next=$r['directive']['audioItem']['stream']['token'];
+ck($r['directive']['playBehavior']==='ENQUEUE'&&$r['directive']['audioItem']['stream']['expectedPreviousToken']===$t,'safe enqueue');
+ck($r['directive']['audioItem']['metadata']['title']==='Zwei','next title');
+ck(IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackNearlyFinished',$t,0)['code']==='queue_no_enqueue','duplicate near');
+ck(IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackFinished',$t,0)['code']==='queue_transition','transition not duplicate');
+IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackStarted',$next,0);ck($q['pos']===1&&$q['token']===$next,'promote on actual started');
+ck(IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackFinished',$t,0)['code']==='queue_stale','late old token');
+ck(IAHMusicQueue::control($q,$p,'pause')['directive']['type']==='AudioPlayer.Stop','pause');
+IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackStopped',$next,23456);ck($q['status']==='paused'&&$q['offset']===23456,'offset');
+$r=IAHMusicQueue::control($q,$p,'resume');ck($r['directive']['audioItem']['stream']['offsetInMilliseconds']===23456,'resume position');
+$t2=$r['directive']['audioItem']['stream']['token'];ck($next!==$t2,'fresh token');
+ck(IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackStopped',$next,0)['code']==='queue_stale','old stop');
+$r=IAHMusicQueue::control($q,$p,'next');ck($q['pos']===2&&$r['directive']['audioItem']['metadata']['title']==='Drei','manual next');
+ck(IAHMusicQueue::control($q,$p,'next')['code']==='queue_end','end');
+IAHMusicQueue::control($q,$p,'loop_on');IAHMusicQueue::control($q,$p,'next');ck($q['pos']===0,'loop');
+IAHMusicQueue::control($q,$p,'shuffle_on');ck($q['shuffle']&&count(array_unique($q['order']))===3,'shuffle preserves tracks');
+IAHMusicQueue::control($q,$p,'shuffle_off');ck(!$q['shuffle']&&$q['order']===[0,1,2],'restore order');
+$t3=$q['token'];IAHMusicQueue::control($q,$p,'stop');IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackStopped',$t3,12345);ck($q['status']==='stopped'&&$q['offset']===0,'stop resets offset');
+ck(IAHMusicQueue::event($q,$p,'AudioPlayer.PlaybackNearlyFinished',$t3,0)['code']==='queue_stale','stop blocks enqueue');
+ck(!str_contains(json_encode($q),'https://')&&!str_contains(json_encode(IAHMusicQueue::publicState($q)),$t3),'no URL persisted, no token UI');
+$initial=['interactionModel'=>['languageModel'=>['invocationName'=>'haussteuerung','intents'=>[['name'=>'GetHaus','samples'=>['alt']],['name'=>'AMAZON.StopIntent','samples'=>[]]]]]];
+$spec=json_decode(file_get_contents(__DIR__.'/../docs/Hausmusik_Intents_de-DE.json'),true);
+$merge=IAHMusicModel::merge(json_encode($initial),$spec);
+ck($merge['model']['interactionModel']['languageModel']['intents'][0]===$initial['interactionModel']['languageModel']['intents'][0],'GetHaus preserved');
+ck(!in_array('AMAZON.StopIntent',$merge['added'],true)&&in_array('HausmusikPlayIntent',$merge['added'],true),'merge absent only');
+ck(IAHMusicModel::merge(json_encode($merge['model']),$spec)['added']===[],'merge idempotent');
+class FakeEventResponse implements JsonSerializable {
+    protected array $body;
+    public function __construct(array $directive){$this->body=['response'=>['directives'=>[$directive],'outputSpeech'=>['text'=>''],'shouldEndSession'=>true,'card'=>[]],'sessionAttributes'=>[]];}
+    public function jsonSerialize():mixed{return $this->body;}
+}
+$d=['type'=>'AudioPlayer.Stop'];$response=new FakeEventResponse($d);
+ck(IAHOwnAudio::silentEventResponse($response,$d)===$response,'same SDK object returned');
+ck(json_decode(json_encode($response),true)===['response'=>['directives'=>[$d]]],'audio event has no speech/session/card');
+echo "OK: $count queue and model checks\n";

@@ -18,9 +18,10 @@
     ],
     "samples": [
       "spiele hausmusik {stream}",
-      "starte meinen audiostream {stream}",
       "spiele aus meiner musiksammlung {stream}",
-      "spiele musik von {stream}"
+      "spiele {stream} aus meiner musik",
+      "spiele musik von {stream}",
+      "spiele aus meiner musik {stream}"
     ]
   },
   {
@@ -30,5 +31,53 @@
       "stoppe hausmusik",
       "beende hausmusik"
     ]
+  },
+  {
+    "name": "AMAZON.PauseIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.ResumeIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.NextIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.PreviousIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.ShuffleOnIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.ShuffleOffIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.LoopOnIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.LoopOffIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.StartOverIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.RepeatIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.StopIntent",
+    "samples": []
+  },
+  {
+    "name": "AMAZON.CancelIntent",
+    "samples": []
   }
 ]

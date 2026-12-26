@@ -1,0 +1,41 @@
+// Lightweight SDK / DOM simulation for the actual tile JavaScript (no browser dependency).
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const html=fs.readFileSync(__dirname+'/../IPSHausmusik/music.html','utf8');
+const script=html.match(/<script>([\s\S]*)<\/script>/)[1];
+const ids={};const tabs=[],commands=[],plays=[];
+class E {
+ constructor(name='div'){this.name=name;this.children=[];this.dataset={};this.style={};this.handlers={};this.value='';this.disabled=false;this.hidden=false;this.textContent='';this.classList={toggle(){}};}
+ append(...nodes){this.children.push(...nodes);for(const n of nodes)if(n.className==='play')plays.push(n);}
+ replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+ add(n){this.append(n);}
+ setAttribute(){}
+ addEventListener(name,fn){this.handlers[name]=fn;}
+ querySelector(){return this.submit||(this.submit=new E('button'));}
+ click(){this.handlers.click?.({preventDefault(){}});}
+}
+for(const m of html.matchAll(/\bid="([^"]+)"/g))ids[m[1]]=new E();
+for(const m of html.matchAll(/\bdata-tab="([^"]+)"/g)){const e=new E('button');e.dataset.tab=m[1];tabs.push(e);}
+for(const m of html.matchAll(/<button[^>]*data-command="([^"]+)"[^>]*>/g)){const id=m[0].match(/id="([^"]+)"/)?.[1];const e=id?ids[id]:new E('button');e.dataset.command=m[1];commands.push(e);}
+const requests=[];let playing=false;
+const context={document:{getElementById:id=>ids[id],createElement:n=>new E(n),querySelectorAll:s=>s==='[data-tab]'?tabs:s==='[data-command]'?commands:plays,hidden:false},
+ window:{},Option:function(text,value){this.textContent=text;this.value=value;},setInterval(){},requestAction(ident,raw){assert.equal(ident,'Music');requests.push(JSON.parse(raw));},
+ console,Math,Date};
+vm.runInNewContext(script,context);
+function next(){const m=requests.shift();assert(m,'expected UI request');let data;
+ if(m.op==='snapshot') data={ok:true,devices:[{id:11,name:'Wohnzimmer'},{id:12,name:'Küche'}],defaultEcho:11,enabled:true,volume:35,waiting:false,state:playing?{status:'playing',track:{id:'s',title:'Eigener Testtitel',artist:'Testkünstler',duration:200},queue:[{title:'Eigener Testtitel'},{title:'Zweiter Titel'}],total:2,position:0}:{status:'idle',queue:[]}};
+ else if(m.op==='browse')data={ok:true,rows:m.kind==='artist'?[{id:'a',kind:'artist',title:'Testkünstler'}]:[{id:'alb',kind:'album',title:'Testalbum'}],more:false};
+ else if(m.op==='command'){playing=true;data={ok:true,message:'Echo-Befehl angenommen.'};}
+ else data={ok:true};
+ context.window.handleMessage(JSON.stringify({seq:m.seq,client:m.client,op:m.op,data}));return m;
+}
+function drain(){let i=0;while(requests.length){if(++i>30)throw Error('message cycle');next();}}
+drain();
+assert.equal(ids.echo.value,'11');
+assert.equal(ids.rows.children[0].children[1].children[0].textContent,'Testkünstler');
+ids.rows.children[0].children[2].click();drain();
+assert.equal(ids.heading.textContent,'Testkünstler');assert.equal(ids.playAll.hidden,false);
+ids.playAll.click();let sent=next();assert.equal(sent.op,'command');assert.equal(sent.echo,11);assert.equal(sent.kind,'artist');assert.equal(sent.id,'a');drain();
+assert.equal(ids.state.textContent,'Wiedergabe bestätigt');assert.equal(ids.title.textContent,'Eigener Testtitel');
+ids.pause.click();sent=next();assert.equal(sent.command,'pause');drain();
+assert.equal(ids.volume.value,35);
+console.log('OK: tile JavaScript mocked navigation, artist selection, targeted playback, pause, volume status');

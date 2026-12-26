@@ -1,0 +1,12 @@
+{
+  "elements": [
+    {"type":"SelectInstance","name":"HaussteuerungID","caption":"Vorhandene Haussteuerung","moduleID":"{F528D4D0-5729-4315-AE88-9BBABDBD0392}"},
+    {"type":"Label","caption":"Die Musik-Visu verwendet die vorhandenen Navidrome-Einstellungen. Ziehe diese Instanz in die gewünschte Kachelvisualisierung und vergrößere die Kachel oder öffne sie im Vollbild."},
+    {"type":"Label","caption":"Nur Einzelgeräte auswählen. Automatische Titelübergänge und bestätigter Wiedergabestatus setzen AudioPlayer-Ereignisse des vorhandenen Patami-Gateways voraus."}
+  ],
+  "actions": [],
+  "status": [
+    {"code":102,"icon":"active","caption":"Aktiv"},
+    {"code":104,"icon":"inactive","caption":"Inaktiv: Haussteuerung auswählen oder Symcon ab 7.1 verwenden"}
+  ]
+}

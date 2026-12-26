@@ -1,0 +1,294 @@
+<?php
+declare(strict_types=1);
+
+/** Bounded, read-only catalogue + per Echo playback state. No credentials or signed URLs in state. */
+final class IAHMusicCatalogue
+{
+    public const MAX_TRACKS = 200;
+
+    public static function clean($value): string
+    {
+        if (!is_string($value)) return '';
+        $value = trim(preg_replace('/[\x00-\x1f\x7f<>]/u', '', $value) ?? '');
+        return preg_match('/^.{0,150}/us', $value, $m) ? $m[0] : '';
+    }
+
+    private static function normal($value): string
+    {
+        $s = self::clean($value);
+        return function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower(strtr($s, ['Ä'=>'ä','Ö'=>'ö','Ü'=>'ü']));
+    }
+
+    public static function rows($items, string $kind): array
+    {
+        if (!is_array($items)) return [];
+        if (isset($items['id'])) $items = [$items];
+        $rows = [];
+        foreach ($items as $r) {
+            if (!is_array($r) || !is_string($r['id'] ?? null) || !IAHNavidrome::validId($r['id'])) continue;
+            $name = self::clean($r['title'] ?? $r['name'] ?? '');
+            if ($name === '' || ($kind === 'song' && ($r['isDir'] ?? false) === true)) continue;
+            $rows[] = ['id'=>$r['id'], 'kind'=>$kind, 'title'=>$name,
+                'artist'=>self::clean($r['artist'] ?? ''), 'album'=>self::clean($r['album'] ?? ''),
+                'artistId'=>IAHNavidrome::validId((string)($r['artistId'] ?? '')) ? $r['artistId'] : '',
+                'coverId'=>IAHNavidrome::validId((string)($r['coverArt']??$r['coverId']??'')) ? (string)($r['coverArt']??$r['coverId']) : '',
+                'duration'=>max(0, min(12*60*60, (int)($r['duration'] ?? 0)))];
+            if (count($rows) >= 5000) break;
+        }
+        return $rows;
+    }
+
+    public static function browse(callable $call, string $kind, string $query = '', string $id = '', int $offset = 0): array
+    {
+        $offset = max(0, min(5000, $offset)); $size = 50;
+        $query = self::clean($query);
+        if (!in_array($kind, ['artist','album','song','playlist','artistAlbums','albumSongs','playlistSongs'], true)) return [];
+        if ($id !== '' && !IAHNavidrome::validId($id)) return [];
+        $paged = false;
+        switch ($kind) {
+            case 'artistAlbums':
+                $items = $id !== '' ? self::rows($call('getArtist',['id'=>$id])['artist']['album'] ?? [], 'album') : []; break;
+            case 'albumSongs':
+                $items = $id !== '' ? self::rows($call('getAlbum',['id'=>$id])['album']['song'] ?? [], 'song') : []; break;
+            case 'playlistSongs':
+                $items = $id !== '' ? self::rows($call('getPlaylist',['id'=>$id])['playlist']['entry'] ?? [], 'song') : []; break;
+            case 'playlist':
+                $items = self::rows($call('getPlaylists',[])['playlists']['playlist'] ?? [], 'playlist'); break;
+            case 'artist':
+                if ($query === '') {
+                    $items = [];
+                    foreach (($call('getArtists',[])['artists']['index'] ?? []) as $group) {
+                        if (is_array($group)) $items = array_merge($items, self::rows($group['artist'] ?? [], 'artist'));
+                        if (count($items) >= 5000) break;
+                    }
+                    break;
+                }
+                // fall through to scoped search
+            default:
+                if ($kind === 'album' && $query === '') {
+                    $items = self::rows($call('getAlbumList2',['type'=>'alphabeticalByName','size'=>$size+1,'offset'=>$offset])['albumList2']['album'] ?? [], 'album');
+                } else {
+                    $params = ['query'=>$query, 'artistCount'=>0, 'albumCount'=>0, 'songCount'=>0];
+                    $params[$kind.'Count']=$size+1; $params[$kind.'Offset']=$offset;
+                    $items = self::rows($call('search3',$params)['searchResult3'][$kind] ?? [], $kind);
+                }
+                $paged = true;
+        }
+        if (!$paged && $query !== '' && $kind === 'playlist') {
+            $items = array_values(array_filter($items, static fn($r)=>str_contains(self::normal($r['title']),self::normal($query))));
+        }
+        if (!$paged) $items = array_slice($items, $offset, $size+1);
+        return ['rows'=>array_slice($items, 0, $size), 'more'=>count($items)>$size];
+    }
+
+    public static function byId(callable $call, string $kind, string $id): array
+    {
+        if ($kind === 'random') return array_slice(self::rows($call('getRandomSongs',['size'=>100])['randomSongs']['song'] ?? [],'song'),0,self::MAX_TRACKS);
+        if (!IAHNavidrome::validId($id)) return [];
+        switch ($kind) {
+            case 'song':
+                $r = self::rows($call('getSong',['id'=>$id])['song'] ?? [],'song');
+                return isset($r[0]) && $r[0]['id'] === $id ? [$r[0]] : [];
+            case 'album': $r = self::rows($call('getAlbum',['id'=>$id])['album']['song'] ?? [],'song'); break;
+            case 'playlist': $r = self::rows($call('getPlaylist',['id'=>$id])['playlist']['entry'] ?? [],'song'); break;
+            case 'artist':
+                $a = $call('getArtist',['id'=>$id])['artist'] ?? [];
+                $name = self::clean($a['name'] ?? '');
+                if ($name === '' || ($a['id'] ?? '') !== $id) return [];
+                $r = self::rows($call('search3',['query'=>$name,'artistCount'=>0,'albumCount'=>0,'songCount'=>self::MAX_TRACKS])['searchResult3']['song'] ?? [],'song');
+                $r = array_values(array_filter($r, static fn($s)=>$s['artistId'] === $id || ($s['artistId'] === '' && self::normal($s['artist']) === self::normal($name))));
+                break;
+            default: return [];
+        }
+        return array_slice($r, 0, self::MAX_TRACKS);
+    }
+
+    public static function byVoice(callable $call, string $phrase): array
+    {
+        $q = self::normal($phrase);
+        if ($q === '' || str_contains($q,'://')) return [];
+        if (in_array($q,['zufall','zufällig','zufällige musik','zufallsmusik','random'],true)) return self::byId($call,'random','');
+        $kind = '';
+        if (preg_match('/^(?:meine?\s+)?(?:playlist|wiedergabeliste)\s+(.+)$/u',$q,$m)
+            || preg_match('/^(?:meine?\s+)?(.+?)[\s-]+(?:playlist|wiedergabeliste)$/u',$q,$m)) {
+            $kind='playlist'; $q=$m[1];
+        } elseif (preg_match('/^(?:musik von|von|künstler)\s+(.+)$/u',$q,$m)) { $kind='artist'; $q=$m[1]; }
+        elseif (preg_match('/^album\s+(.+)$/u',$q,$m)) { $kind='album'; $q=$m[1]; }
+        elseif (preg_match('/^titel\s+(.+)$/u',$q,$m)) { $kind='song'; $q=$m[1]; }
+        if ($kind === 'playlist') {
+            $rows = self::rows($call('getPlaylists',[])['playlists']['playlist'] ?? [],'playlist');
+            $m = array_values(array_filter($rows,static fn($r)=>self::normal($r['title']) === $q));
+            return count($m)===1 ? self::byId($call,'playlist',$m[0]['id']) : [];
+        }
+        $r = $call('search3',['query'=>$q,'artistCount'=>25,'albumCount'=>25,'songCount'=>50])['searchResult3'] ?? [];
+        // Exact names first. Ambiguous names must be selected by ID in the visualisation.
+        foreach ($kind !== '' ? [$kind] : ['song','artist','album'] as $k) {
+            $rows = self::rows($r[$k] ?? [],$k);
+            $m = array_values(array_filter($rows,static fn($row)=>self::normal($row['title']) === $q));
+            if (count($m)>1) return [];
+            if (count($m)===1) return $k==='song' ? [$m[0]] : self::byId($call,$k,$m[0]['id']);
+        }
+        return [];
+    }
+}
+
+/** Merge only absent intents into the user's existing Alexa language model. */
+final class IAHMusicModel
+{
+    public static function merge(string $raw, array $add): array
+    {
+        if (strlen($raw)>1024*1024) throw new RuntimeException('model_size');
+        $model=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+        $intents=$model['interactionModel']['languageModel']['intents']??null;
+        if (!is_array($intents) || !array_is_list($intents)) throw new RuntimeException('model_intents');
+        $names=[];
+        foreach ($intents as $i) {
+            if (!is_string($i['name']??null) || isset($names[strtolower($i['name'])])) throw new RuntimeException('model_names');
+            $names[strtolower($i['name'])]=true;
+        }
+        if (!isset($names['gethaus'])) throw new RuntimeException('model_gethaus');
+        $added=[];
+        foreach ($add as $i) {
+            $name=$i['name'];
+            if (isset($names[strtolower($name)])) continue;
+            $intents[]=$i; $names[strtolower($name)]=true; $added[]=$name;
+        }
+        $model['interactionModel']['languageModel']['intents']=$intents;
+        return ['model'=>$model,'added'=>$added];
+    }
+}
+
+final class IAHMusicQueue
+{
+    public const CONTROLS = [
+        'AMAZON.PauseIntent'=>'pause','AMAZON.ResumeIntent'=>'resume','AMAZON.NextIntent'=>'next',
+        'AMAZON.PreviousIntent'=>'previous','AMAZON.StopIntent'=>'stop','AMAZON.CancelIntent'=>'stop',
+        'AMAZON.ShuffleOnIntent'=>'shuffle_on','AMAZON.ShuffleOffIntent'=>'shuffle_off',
+        'AMAZON.StartOverIntent'=>'restart','AMAZON.RepeatIntent'=>'restart',
+        'AMAZON.LoopOnIntent'=>'loop_on','AMAZON.LoopOffIntent'=>'loop_off',
+    ];
+    public static function owned(string $token): bool { return preg_match('/^iah-audio-[a-f0-9]{32}$/D',$token) === 1; }
+    private static function token(): string { return 'iah-audio-'.bin2hex(random_bytes(16)); }
+    public static function deviceKey(string $id): string { return $id === '' || strlen($id)>2048 ? '' : hash('sha256',$id); }
+    public static function start(array $tracks, int $echo = 0): array
+    {
+        $tracks = array_slice(IAHMusicCatalogue::rows($tracks,'song'),0,IAHMusicCatalogue::MAX_TRACKS);
+        return ['tracks'=>$tracks,'order'=>$tracks ? range(0,count($tracks)-1) : [],'pos'=>0,
+            'token'=>'','nextToken'=>'','nextPos'=>-1,'offset'=>0,'status'=>'ready','shuffle'=>false,
+            'loop'=>false,'echo'=>$echo,'updated'=>time()];
+    }
+    public static function result(string $code, string $speech = '', ?array $directive = null): array
+    {
+        $r = ['handled'=>true,'code'=>$code,'speech'=>$speech];
+        if ($directive !== null) $r['directive']=$directive;
+        return $r;
+    }
+    public static function track(array $s, ?int $pos = null): ?array
+    {
+        $i = $s['order'][$pos ?? ($s['pos'] ?? 0)] ?? null;
+        return is_int($i) ? ($s['tracks'][$i] ?? null) : null;
+    }
+    private static function next(array $s): ?int
+    {
+        $p = (int)$s['pos']+1;
+        return isset($s['order'][$p]) ? $p : (!empty($s['loop']) && !empty($s['order']) ? 0 : null);
+    }
+    public static function play(array &$s, array $props, int $pos, int $offset=0, bool $enqueue=false): array
+    {
+        $t = self::track($s,$pos);
+        $url = $t ? IAHNavidrome::streamUrl($props,$t['id']) : null;
+        if ($url === null) return self::result('queue_no_track','Kein Titel verfügbar.');
+        $token = self::token();
+        $stream = ['token'=>$token,'url'=>$url,'offsetInMilliseconds'=>max(0,$offset)];
+        if ($enqueue) {
+            $stream['expectedPreviousToken']=$s['token'];
+            $s['nextToken']=$token; $s['nextPos']=$pos;
+        } else {
+            $s['pos']=$pos; $s['token']=$token; $s['offset']=$offset;
+            $s['nextToken']=''; $s['nextPos']=-1; $s['status']='sent';
+        }
+        $s['updated']=time();
+        return self::result($enqueue ? 'queue_enqueued' : 'nav_play_sent', $enqueue ? '' : 'Ich starte '.$t['title'].'.',
+            ['type'=>'AudioPlayer.Play','playBehavior'=>$enqueue?'ENQUEUE':'REPLACE_ALL',
+             'audioItem'=>['stream'=>$stream,'metadata'=>['title'=>$t['title'],'subtitle'=>$t['artist']?:'Hausmusik']]]);
+    }
+    public static function control(array &$s,array $props,string $command): array
+    {
+        if (empty($s['tracks'])) return self::result('queue_empty','Keine Hausmusik-Wiedergabe vorhanden.');
+        $s['updated']=time();
+        $pos=(int)$s['pos'];
+        switch ($command) {
+            case 'pause': case 'stop':
+                $s['status']=$command==='pause'?'pausing':'stopped';
+                if ($command==='stop') $s['offset']=0;
+                $s['nextToken']=''; $s['nextPos']=-1;
+                return self::result('queue_'.$command,$command==='pause'?'Pausiert.':'Gestoppt.',['type'=>'AudioPlayer.Stop']);
+            case 'resume': return self::play($s,$props,$pos,(int)$s['offset']);
+            case 'restart': return self::play($s,$props,$pos);
+            case 'previous': return self::play($s,$props,max(0,$pos-1));
+            case 'next':
+                $n=self::next($s);
+                return $n===null ? self::result('queue_end','Das war der letzte Titel.') : self::play($s,$props,$n);
+            case 'loop_on': case 'loop_off':
+                $s['loop']=$command==='loop_on'; return self::result('queue_'.$command,$s['loop']?'Wiederholung ein.':'Wiederholung aus.');
+            case 'shuffle_on': case 'shuffle_off':
+                // Do not change the already enqueued track; reorder only the rest.
+                $s['shuffle']=$command==='shuffle_on';
+                $cut=$pos+1;
+                if ($s['nextToken']!=='' && $s['nextPos']===$cut) ++$cut;
+                $prefix=array_slice($s['order'],0,$cut); $rest=array_slice($s['order'],$cut);
+                if ($s['shuffle']) shuffle($rest); else sort($rest,SORT_NUMERIC);
+                $s['order']=array_merge($prefix,$rest);
+                return self::result('queue_'.$command,$s['shuffle']?'Zufallswiedergabe ein.':'Zufallswiedergabe aus.');
+        }
+        return self::result('queue_unsupported','Dieser Musikbefehl wird nicht unterstützt.');
+    }
+    public static function event(array &$s,array $props,string $type,string $token,int $offset): array
+    {
+        if (!self::owned($token)) return self::result('queue_ignored');
+        $current=($s['token']??'')===$token;
+        $next=($s['nextToken']??'')===$token;
+        if (!$current && !$next) return self::result('queue_stale');
+        if ($type==='AudioPlayer.PlaybackStarted' && ($current||$next)) {
+            if (in_array($s['status'],['stopped','pausing','paused'],true)) return self::result('queue_stale');
+            if ($next) {
+                $s['pos']=$s['nextPos']; $s['token']=$token; $s['nextToken']=''; $s['nextPos']=-1;
+            }
+            $s['status']='playing'; $s['offset']=max(0,$offset); $s['updated']=time();
+            return self::result('queue_playing');
+        }
+        if ($next && $type==='AudioPlayer.PlaybackFailed') {
+            $s['nextToken']=''; $s['nextPos']=-1;
+            if ($s['status']==='transition') $s['status']='failed';
+            $s['updated']=time(); return self::result('queue_next_failed');
+        }
+        if (!$current) return self::result('queue_stale');
+        if ($type==='AudioPlayer.PlaybackStopped') {
+            if ($s['status']!=='stopped') { $s['status']='paused'; $s['offset']=max(0,$offset); }
+            $s['nextToken']=''; $s['nextPos']=-1; $s['updated']=time(); return self::result('queue_stopped');
+        }
+        if (in_array($s['status'],['stopped','paused','pausing','failed','finished'],true)) return self::result('queue_stale');
+        if ($type==='AudioPlayer.PlaybackFailed') {
+            $s['status']='failed'; $s['nextToken']=''; $s['nextPos']=-1; $s['updated']=time(); return self::result('queue_failed');
+        }
+        if ($type==='AudioPlayer.PlaybackNearlyFinished') {
+            $n=self::next($s);
+            if ($n===null || $s['nextToken']!=='') return self::result('queue_no_enqueue');
+            return self::play($s,$props,$n,0,true);
+        }
+        if ($type==='AudioPlayer.PlaybackFinished') {
+            if ($s['nextToken']!=='') { $s['status']='transition'; $s['updated']=time(); return self::result('queue_transition'); }
+            $n=self::next($s);
+            if ($n!==null) return self::play($s,$props,$n);
+            $s['status']='finished'; $s['offset']=0; $s['updated']=time(); return self::result('queue_finished');
+        }
+        return self::result('queue_ignored');
+    }
+
+    public static function publicState(array $s): array
+    {
+        return ['status'=>$s['status']??'idle','track'=>self::track($s),'position'=>(int)($s['pos']??0),
+            'total'=>count($s['order']??[]),'queue'=>array_values(array_filter(array_map(static fn($i)=>$s['tracks'][$i]??null,$s['order']??[]))),
+            'offset'=>(int)($s['offset']??0),'updated'=>(int)($s['updated']??0),'shuffle'=>(bool)($s['shuffle']??false),'loop'=>(bool)($s['loop']??false)];
+    }
+}

@@ -8,7 +8,10 @@ trait IAHAlexaIntentSyncTrait
     private const PATAMI_WEBHOOK = '{F416D335-7D66-4B91-97AA-02C7F4E3D343}';
     // Patami derives the property name from the concrete Custom\ScriptIntent class.
     private const PATAMI_SCRIPT = 'Patami_IPS_Services_Alexa_Skills_Custom_Intents_Custom_ScriptIntent_ScriptID';
-    private const ACTION_BUILTINS = ['AMAZON.HelpIntent', 'AMAZON.FallbackIntent', 'AMAZON.CancelIntent', 'AMAZON.StopIntent'];
+    private const ACTION_BUILTINS = ['AMAZON.HelpIntent', 'AMAZON.FallbackIntent', 'AMAZON.CancelIntent', 'AMAZON.StopIntent',
+        'AMAZON.PauseIntent', 'AMAZON.ResumeIntent', 'AMAZON.NextIntent', 'AMAZON.PreviousIntent',
+        'AMAZON.ShuffleOnIntent', 'AMAZON.ShuffleOffIntent', 'AMAZON.LoopOnIntent', 'AMAZON.LoopOffIntent',
+        'AMAZON.StartOverIntent', 'AMAZON.RepeatIntent'];
 
     private function buildAlexaIntentSyncForm(): array
     {
@@ -37,6 +40,7 @@ trait IAHAlexaIntentSyncTrait
             ['type'=>'CheckBox', 'name'=>'AlexaIntentSyncRetarget',
                 'caption'=>'Auch vorhandene Skript-Intents auf das gemeinsame Action-Skript umstellen', 'value'=>false],
             ['type'=>'RowLayout', 'items'=>[
+                ['type'=>'Button', 'caption'=>'Musik-Intents im JSON ergänzen', 'onClick'=>'IAH_PrepareHausmusikModel($id, (string)$AlexaIntentSyncJson);'],
                 ['type'=>'Button', 'caption'=>'Vorschau prüfen', 'onClick'=>'IAH_PreviewAlexaIntentSync($id, '.$args.');'],
                 ['type'=>'Button', 'caption'=>'Alexa-Intents synchronisieren',
                     'confirm'=>'Die Änderungen aus der aktuellen Vorschau in IP-Symcon übernehmen?',

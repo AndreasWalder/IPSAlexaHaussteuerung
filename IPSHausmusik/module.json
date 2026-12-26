@@ -1,0 +1,12 @@
+{
+  "id": "{EF5CC847-2851-409C-ACB1-BADBDA672C00}",
+  "name": "IPSHausmusik",
+  "type": 3,
+  "vendor": "Andreas Walder",
+  "aliases": ["Hausmusik"],
+  "parentRequirements": [],
+  "childRequirements": [],
+  "implemented": [],
+  "prefix": "IAHMUSIC",
+  "url": "https://github.com/AndreasWalder/IPSAlexaHaussteuerung"
+}

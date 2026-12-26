@@ -1547,7 +1547,7 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_OWN_AUDIO_V1_BEGIN
-        // IAH_OWN_AUDIO_ECHO_TEST_V4
+        // IAH_OWN_AUDIO_QUEUE_V5
         // Explicit dedicated intents, plus an opt-in exact test phrase in
         // the existing HausBefehlIntent or GetHaus action slot. No generic "Test".
         $iahAudioEvent = (array)(((array)$rawData)['request'] ?? []);
@@ -1575,30 +1575,37 @@ function Execute($request = null)
                     'hausmusik test', 'hausmusiktest', 'haus musik test', 'haus musiktest',
                     'house musiktest', 'house musik test', 'housemusiktest', 'housemusik test'], true)) {
                     $iahAudioIntent = 'HausmusikTestIntent';
+                } elseif (($propsEarly['OwnAudioQueueEnabled'] ?? true) === true
+                    && in_array($iahEchoTestText, ['musikstart','musik start','musicstart','music start'], true)) {
+                    $iahAudioIntent = 'HausmusikUiIntent';
                 }
             }
         }
-        if ((($propsEarly['OwnAudioEnabled'] ?? false) === true
-                || str_starts_with((string)($iahAudioEvent['token'] ?? ''), 'iah-audio-'))
-            && (str_starts_with($iahAudioType, 'AudioPlayer.')
-                || str_starts_with($iahAudioType, 'PlaybackController.'))) {
-            if (($propsEarly['OwnAudioEnabled'] ?? false) === true
-                && in_array($iahAudioType, ['AudioPlayer.PlaybackStarted', 'AudioPlayer.PlaybackFinished',
-                    'AudioPlayer.PlaybackStopped', 'AudioPlayer.PlaybackFailed', 'AudioPlayer.PlaybackNearlyFinished'], true)
-                && str_starts_with((string)($iahAudioEvent['token'] ?? ''), 'iah-audio-')) {
-                // No token, URL, Amazon IDs or error payload in logs.
-                $logEarly('info', 'Hausmusik.event ' . $iahAudioType);
-            }
-            // AudioPlayer requests cannot contain speech. Patami event delivery
-            // and its empty-response handling must be verified on the live gateway.
-            return null;
-        }
-        if ($iahAudioType === 'IntentRequest'
-            && in_array($iahAudioIntent, ['HausmusikTestIntent', 'HausmusikPlayIntent', 'HausmusikStopIntent'], true)) {
-            if (($propsEarly['OwnAudioEnabled'] ?? false) !== true) {
-                return TellResponse::CreatePlainText('Hausmusik ist deaktiviert.');
-            }
+        $iahAudioContext=(array)(((array)$rawData)['context']??[]);
+        $iahAudioSystem=(array)($iahAudioContext['System']??[]);
+        $iahAudioDevice=(array)($iahAudioSystem['device']??[]);
+        $iahAudioDeviceId=(string)($iahAudioDevice['deviceId']??'');
+        $iahAudioKey=$iahAudioDeviceId!=='' && strlen($iahAudioDeviceId)<=2048 ? hash('sha256',$iahAudioDeviceId) : '';
+        $iahAudioPlayer=(array)($iahAudioContext['AudioPlayer']??[]);
+        $iahAudioToken=(string)($iahAudioEvent['token']??$iahAudioPlayer['token']??'');
+        $iahAudioOffset=max(0,(int)($iahAudioEvent['offsetInMilliseconds']??$iahAudioPlayer['offsetInMilliseconds']??0));
+        $iahAudioCallback=str_starts_with($iahAudioType,'AudioPlayer.') || str_starts_with($iahAudioType,'PlaybackController.');
+        $iahAudioExplicit=in_array($iahAudioIntent,['HausmusikTestIntent','HausmusikPlayIntent','HausmusikStopIntent','HausmusikUiIntent'],true);
+        $iahAudioControl=in_array($iahAudioIntent,['AMAZON.PauseIntent','AMAZON.ResumeIntent','AMAZON.NextIntent',
+            'AMAZON.PreviousIntent','AMAZON.StopIntent','AMAZON.CancelIntent','AMAZON.ShuffleOnIntent','AMAZON.ShuffleOffIntent',
+            'AMAZON.StartOverIntent','AMAZON.RepeatIntent','AMAZON.LoopOnIntent','AMAZON.LoopOffIntent'],true)
+            && (str_starts_with($iahAudioToken,'iah-audio-') || $iahAudioIntent==='AMAZON.ResumeIntent');
+        $iahAudioSession=(array)(((array)$rawData)['session']??[]);
+        if (in_array($iahAudioIntent,['AMAZON.StopIntent','AMAZON.CancelIntent'],true)
+            && ($iahAudioSession['new']??null)===false) $iahAudioControl=false;
+        if ($iahAudioCallback && !str_starts_with($iahAudioToken,'iah-audio-')) return null;
+        if ($iahAudioCallback || ($iahAudioType==='IntentRequest' && ($iahAudioExplicit || $iahAudioControl))) {
+            if (($propsEarly['OwnAudioEnabled']??false)!==true) {
+                if ($iahAudioCallback) return null;
+                if ($iahAudioExplicit) return TellResponse::CreatePlainText('Hausmusik ist deaktiviert.');
+            } else {
             $iahAudioStage = 'instance_check';
+            $iahAudioResult=[];
             $iahAudioFailure = 'instance_unverified';
             try {
                 // Patami may call Execute from another script, with no local $_IPS SELF.
@@ -1638,25 +1645,59 @@ function Execute($request = null)
                 $iahAudioSlots = (array)(((array)($iahAudioEvent['intent'] ?? []))['slots'] ?? []);
                 $iahAudioSlot = (array)($iahAudioSlots['stream'] ?? []);
                 $iahAudioAlias = $iahAudioSlot['value'] ?? ((array)($iahAudioSlot['slotValue'] ?? []))['value'] ?? '';
-                $iahAudioResult = IAHOwnAudio::decide($propsEarly, $iahAudioIntent,
-                    is_string($iahAudioAlias) ? $iahAudioAlias : '');
-                $logEarly('info', 'Hausmusik.diagnostic lookup=' . $iahAudioResult['code']);
-                $iahAudioStage = 'response_create';
-                $iahAudioFailure = 'response_error';
-                $iahAudioResponse = TellResponse::CreatePlainText($iahAudioResult['speech']);
-                if (isset($iahAudioResult['directive'])) {
-                    $iahAudioStage = 'directive_add';
-                    $iahAudioFailure = 'directive_error';
-                    $iahAudioResponse->AddDirective($iahAudioResult['directive']);
+                if (!is_string($iahAudioAlias)) $iahAudioAlias='';
+                // Keep the proven Musikprobe path independent of queue/gateway changes.
+                $iahAudioQueueActive=($propsEarly['OwnAudioQueueEnabled']??true)===true && function_exists('IAH_HausmusikDispatch');
+                if ($iahAudioIntent==='HausmusikTestIntent' && !$iahAudioCallback) {
+                    $iahAudioResult=IAHOwnAudio::decide($propsEarly,$iahAudioIntent,$iahAudioAlias)+['handled'=>true];
+                } elseif ($iahAudioQueueActive) {
+                    $iahAudioResult=json_decode(IAH_HausmusikDispatch($instanceId,$iahAudioKey,$iahAudioType,$iahAudioIntent,
+                        $iahAudioAlias,$iahAudioToken,$iahAudioOffset),true);
+                    if (!is_array($iahAudioResult)) throw new RuntimeException('queue_response');
+                } elseif ($iahAudioExplicit && $iahAudioIntent!=='HausmusikUiIntent') {
+                    $iahAudioResult=IAHOwnAudio::decide($propsEarly,$iahAudioIntent,$iahAudioAlias)+['handled'=>true];
+                } else {
+                    $iahAudioResult=['handled'=>false,'code'=>'queue_unavailable','speech'=>''];
                 }
-                $logEarly('info', 'Hausmusik.directive ' . $iahAudioResult['code']);
-                return $iahAudioResponse;
+                if ($iahAudioCallback) {
+                    $logEarly('info','Hausmusik.event '.$iahAudioType);
+                    $logEarly('info','Hausmusik.diagnostic event='.($iahAudioResult['code']??'queue_unknown'));
+                }
+                if (!empty($iahAudioResult['handled'])) {
+                    $logEarly('info', 'Hausmusik.diagnostic lookup=' . $iahAudioResult['code']);
+                    if ($iahAudioCallback && !isset($iahAudioResult['directive'])) return null;
+                    $iahAudioStage = 'response_create';
+                    $iahAudioFailure = 'response_error';
+                    $iahAudioResponse = TellResponse::CreatePlainText($iahAudioCallback?'':(string)$iahAudioResult['speech']);
+                    if (isset($iahAudioResult['directive'])) {
+                        $iahAudioStage = 'directive_add';
+                        $iahAudioFailure = 'directive_error';
+                        $iahAudioResponse->AddDirective($iahAudioResult['directive']);
+                    }
+                    if ($iahAudioCallback) {
+                        $iahAudioStage='event_response';
+                        $iahAudioFailure='event_response_unsupported';
+                        $iahAudioResponse=IAHOwnAudio::silentEventResponse($iahAudioResponse,$iahAudioResult['directive']);
+                        if ($iahAudioResponse===null) throw new RuntimeException('event_response_unsupported');
+                    }
+                    $logEarly('info', 'Hausmusik.directive ' . $iahAudioResult['code']);
+                    return $iahAudioResponse;
+                }
+                if ($iahAudioCallback) return null;
+                if ($iahAudioExplicit) return TellResponse::CreatePlainText('Die Musikwarteschlange ist nicht verfügbar.');
+                // Non-owned standard intents continue through the existing house router.
             } catch (Throwable $iahAudioError) {
-                // Only fixed stage/code and exception class, never messages or signed URLs.
+                $iahRejectedToken=$iahAudioResult['directive']['audioItem']['stream']['token']??'';
+                if (is_string($iahRejectedToken) && $iahRejectedToken!=='' && function_exists('IAH_HausmusikRejectDirective')) {
+                    try { IAH_HausmusikRejectDirective($instanceId,$iahRejectedToken); } catch (Throwable $ignored) {}
+                }
                 $logEarly('warn', 'Hausmusik.diagnostic failed stage=' . $iahAudioStage
                     . ' code=' . $iahAudioFailure . ' errorType=' . get_class($iahAudioError));
                 $logEarly('warn', 'Hausmusik.directive sdk_or_helper_error');
-                return TellResponse::CreatePlainText('Hausmusik konnte nicht gestartet werden.');
+                if ($iahAudioCallback) return null;
+                if ($iahAudioExplicit || str_starts_with($iahAudioToken,'iah-audio-'))
+                    return TellResponse::CreatePlainText('Hausmusik konnte nicht gestartet werden.');
+            }
             }
         }
         // IAH_OWN_AUDIO_V1_END

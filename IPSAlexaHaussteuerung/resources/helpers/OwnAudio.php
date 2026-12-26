@@ -32,6 +32,50 @@ if (!class_exists('IAHOwnAudio', false)) {
                 && strlen((string)($p['path'] ?? '')) > 1;
         }
 
+        /** Preserve the Patami SDK object; audio callbacks must not contain speech or session fields. */
+        public static function silentEventResponse(object $answer, array $directive): ?object
+        {
+            $body = static function(array $v): array {
+                return is_array($v['response'] ?? null) ? $v['response'] : $v;
+            };
+            $valid = static function() use ($answer,$directive,$body): bool {
+                $v = json_decode(json_encode($answer, JSON_THROW_ON_ERROR), true, 64, JSON_THROW_ON_ERROR);
+                if (!is_array($v)) return false;
+                $r=$body($v);
+                if (($r['directives']??null)!==[$directive]) return false;
+                foreach (['outputSpeech','reprompt','card','shouldEndSession','sessionAttributes'] as $field)
+                    if (array_key_exists($field,$r) || array_key_exists($field,$v)) return false;
+                return true;
+            };
+            try {
+                if ($valid()) return $answer;
+                $ref=new ReflectionObject($answer);
+                do {
+                    foreach ($ref->getProperties() as $property) {
+                        if ($property->isStatic() || $property->isReadOnly() || !$property->isInitialized($answer)) continue;
+                        $property->setAccessible(true);
+                        $value=$property->getValue($answer);
+                        if (!is_array($value)) continue;
+                        $next=$value;
+                        if (is_array($next['response']??null)) $r=&$next['response']; else $r=&$next;
+                        if (($r['directives']??null)!==[$directive]) { unset($r); continue; }
+                        foreach (['outputSpeech','reprompt','card','shouldEndSession','sessionAttributes'] as $f) unset($r[$f],$next[$f]);
+                        unset($r);
+                        $confirmed=false;
+                        try {
+                            $property->setValue($answer,$next);
+                            $confirmed=$valid();
+                            if ($confirmed) return $answer;
+                        } finally {
+                            if (!$confirmed) $property->setValue($answer,$value);
+                        }
+                    }
+                    $ref=$ref->getParentClass();
+                } while($ref!==false);
+            } catch(Throwable $ignored) {}
+            return null;
+        }
+
         /** @return array{code:string,speech:string,directive?:array} */
         public static function decide(array $props, string $intent, string $alias, ?callable $transport = null): array
         {
@@ -92,7 +136,7 @@ if (!class_exists('IAHOwnAudio', false)) {
 if (!class_exists('IAHNavidrome', false)) {
     final class IAHNavidrome
     {
-        private const METHODS = ['ping', 'search3', 'getRandomSongs', 'getPlaylists', 'getPlaylist'];
+        private const METHODS = ['ping', 'search3', 'getRandomSongs', 'getPlaylists', 'getPlaylist', 'getArtists', 'getArtist', 'getAlbum', 'getAlbumList2', 'getSong'];
         public const STREAM_TTL = 30 * 60;
 
         public static function localServer(string $raw): ?string
@@ -164,6 +208,43 @@ if (!class_exists('IAHNavidrome', false)) {
             if (!is_array($result)) throw new RuntimeException('nav_response');
             if (($result['status'] ?? '') !== 'ok') throw new RuntimeException('nav_auth_or_api');
             return $result;
+        }
+
+        /** Small raster cover, requested only from the user's configured private NAS. */
+        public static function cover(array $props, string $id): ?array
+        {
+            if (!self::validId($id) || !function_exists('curl_init')) return null;
+            $base=self::localServer((string)($props['OwnAudioNavServer']??''));
+            $user=(string)($props['OwnAudioNavUser']??''); $pass=(string)($props['OwnAudioNavPassword']??'');
+            if ($base===null || $user==='' || $pass==='') return null;
+            $salt=bin2hex(random_bytes(16));
+            $query=http_build_query(['u'=>$user,'t'=>md5($pass.$salt),'s'=>$salt,'v'=>'1.16.1','c'=>'IAHHausmusik',
+                'id'=>$id,'size'=>180],'','&',PHP_QUERY_RFC3986);
+            $h=curl_init($base.'/rest/getCoverArt.view?'.$query);
+            if ($h===false) return null;
+            $body='';
+            try {
+                $options=[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROXY=>'',CURLOPT_CONNECTTIMEOUT_MS=>1000,
+                    CURLOPT_TIMEOUT_MS=>1800,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
+                    CURLOPT_WRITEFUNCTION=>static function($h,string $chunk) use(&$body): int {
+                        if (strlen($body)+strlen($chunk)>192*1024) return 0;
+                        $body.=$chunk; return strlen($chunk);
+                    }];
+                if (defined('CURLOPT_PROTOCOLS_STR')) $options[constant('CURLOPT_PROTOCOLS_STR')]='HTTP,HTTPS';
+                else $options[CURLOPT_PROTOCOLS]=CURLPROTO_HTTP|CURLPROTO_HTTPS;
+                if (!curl_setopt_array($h,$options) || curl_exec($h)!==true || curl_getinfo($h,CURLINFO_RESPONSE_CODE)!==200) return null;
+            } finally {curl_close($h);}
+            return self::rasterCover($body);
+        }
+
+        public static function rasterCover(string $body): ?array
+        {
+            if (strlen($body)<16 || strlen($body)>192*1024 || !function_exists('getimagesizefromstring')) return null;
+            $info=@getimagesizefromstring($body);
+            $mime=is_array($info)?(string)($info['mime']??''):'';
+            if (!in_array($mime,['image/png','image/jpeg','image/webp'],true) || $info[0]<1 || $info[1]<1
+                || $info[0]>1024 || $info[1]>1024) return null;
+            return ['mime'=>$mime,'data'=>base64_encode($body)];
         }
 
         private static function normal(string $s): string

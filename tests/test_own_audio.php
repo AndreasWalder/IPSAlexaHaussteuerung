@@ -53,15 +53,18 @@ check(IAHOwnAudio::validUrl('https://' . $host . ':443/test.mp3?sig=private',$ho
 check(IAHOwnAudio::decide(array_replace($props,['OwnAudioAllowedHost'=>'other.example.org']), 'HausmusikTestIntent','')['code']==='invalid_stream', 'host mismatch');
 
  // Integration test: execute actual generated Action branch using minimal Patami/Symcon stand-ins.
-class TellResponse
+class TellResponse implements JsonSerializable
 {
     public array $directives = [];
-    public function __construct(public string $speech) {}
+    protected array $body;
+    public function __construct(public string $speech) {$this->body=['response'=>['outputSpeech'=>['text'=>$speech],'shouldEndSession'=>true,'directives'=>[]]];}
+    public function jsonSerialize(): mixed {return $this->body;}
     public static function CreatePlainText(string $speech): self {return new self($speech);}
     public function AddDirective(array $directive): void
     {
         if (!empty($GLOBALS['rejectDirective'])) throw new RuntimeException('simulated SDK rejection');
         $this->directives[] = $directive;
+        $this->body['response']['directives'][]=$directive;
     }
 }
 class AudioTestRequest
@@ -135,5 +138,32 @@ $rejectDirective = false;
 $props['OwnAudioEnabled']=false;
 check(Execute($test)->directives===[], 'disabled Action');
 check(!str_contains(implode("\n",$logs), $url) && !str_contains(implode("\n",$logs), $answer->directives[0]['audioItem']['stream']['token']), 'no secrets in Action logs');
+
+// Queue route: wrapper only exists after the legacy regression checks above.
+if (!function_exists('IAH_HausmusikDispatch')) {
+    function IAH_HausmusikDispatch(int $instance,string $key,string $type,string $intent,string $alias,string $token,int $offset): string {
+        $GLOBALS['queueCalls'][]=[$instance,$key,$type,$intent,$alias,$token,$offset];
+        return json_encode($GLOBALS['queueResult']);
+    }
+    function IAH_HausmusikRejectDirective(int $instance,string $token): void {$GLOBALS['rejectedTokens'][]=$token;}
+}
+$props['OwnAudioEnabled']=true;
+$props['OwnAudioEchoTestEnabled']=true;
+$props['OwnAudioQueueEnabled']=true;
+$queueResult=['handled'=>true,'code'=>'nav_play_sent','speech'=>'Musik','directive'=>$answer->directives[0]];
+$device=['System'=>['device'=>['deviceId'=>'fictional-device']]];
+$startUi=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'GetHaus','slots'=>['action'=>['value'=>'musikstart']]]]]);
+check(Execute($startUi)->directives[0]['type']==='AudioPlayer.Play','UI exact trigger through real Action');
+check($queueCalls[0][1]===hash('sha256','fictional-device')&&$queueCalls[0][3]==='HausmusikUiIntent','device hash and UI intent');
+$queueResult=['handled'=>true,'code'=>'queue_enqueued','speech'=>'','directive'=>array_replace($answer->directives[0],['playBehavior'=>'ENQUEUE'])];
+$callback=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'AudioPlayer.PlaybackNearlyFinished','token'=>$answer->directives[0]['audioItem']['stream']['token']]]);
+$eventResponse=Execute($callback);
+check($eventResponse instanceof TellResponse,'event keeps SDK type');
+check(array_keys(json_decode(json_encode($eventResponse),true)['response'])===['directives'],'event response has only directive');
+$rejectDirective=true;
+check(Execute($callback)===null&&!empty($rejectedTokens),'event SDK rejection returns null and rolls back token');
+$rejectDirective=false;
+$before=count($queueCalls);
+check(Execute($test)->directives[0]['type']==='AudioPlayer.Play'&&count($queueCalls)===$before,'legacy Musikprobe remains independent');
 
 echo "OK: $count OwnAudio checks\n";

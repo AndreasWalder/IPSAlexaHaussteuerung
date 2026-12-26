@@ -32,6 +32,7 @@ require_once __DIR__ . '/src/AlexaIntentSyncTrait.php';
 require_once __DIR__ . '/src/SystemNavigationMigration.php';
 require_once __DIR__ . '/src/KICostTrait.php';
 require_once __DIR__ . '/src/EchoRemoteTrait.php';
+require_once __DIR__ . '/src/MusicTrait.php';
 require_once __DIR__ . '/src/WeatherForecastTrait.php';
 require_once __DIR__ . '/src/HomeConnectTrait.php';
 require_once __DIR__ . '/src/AnnouncementTrait.php';
@@ -60,6 +61,7 @@ class IPSAlexaHaussteuerung extends IPSModule
     use IAHVisualNavigationEditorTrait;
     use IAHVisualNavigationGroupTrait;
     use IAHEchoRemoteTrait;
+    use IAHMusicTrait;
     use IAHWeatherForecastTrait;
     use IAHHomeConnectTrait;
     use IAHAnnouncementTrait {
@@ -76,6 +78,8 @@ class IPSAlexaHaussteuerung extends IPSModule
         // Core settings
         // Independent, opt-in Custom Skill AudioPlayer test (not Amazon Music API).
         $this->RegisterPropertyBoolean('OwnAudioEnabled', false);
+        $this->RegisterPropertyBoolean('OwnAudioQueueEnabled', true);
+        $this->RegisterAttributeString('HausmusikState', '{}');
         $this->RegisterPropertyString('OwnAudioAllowedHost', '');
         $this->RegisterPropertyString('OwnAudioTestAlias', 'test');
         $this->RegisterPropertyString('OwnAudioStreams', '[]');
@@ -584,7 +588,8 @@ class IPSAlexaHaussteuerung extends IPSModule
                     ['type'=>'PasswordTextBox', 'name'=>'OwnAudioNavSigningKey', 'caption'=>'Signaturschlüssel des Synology-Musikproxys (64 Hex-Zeichen)'],
                     ['type'=>'Button', 'caption'=>'NAVIDROME VERBINDUNG TESTEN', 'onClick'=>'IAH_TestOwnAudioNavidrome($id);'],
                     ['type'=>'Label', 'name'=>'OwnAudioNavStatus','caption'=>'Erst Einstellungen übernehmen, dann testen.'],
-                    ['type'=>'Label','caption'=>'Die URL eines Titels wird für 30 Minuten signiert. Der separate Synology-Musikproxy ist erforderlich. Zufall, Künstler/Titel/Album und Playlist-Auswahl starten im ersten Schritt jeweils einen Titel.'],
+                    ['type'=>'CheckBox','name'=>'OwnAudioQueueEnabled','caption'=>'Musikwarteschlange und Musik-Visu aktivieren'],
+                    ['type'=>'Label','caption'=>'Bis zu 200 Titel pro Auswahl. Jeder Titel erhält beim Start eine neue signierte URL. Automatische Folge benötigt AudioPlayer-Ereignisse vom Patami-WebHook.'],
                 ]],
                 ['type'=>'ExpansionPanel', 'caption'=>'Echo-Wiedergabetest ohne neue Intents', 'expanded'=>true, 'items'=>[
                     ['type'=>'CheckBox','name'=>'OwnAudioEchoTestEnabled','caption'=>'Vorhandene Sprachbefehle für Musikprobe freigeben'],
@@ -594,7 +599,7 @@ class IPSAlexaHaussteuerung extends IPSModule
                     ['type'=>'Label','name'=>'OwnAudioEchoStatus','caption'=>'Gerät auswählen, Einstellungen übernehmen, dann testen. Kein Amazon-Musik-Skill nötig.'],
                     ['type'=>'Label','caption'=>'Voraussetzung: vorhandener HausBefehlIntent. Sprachtest: Haussteuerung starten, dann Befehl Musikprobe sagen. Der Button sendet genau einen Textbefehl an das ausgewählte Echo.'],
                 ]],
-                ['type'=>'Label', 'caption'=>'Nach Übernehmen: HausmusikTestIntent, HausmusikPlayIntent und HausmusikStopIntent dem vorhandenen Action-Skript zuordnen. Status im Alexa-Log: play_sent / nav_play_sent ist noch keine bestätigte Wiedergabe.'],
+                ['type'=>'Label', 'caption'=>'Für die Musik-Visu: zusätzliche Instanz IPSHausmusik erstellen und diese Haussteuerung auswählen. Sprachintents optional über den vorhandenen Intent-Abgleich zuordnen. Status play_sent ist noch keine bestätigte Wiedergabe.'],
             ]];
     }
 
@@ -1607,12 +1612,13 @@ class IPSAlexaHaussteuerung extends IPSModule
             $length = $oldTo + strlen($end) - $oldFrom;
             $oldBlock = substr($current, $oldFrom, $length);
             if ($oldBlock === $block) return;
-            // Upgrade only the known Build 23–26 generated blocks. Preserve
+            // Upgrade only the known Build 23–27 generated blocks. Preserve
             // any user-edited block and all surrounding Action code.
             if (!in_array(hash('sha256', str_replace("\r\n", "\n", $oldBlock)), [
                 'a41f7e91a42fee485d92afba71168d4704b6c45ef865b0402c21cfd17f6a29e1',
                 '3c715975fffdf29ddea567125ab661c224a39046357a14dc68d440d8aa218993',
                 '7dd5d933ee94f53f05b91b21e73a8741dc30b32f1280efc7cb93a0a791252266',
+                'ba6473b03e984757e0b42fb10980a306d2f6d70d297c98129893a3ec74214dfb',
             ], true)) {
                 IPS_LogMessage('Alexa', 'Hausmusik: bestehender Action-Block wurde individuell geändert; Update übersprungen.');
                 return;
