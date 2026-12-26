@@ -68,13 +68,13 @@ class AudioTestRequest
 {
     public function __construct(private array $data) {}
 }
-function IPS_GetParent(int $id): int {return $id === 11 ? 12 : 0;}
-function IPS_InstanceExists(int $id): bool {return $id === 12;}
-function IPS_GetInstanceListByModuleID(string $id): array {return [12];}
+function IPS_GetParent(int $id): int {return [11=>12, 13=>12, 14=>($GLOBALS['wrongHelperOwner'] ?? 13), 21=>22][$id] ?? 0;}
+function IPS_InstanceExists(int $id): bool {return in_array($id, [12,22], true);}
+function IPS_GetInstanceListByModuleID(string $id): array {return $GLOBALS['moduleInstances'] ?? [12];}
 function IPS_GetConfiguration(int $id): string {return json_encode($GLOBALS['props']);}
 function IPS_GetObjectIDByIdent(string $ident, int $parent): int|false
 {
-    return ['iahHelper'=>13, 'ownAudioScript'=>14][$ident] ?? false;
+    return $parent === 12 && $ident === 'iahHelper' ? 13 : ($parent === 13 && $ident === 'ownAudioScript' ? 14 : false);
 }
 function IPS_GetObjectIDByName(string $name,int $parent): false {return false;}
 function IPS_ScriptExists(int $id): bool {return $id===14;}
@@ -100,6 +100,25 @@ foreach (['house musiktest', 'musikprobe', 'Musik Probe', 'musiktest', 'hausmusi
         'slots'=>['Frage'=>['value'=>$phrase]]]]]);
     check(Execute($recognized)->directives[0]['type']==='AudioPlayer.Play', 'Exact observed/short test alias: ' . $phrase);
 }
+$getHaus = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'GetHaus',
+    'slots'=>['action'=>['value'=>'musikprobe'], 'room'=>['name'=>'room']]]]]);
+check(Execute($getHaus)->directives[0]['type']==='AudioPlayer.Play', 'GetHaus exact Musikprobe from actual log');
+$_IPS = [];
+check(Execute($getHaus)->directives[0]['type']==='AudioPlayer.Play', 'Patami without SELF uses unique config instance');
+check(in_array('Hausmusik.diagnostic instance=unique_config', $logs, true), 'unique resolution logged');
+$_IPS=['SELF'=>21];
+check(Execute($getHaus)->directives[0]['type']==='AudioPlayer.Play', 'Patami external script with unrelated parent');
+$moduleInstances = [12,22];
+$_IPS=[];
+check(Execute($getHaus)->directives===[], 'ambiguous instances fail closed');
+check(in_array('Hausmusik.diagnostic failed stage=instance_check code=instance_unverified errorType=RuntimeException', $logs, true), 'instance failure diagnosed');
+$_IPS=['SELF'=>11];
+check(Execute($getHaus)->directives[0]['type']==='AudioPlayer.Play', 'directly owned action with multiple instances');
+$moduleInstances=[12];
+$wrongHelperOwner=22;
+check(Execute($getHaus)->directives===[], 'wrong helper owner rejected');
+check(in_array('Hausmusik.diagnostic failed stage=helper_resolve code=helper_missing errorType=RuntimeException', $logs, true), 'helper failure diagnosed');
+unset($wrongHelperOwner);
 $props['OwnAudioEchoTestEnabled']=false;
 $play = new AudioTestRequest(['request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausmusikPlayIntent',
     'slots'=>['stream'=>['value'=>'Müsli']]]]]);
@@ -111,6 +130,7 @@ $event = new AudioTestRequest(['request'=>['type'=>'AudioPlayer.PlaybackStarted'
 check(Execute($event)===null && in_array('Hausmusik.event AudioPlayer.PlaybackStarted',$logs,true), 'Event guard, no directive or house action');
 $rejectDirective = true;
 check(Execute($test)->directives===[] && in_array('Hausmusik.directive sdk_or_helper_error',$logs,true), 'SDK fail closed');
+check(in_array('Hausmusik.diagnostic failed stage=directive_add code=directive_error errorType=RuntimeException', $logs, true), 'SDK stage diagnosed');
 $rejectDirective = false;
 $props['OwnAudioEnabled']=false;
 check(Execute($test)->directives===[], 'disabled Action');

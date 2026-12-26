@@ -1547,19 +1547,27 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_OWN_AUDIO_V1_BEGIN
-        // IAH_OWN_AUDIO_ECHO_TEST_V3
+        // IAH_OWN_AUDIO_ECHO_TEST_V4
         // Explicit dedicated intents, plus an opt-in exact test phrase in
-        // the EXISTING HausBefehlIntent. No generic "Test" or house routing.
+        // the existing HausBefehlIntent or GetHaus action slot. No generic "Test".
         $iahAudioEvent = (array)(((array)$rawData)['request'] ?? []);
         $iahAudioType = (string)($iahAudioEvent['type'] ?? '');
         $iahAudioIntent = (string)(((array)($iahAudioEvent['intent'] ?? []))['name'] ?? '');
-        if ($iahAudioType === 'IntentRequest' && $iahAudioIntent === 'HausBefehlIntent'
+        if ($iahAudioType === 'IntentRequest' && in_array($iahAudioIntent, ['HausBefehlIntent', 'GetHaus'], true)
             && ($propsEarly['OwnAudioEnabled'] ?? false) === true
             && ($propsEarly['OwnAudioEchoTestEnabled'] ?? false) === true) {
             $iahEchoTestSlots = (array)(((array)($iahAudioEvent['intent'] ?? []))['slots'] ?? []);
-            $iahEchoTestSlot = (array)($iahEchoTestSlots['Frage'] ?? $iahEchoTestSlots['frage'] ?? []);
+            $iahEchoTestKeys = $iahAudioIntent === 'GetHaus' ? ['action', 'Action'] : ['Frage', 'frage'];
+            $iahEchoTestSlot = (array)($iahEchoTestSlots[$iahEchoTestKeys[0]] ?? $iahEchoTestSlots[$iahEchoTestKeys[1]] ?? []);
+            $iahEchoTestOtherValue = false;
+            foreach ($iahEchoTestSlots as $iahSlotName => $iahSlotData) {
+                if (in_array($iahSlotName, $iahEchoTestKeys, true)) continue;
+                $iahSlotData = (array)$iahSlotData;
+                $iahSlotValue = $iahSlotData['value'] ?? ((array)($iahSlotData['slotValue'] ?? []))['value'] ?? null;
+                if ($iahSlotValue !== null && $iahSlotValue !== '') $iahEchoTestOtherValue = true;
+            }
             $iahEchoTestRaw = $iahEchoTestSlot['value'] ?? ((array)($iahEchoTestSlot['slotValue'] ?? []))['value'] ?? '';
-            if (is_string($iahEchoTestRaw)) {
+            if (is_string($iahEchoTestRaw) && !$iahEchoTestOtherValue) {
                 $iahEchoTestText = strtolower(trim(preg_replace('/\s+/u', ' ', $iahEchoTestRaw) ?? ''));
                 // Exact aliases only, including the actual Alexa transcription
                 // observed in the test. Do not match substrings or house commands.
@@ -1590,29 +1598,63 @@ function Execute($request = null)
             if (($propsEarly['OwnAudioEnabled'] ?? false) !== true) {
                 return TellResponse::CreatePlainText('Hausmusik ist deaktiviert.');
             }
+            $iahAudioStage = 'instance_check';
+            $iahAudioFailure = 'instance_unverified';
             try {
-                if ($instanceId <= 0 || iah_resolve_instance_from_object((int)($_IPS['SELF'] ?? $GLOBALS['_IPS']['SELF'] ?? 0)) !== $instanceId) {
+                // Patami may call Execute from another script, with no local $_IPS SELF.
+                // Trust direct ownership, or a single installed instance with a valid config;
+                // never choose between multiple possible instances by guessing.
+                $iahAudioInstances = array_map('intval', IPS_GetInstanceListByModuleID(IAH_MODULE_GUID));
+                if ($instanceId <= 0 || !in_array($instanceId, $iahAudioInstances, true)) {
                     throw new RuntimeException('instance_unverified');
                 }
-                // Resolve only the module's installed helper; never read a URL supplied by Alexa.
+                $iahAudioSelf = (int)($_IPS['SELF'] ?? $GLOBALS['_IPS']['SELF'] ?? 0);
+                $iahAudioOwner = iah_resolve_instance_from_object($iahAudioSelf);
+                if ($iahAudioOwner === $instanceId) {
+                    $logEarly('info', 'Hausmusik.diagnostic instance=direct');
+                } elseif (count($iahAudioInstances) === 1
+                    && !in_array($iahAudioOwner, $iahAudioInstances, true)
+                    && (int)($propsEarly['SystemConfigScriptId'] ?? 0) > 0
+                    && IPS_ScriptExists((int)$propsEarly['SystemConfigScriptId'])) {
+                    $logEarly('info', 'Hausmusik.diagnostic instance=unique_config');
+                } else {
+                    throw new RuntimeException('instance_unverified');
+                }
+                $iahAudioStage = 'helper_resolve';
+                $iahAudioFailure = 'helper_missing';
+                // Resolve only the verified module's installed helper; never read an Alexa-supplied URL.
                 $iahAudioParent = iah_get_child_object($instanceId, 'iahHelper', 'Alexa new devices helper');
                 $iahAudioHelper = iah_get_child_object($iahAudioParent, 'ownAudioScript', 'OwnAudio');
-                if ($iahAudioHelper <= 0 || !IPS_ScriptExists($iahAudioHelper)) {
+                if ($iahAudioHelper <= 0 || !IPS_ScriptExists($iahAudioHelper)
+                    || iah_resolve_instance_from_object($iahAudioHelper) !== $instanceId) {
                     throw new RuntimeException('helper_missing');
                 }
+                $iahAudioStage = 'helper_load';
+                $iahAudioFailure = 'helper_load_error';
                 require_once IPS_GetScriptFile($iahAudioHelper);
+                if (!class_exists('IAHOwnAudio', false)) throw new RuntimeException('helper_class_missing');
+                $iahAudioStage = 'stream_lookup';
+                $iahAudioFailure = 'lookup_error';
                 $iahAudioSlots = (array)(((array)($iahAudioEvent['intent'] ?? []))['slots'] ?? []);
                 $iahAudioSlot = (array)($iahAudioSlots['stream'] ?? []);
                 $iahAudioAlias = $iahAudioSlot['value'] ?? ((array)($iahAudioSlot['slotValue'] ?? []))['value'] ?? '';
                 $iahAudioResult = IAHOwnAudio::decide($propsEarly, $iahAudioIntent,
                     is_string($iahAudioAlias) ? $iahAudioAlias : '');
+                $logEarly('info', 'Hausmusik.diagnostic lookup=' . $iahAudioResult['code']);
+                $iahAudioStage = 'response_create';
+                $iahAudioFailure = 'response_error';
                 $iahAudioResponse = TellResponse::CreatePlainText($iahAudioResult['speech']);
                 if (isset($iahAudioResult['directive'])) {
+                    $iahAudioStage = 'directive_add';
+                    $iahAudioFailure = 'directive_error';
                     $iahAudioResponse->AddDirective($iahAudioResult['directive']);
                 }
                 $logEarly('info', 'Hausmusik.directive ' . $iahAudioResult['code']);
                 return $iahAudioResponse;
-            } catch (Throwable $ignored) {
+            } catch (Throwable $iahAudioError) {
+                // Only fixed stage/code and exception class, never messages or signed URLs.
+                $logEarly('warn', 'Hausmusik.diagnostic failed stage=' . $iahAudioStage
+                    . ' code=' . $iahAudioFailure . ' errorType=' . get_class($iahAudioError));
                 $logEarly('warn', 'Hausmusik.directive sdk_or_helper_error');
                 return TellResponse::CreatePlainText('Hausmusik konnte nicht gestartet werden.');
             }

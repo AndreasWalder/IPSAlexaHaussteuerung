@@ -587,7 +587,7 @@ class IPSAlexaHaussteuerung extends IPSModule
                     ['type'=>'Label','caption'=>'Die URL eines Titels wird für 30 Minuten signiert. Der separate Synology-Musikproxy ist erforderlich. Zufall, Künstler/Titel/Album und Playlist-Auswahl starten im ersten Schritt jeweils einen Titel.'],
                 ]],
                 ['type'=>'ExpansionPanel', 'caption'=>'Echo-Wiedergabetest ohne neue Intents', 'expanded'=>true, 'items'=>[
-                    ['type'=>'CheckBox','name'=>'OwnAudioEchoTestEnabled','caption'=>'Vorhandenen HausBefehlIntent für Musikprobe freigeben'],
+                    ['type'=>'CheckBox','name'=>'OwnAudioEchoTestEnabled','caption'=>'Vorhandene Sprachbefehle für Musikprobe freigeben'],
                     ['type'=>'SelectInstance','name'=>'OwnAudioTestEchoId','caption'=>'Einzelnes Echo-Gerät (Echo Remote 2)','moduleID'=>self::ECHO_REMOTE_DEVICE_MODULE],
                     ['type'=>'ValidationTextBox','name'=>'OwnAudioTestInvocation','caption'=>'Aufrufname des vorhandenen Alexa-Skills'],
                     ['type'=>'Button','caption'=>'MUSIKTEST AUF AUSGEWÄHLTEM ECHO STARTEN','onClick'=>'IAH_TestOwnAudioEcho($id);'],
@@ -1607,11 +1607,12 @@ class IPSAlexaHaussteuerung extends IPSModule
             $length = $oldTo + strlen($end) - $oldFrom;
             $oldBlock = substr($current, $oldFrom, $length);
             if ($oldBlock === $block) return;
-            // Upgrade only the known Build 23–25 generated blocks. Preserve
+            // Upgrade only the known Build 23–26 generated blocks. Preserve
             // any user-edited block and all surrounding Action code.
             if (!in_array(hash('sha256', str_replace("\r\n", "\n", $oldBlock)), [
                 'a41f7e91a42fee485d92afba71168d4704b6c45ef865b0402c21cfd17f6a29e1',
                 '3c715975fffdf29ddea567125ab661c224a39046357a14dc68d440d8aa218993',
+                '7dd5d933ee94f53f05b91b21e73a8741dc30b32f1280efc7cb93a0a791252266',
             ], true)) {
                 IPS_LogMessage('Alexa', 'Hausmusik: bestehender Action-Block wurde individuell geändert; Update übersprungen.');
                 return;

@@ -1,4 +1,10 @@
-# Build 25/26 – Wiedergabetest auf einem ausgewählten Echo
+# Build 25–27 – Wiedergabetest auf einem ausgewählten Echo
+
+**Build 27:** Patami kann den Action-Handler ohne eigene `SELF`-ID aufrufen.
+Eine eindeutig konfigurierte Modulinstanz wird nun auch in diesem Fall akzeptiert;
+bei mehreren Instanzen ist eine direkte Zuordnung erforderlich. `GetHaus` mit dem
+exakten Slot `action=musikprobe` wird ebenfalls unterstützt. Nach „Alexa, starte
+Haussteuerung“ kann direkt „Musikprobe“ gesagt werden.
 
 **Build 26:** Ein echter Test erreichte den HausBefehlIntent, aber Alexa
 transkribierte „Hausmusik Test“ als „house musiktest“. Die exakten Varianten
@@ -51,13 +57,15 @@ deaktiviert werden.
 - `Hausmusik.event AudioPlayer.PlaybackStarted`: falls das bestehende
   Patami-Gateway den Event weiterleitet.
 - „Hausmusik konnte nicht gestartet werden“ oder
-  `sdk_or_helper_error`: SDK- bzw. Helper-Fehler, Logs ohne private URLs prüfen.
+  `sdk_or_helper_error`: Die neue Zeile `Hausmusik.diagnostic failed stage=...`
+  unterscheidet Instanzprüfung, Helferauflösung/-laden, Stream-Suche,
+  Antworterzeugung und Directive. Keine URLs, Tokens oder Zugangsdaten loggen.
 - Wenn der Echo normal antwortet, aber keine Musik abspielt, Alexa-Skill
   und AudioPlayer-Antwort untersuchen. Nicht automatisch weitere Intents
   oder andere Echo-Geräte umstellen.
 
 Die Action-Installation ersetzt nur den unveränderten, bereits markierten
-Build-23/24/25-Hausmusik-Block. Sie erstellt davor ein verifiziertes Action-
+Build-23/24/25/26-Hausmusik-Block. Sie erstellt davor ein verifiziertes Action-
 Backup und erhält bestehende individuelle Skriptänderungen außerhalb des
 Blocks; bei verändertem alten Block erfolgt keine Ersetzung.
 
