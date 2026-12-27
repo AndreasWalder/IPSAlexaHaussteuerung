@@ -182,6 +182,12 @@ final class IAHHomeDiagnosticsVoice
             foreach(['would_on'=>'Einschaltvorschläge','blocked'=>'Gesperrt','keep'=>'Beibehalten','observe'=>'Beobachten',
                 'unknown'=>'Unklar','disabled'=>'Nicht konfiguriert','linked'=>'Verknüpft'] as $key=>$label)
                 $rows[]=['label'=>$label,'value'=>(string)(int)($lighting[$key]??0)];
+            $ready=$scope['lightingReadiness']??null;
+            if(is_array($ready)){
+                $answer.=' '.(int)($ready['day']??0).' Lichtregeln sind tagsüber und '.(int)($ready['night']??0).' nachts für die Analyse freigegeben.';
+                foreach(['day'=>'Tag freigegeben','night'=>'Nacht freigegeben','motionMissing'=>'Bewegungssensor fehlt','rotationActivation'=>'Szenenwechsel je Bewegung','sceneRules'=>'Szenen oder Farbpaletten'] as $key=>$label)
+                    $rows[]=['label'=>$label,'value'=>(string)(int)($ready[$key]??0)];
+            }
             return self::reply($title,$answer,$rows);
         }
         $answer=$name.'Die Lichtdiagnose meldet '.(int)$scope['findings'].' Prüfhinweise bei '.(int)$scope['count'].' Katalogeinträgen. Das ist kein Nachweis eines Defekts.';
@@ -193,7 +199,7 @@ final class IAHHomeDiagnosticsVoice
         elseif($partial)$answer.=' Die Beobachtung ist unvollständig.';
         foreach(['status_missing'=>'Rückmeldung fehlt','variable_unavailable'=>'Variable nicht verfügbar','status_never_updated'=>'Rückmeldung nie aktualisiert','derived_status_unknown'=>'Berechneter Status unbekannt',
             'observed_status_mismatch'=>'Abweichende Rückmeldung','no_observed_status_update'=>'Keine beobachtete Rückmeldungsänderung',
-            'knx_emulated_status'=>'KNX-Status prüfen','hue_power_invalid'=>'Hue-Stromversorgung prüfen','hue_offline_powered'=>'Hue offline bei KNX EIN',
+            'knx_dpt_mapping_conflict'=>'KNX-Datenpunkttyp-Konflikt','knx_emulated_status'=>'KNX-Status prüfen','hue_power_invalid'=>'Hue-Stromversorgung prüfen','hue_offline_powered'=>'Hue offline bei KNX EIN',
             'hue_power_legacy_mapping'=>'Hue-Katalogzuordnung prüfen','online_false'=>'Offline gemeldet'] as $key=>$label)
             if(!empty($scope['codes'][$key]))$rows[]=['label'=>$label,'value'=>(string)(int)$scope['codes'][$key]];
         if(isset($summary['registration']['active'],$summary['registration']['expected']))
@@ -227,3 +233,4 @@ final class IAHHomeDiagnosticsVoice
         return self::reply($title,$answer,$rows,$partial?'partial':'observed');
     }
 }
+

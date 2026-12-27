@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
+require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
 
 class IPSHomeDiagnostics extends IPSModule
 {
@@ -24,6 +25,7 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterAttributeInteger('TraceCursor',0);
         $this->RegisterAttributeInteger('TraceBoot',0);
         $this->RegisterAttributeString('CatalogHash','');
+        $this->RegisterAttributeString('ReviewExportState','{}');
         $this->RegisterVariableString('Summary','Diagnose Zusammenfassung','',0);
         $this->RegisterVariableString('Report','Diagnose JSON Export','',1);
         $this->RegisterVariableString('RoomReport','Raumdiagnose JSON Export','',2);
@@ -166,6 +168,9 @@ class IPSHomeDiagnostics extends IPSModule
             $result['bindingConflicts']=$bindings['conflicts'];
             foreach($bindings['conflicts'] as $problem) $result['findings'][]=['kind'=>'review','code'=>'binding_name_conflict','ref'=>$problem['ref'],'id'=>$problem['mappedIds'][0]??0,'note'=>$problem['note'].' Quelle: '.$problem['source']];
             $result['groupSuggestions']=IAHLightingBindings::groups($rows);
+            $result['knxDptInventory']=IAHUnifiedHouseDiagnostics::dptInventory();
+            $result['knxDptConflicts']=IAHUnifiedHouseDiagnostics::dptConflicts($result['knxDptInventory']);
+            $result['findings']=array_merge($result['findings'],$result['knxDptConflicts']);
             $journal=new IAHDiagnosticJournal($this->InstanceID);
             $logger=$this->ReadPropertyInteger('KnxLoggerInstance');
             if ($logger===0) {
@@ -216,15 +221,12 @@ class IPSHomeDiagnostics extends IPSModule
             $result['feedback']=$feedback['byRef'];
             $result['periodicTelegramPatterns']=IAHHomeDiagnosticsCore::recurringTelegrams($samples['knx']);
             $result['findings']=array_merge($result['findings'],$feedback['findings']);
-            $lighting=[];
-            if (function_exists('IAL_GetReport')) {
-                foreach (IPS_GetInstanceListByModuleID('{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}') as $instance) {
-                    $candidate=json_decode(IAL_GetReport($instance),true);
-                    if (is_array($candidate)&&($candidate['catalogId']??0)===$id&&($candidate['catalogHash']??'')===$hash
-                        && time()-(int)($candidate['at']??0)<180) $lighting[]=$candidate;
-                }
-            }
-            $result['adaptiveLighting']=count($lighting)===1?$lighting[0]:null;
+            $adaptive=$this->cachedModule('{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}','Analysis',$id,$hash,180);
+            $status=$this->cachedModule('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}','Report',$id,$hash,90);
+            $result['adaptiveLighting']=$adaptive['report']??null;
+            $result['lightingStatus']=$status['report']??null;
+            unset($adaptive['report'],$status['report']);
+            $result['moduleSnapshots']=['adaptiveLighting'=>$adaptive,'lightingStatus'=>$status];
             if(!in_array($result['variableObservation']['state'],['registrations_missing','metadata_ahead_of_observations','callback_without_journal'],true))
                 $result['findings']=array_merge($result['findings'],IAHHomeDiagnosticsCore::correlations($rows,$samples['variable'],time(),$result['items']));
             $unmapped=[];
@@ -235,6 +237,9 @@ class IPSHomeDiagnostics extends IPSModule
                 'protocols'=>$knx,'multipleTriggers'=>$triggers,'events'=>$recent,
                 'coverage'=>['knx'=>$knxData['coverage'],'knxGap'=>$knxData['gap'],'knxObservation'=>$result['knxObservation']['state'],'loggerActive'=>$knxData['loggerActive']??null,
                     'trace'=>$trace['coverage'],'variableUpdates'=>defined('VM_UPDATE'),'variableObservation'=>$result['variableObservation']['state'],'eventExportLimit'=>500,'eventSourceLimits'=>['knx'=>220,'variable'=>220,'trace'=>60],'analysisWindowSeconds'=>3600,'traceWindowSeconds'=>15*60]];
+            $reviewState=IAHUnifiedHouseDiagnostics::observe(json_decode($this->ReadAttributeString('ReviewExportState'),true)?:[],$result['findings'],time(),$hash);
+            $this->WriteAttributeString('ReviewExportState',IAHLightingCatalog::json($reviewState));
+            $result['reviewChanges']=IAHUnifiedHouseDiagnostics::changes($reviewState);
             $this->SetValue('Report',IAHLightingCatalog::json($result));
             $this->SetValue('Summary',count($result['items']).' Katalogeintraege, '.($result['findingCounts']['review']??0).' zu prüfen, '.($result['findingCounts']['info']??0).' Informationen, '.count($recent).' Ereignisse. Keine Geraeteaktionen.');
             $this->WriteAttributeString('CatalogHash',$hash);
@@ -245,6 +250,96 @@ class IPSHomeDiagnostics extends IPSModule
             $this->SetValue('RoomReport','{}');
             $this->SetValue('Statistics','{}');
         }
+    }
+
+    /** Read cached module reports only. Never invoke a timer or action on another instance. */
+    private function cachedModule(string $module,string $ident,int $catalogId,string $hash,int $maxAge): array
+    {
+        $items=[];
+        foreach(IPS_GetInstanceListByModuleID($module) as $instance) {
+            try {
+                $c=json_decode(IPS_GetConfiguration($instance),true)?:[];
+                $raw=IAHUnifiedHouseDiagnostics::variable($instance,$ident);
+                $items[]=['instance'=>$instance,'active'=>($c['Active']??false)===true,'publishKNX'=>$c['PublishKNX']??null,'report'=>is_string($raw)?(json_decode($raw,true)?:[]):[]];
+            }catch(Throwable $e){$items[]=['instance'=>$instance,'active'=>false];}
+        }
+        return IAHUnifiedHouseDiagnostics::snapshot($items,$catalogId,$hash,time(),$maxAge)+['report'=>null];
+    }
+
+    /** Create or overwrite precisely one local, hidden document owned by this diagnostic instance. */
+    public function ExportComplete(): string
+    {
+        try {
+            if(!$this->ReadPropertyBoolean('Active'))throw new RuntimeException('Hausdiagnose aktivieren.');
+            $report=json_decode((string)$this->GetValue('Report'),true)?:[];
+            $catalogId=(int)($report['catalogId']??0);
+            if(!$catalogId||time()-(int)($report['at']??0)>max(180,$this->ReadPropertyInteger('Interval')*3))
+                throw new RuntimeException('Bitte Diagnose + Inventar aktualisieren und anschließend erneut exportieren.');
+            [$catalog,$hash]=IAHLightingCatalog::read($catalogId);
+            if($hash!==($report['catalogHash']??''))throw new RuntimeException('RoomsCatalog wurde geändert; bitte Diagnose aktualisieren.');
+            // Refresh snapshots by reading the cached variables, not by executing other modules.
+            $adapt=$this->cachedModule('{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}','Analysis',$catalogId,$hash,180);
+            $status=$this->cachedModule('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}','Report',$catalogId,$hash,90);
+            $report['adaptiveLighting']=$adapt['report'];$report['lightingStatus']=$status['report'];
+            unset($adapt['report'],$status['report']);$report['moduleSnapshots']=['adaptiveLighting'=>$adapt,'lightingStatus'=>$status];
+            $room=trim($this->ReadPropertyString('ReportRoom'));
+            $roomReport=null;
+            if($room!=='')try{$roomReport=json_decode($this->ExportRoom($room),true);}catch(Throwable $e){$roomReport=['state'=>'unavailable','room'=>$room];}
+            $editIds=[];
+            foreach(IPS_GetInstanceListByModuleID('{0AD6D448-0E89-4F15-AC66-2B6698E5AA60}') as $rcc)
+                if((int)IPS_GetProperty($rcc,'RoomsCatalogScriptID')===$catalogId)$editIds[]=(int)IPS_GetProperty($rcc,'RoomsCatalogEditScriptID');
+            $editIds=array_values(array_unique(array_filter($editIds)));
+            $edit=count($editIds)===1&&$editIds[0]!==$catalogId?IAHUnifiedHouseDiagnostics::readCatalog($editIds[0]):['state'=>'missing_or_ambiguous'];
+            $alexa=[];
+            foreach(IPS_GetInstanceListByModuleID('{F528D4D0-5729-4315-AE88-9BBABDBD0392}') as $instance) {
+                try {
+                    $c=json_decode(IPS_GetConfiguration($instance),true)?:[];
+                    $selected=array_intersect_key($c,array_flip(['LOG_LEVEL','KIIntentEnabled','KIModelSelection','KIAdaptiveAnalysisEnabled','VoiceRulesAiReadOnlyEnabled','KIHousePreferAI','HomeAgentVoiceEnabled','HomeAgentVoiceRouteCommands','KIDetailedQueryDiagnostics','KIFullDeviceDiagnosticsEnabled','KIArchiveControlId','OpenAICostSyncEnabled','OwnAudioEnabled','OwnAudioQueueEnabled','HomeConnectEnabled','TilePerformanceDiagnostics','VisuDebugEnabled','SystemConfigScriptId']));
+                    $settings=IAHUnifiedHouseDiagnostics::child($instance,'iahSettings');
+                    $systemProd=(int)($c['SystemConfigScriptId']??0);
+                    if(!$systemProd||!IPS_ScriptExists($systemProd))$systemProd=$settings?IAHUnifiedHouseDiagnostics::child($settings,'iahSystemConfiguration'):0;
+                    $systemEdit=$settings?IAHUnifiedHouseDiagnostics::child($settings,'iahSystemConfigurationEdit'):0;
+                    $log=IAHUnifiedHouseDiagnostics::variable($instance,'logRecent');
+                    $alexa[]=['instance'=>$instance,'status'=>IPS_GetInstance($instance)['InstanceStatus']??null,'configuration'=>$selected,
+                        'roomsCatalogId'=>$settings?IAHUnifiedHouseDiagnostics::child($settings,'roomsCatalog'):0,
+                        'systemConfiguration'=>IAHUnifiedHouseDiagnostics::readCatalog($systemProd),'systemConfigurationEdit'=>IAHUnifiedHouseDiagnostics::readCatalog($systemEdit),
+                        'skillActive'=>IAHUnifiedHouseDiagnostics::variable($instance,'skillActive'),
+                        'recentLog'=>is_string($log)?IAHUnifiedHouseDiagnostics::recentLogs($log):[],
+                        'logAvailable'=>is_string($log)];
+                }catch(Throwable $e){$alexa[]=['instance'=>$instance,'state'=>'unavailable'];}
+            }
+            $heating=[];
+            foreach(IPS_GetInstanceListByModuleID('{D3C9DDB1-3DC9-4517-A478-1049E405B4BB}') as $instance) {
+                try {
+                    $raw=IAHUnifiedHouseDiagnostics::variable($instance,'DiagnosticReport');
+                    $h=is_string($raw)&&strlen($raw)<=2*1024*1024?json_decode($raw,true):null;
+                    $heating[]=['instance'=>$instance,'state'=>is_array($h)?'cached':'unavailable','report'=>is_array($h)?$h:null];
+                }catch(Throwable $e){$heating[]=['instance'=>$instance,'state'=>'unavailable'];}
+            }
+            $state=json_decode($this->ReadAttributeString('ReviewExportState'),true)?:[];
+            // Compare against the exact report being written, even if a passive timer ran in between.
+            $state=IAHUnifiedHouseDiagnostics::observe($state,$report['findings']??[],(int)$report['at'],$hash);
+            $result=['schema'=>'IAH-house-diagnostics-1','generatedAt'=>date(DATE_ATOM),'catalogId'=>$catalogId,'catalogHash'=>$hash,
+                'deviceActions'=>0,'scope'=>'Lokale Diagnose: alle Katalog-Domänen, Licht, KNX/Hue/WLED, Alexa, Heizungsanalyse soweit verfügbar. Keine Roh-Zugangsdaten.',
+                'houseDiagnostics'=>$report,'selectedRoomDiagnostics'=>$roomReport,'reviewChanges'=>IAHUnifiedHouseDiagnostics::changes($state),
+                'roomsCatalog'=>['prod'=>['id'=>$catalogId,'hash'=>$hash,'catalog'=>IAHUnifiedHouseDiagnostics::redact($catalog)],
+                    'edit'=>$edit,'sameContent'=>isset($edit['hash'])?$edit['hash']===$hash:null,'bindings'=>IAHUnifiedHouseDiagnostics::catalogVariables($catalog)],
+                'alexaHaussteuerung'=>$alexa,'adaptiveHeating'=>$heating,
+                'symconWarnings'=>IAHUnifiedHouseDiagnostics::systemWarnings(IPS_GetLogDir())];
+            $json=json_encode(IAHUnifiedHouseDiagnostics::redact($result),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
+            $media=IAHUnifiedHouseDiagnostics::child($this->InstanceID,'CompleteDiagnosticFile');
+            $file='media/Hausanalyse-'.$this->InstanceID.'.txt';
+            if(!$media){
+                $media=IPS_CreateMedia(5);
+                IPS_SetParent($media,$this->InstanceID);IPS_SetIdent($media,'CompleteDiagnosticFile');IPS_SetName($media,'Hausanalyse.txt');
+                IPS_SetHidden($media,true);
+                if(!IPS_SetMediaFile($media,$file,false))throw new RuntimeException('Medienpfad konnte nicht eingerichtet werden.');
+            }elseif(!IPS_MediaExists($media)||(int)(IPS_GetMedia($media)['MediaType']??-1)!==5||basename(str_replace('\\','/',(string)(IPS_GetMedia($media)['MediaFile']??'')))!==basename($file))
+                throw new RuntimeException('Vorhandenes Exportobjekt ist nicht die erwartete Diagnosedatei.');
+            if(!IPS_SetMediaContent($media,base64_encode($json)))throw new RuntimeException('Datei konnte nicht geschrieben werden.');
+            $this->WriteAttributeString('ReviewExportState',IAHLightingCatalog::json(IAHUnifiedHouseDiagnostics::exported($state)));
+            return 'Hausanalyse.txt erstellt (Medienobjekt #'.$media.'). Im Objektbaum öffnen oder herunterladen. Nur diese eine Datei weitergeben.';
+        }catch(Throwable $e){return 'Gesamtexport nicht verfügbar: '.$e->getMessage();}
     }
 
     public function GetVoiceSummary(int $catalogId): string
@@ -294,16 +389,26 @@ class IPSHomeDiagnostics extends IPSModule
                 $rooms[$key]['codes'][$code]=($rooms[$key]['codes'][$code]??0)+1;
             }
         }
+        $readiness=['day'=>0,'night'=>0,'motionMissing'=>0,'rotationActivation'=>0,'sceneRules'=>0];
         foreach($report['adaptiveLighting']['items']??[] as $item){
             $key=$item['room']??'';$proposal=(string)($item['proposal']??'unknown');
             if(isset($rooms[$key]))$rooms[$key]['lighting'][$proposal]=($rooms[$key]['lighting'][$proposal]??0)+1;
+            if($proposal==='linked'||!empty($item['statusOnly'])||empty($item['profiles']))continue;
+            $counts=['day'=>!empty($item['enabled'])&&!empty($item['profiles']['day']['allowed']),
+                'night'=>!empty($item['enabled'])&&!empty($item['profiles']['night']['allowed']),
+                'motionMissing'=>empty($item['motionRef']),'rotationActivation'=>($item['rotation']??'')==='activation',
+                'sceneRules'=>!empty($item['profiles']['day']['scenes'])||!empty($item['profiles']['night']['scenes'])||!empty($item['profiles']['day']['colors'])||!empty($item['profiles']['night']['colors'])];
+            foreach($counts as $k=>$v)if($v){
+                $readiness[$k]++;
+                if(isset($rooms[$key]))$rooms[$key]['lightingReadiness'][$k]=($rooms[$key]['lightingReadiness'][$k]??0)+1;
+            }
         }
         $sub=$report['variableObservation']['subscription']??[];
         $filter=$report['knxObservation']['lastFilterRead']??[];
         return IAHLightingCatalog::json(['count'=>count($report['items']??[]),
             'findings'=>$report['findingCounts']['review']??count($report['findings']??[]),
             'information'=>$report['findingCounts']['info']??0,'codes'=>$codes,'rooms'=>$rooms,
-            'events'=>count($report['events']??[]),'huePower'=>$huePower,'statusQuality'=>$statusQuality,'statusDetails'=>$statusDetails,'lighting'=>$report['adaptiveLighting']['counts']??null,
+            'events'=>count($report['events']??[]),'huePower'=>$huePower,'statusQuality'=>$statusQuality,'statusDetails'=>$statusDetails,'lighting'=>$report['adaptiveLighting']['counts']??null,'lightingReadiness'=>$readiness,'reviewChanges'=>['new'=>count($report['reviewChanges']['newSinceLastExport']??[])],
             'coverage'=>$report['coverage'],'registration'=>['active'=>$sub['active']??null,'expected'=>$sub['expected']??null],
             'knxFilter'=>['accepted'=>$filter['acceptedRows']??null,'read'=>$filter['rawRowsRead']??null],
             'at'=>$report['at']]);
@@ -478,6 +583,7 @@ class IPSHomeDiagnostics extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); echo "Diagnose abgeschlossen. Neu laden.";'],
             ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); echo "Passive Registrierung erneuert. Neu laden.";'],
+            ['type'=>'Button','caption'=>'Gesamte Hausanalyse als Datei erstellen','onClick'=>'echo IHD_ExportComplete($id);'],
             ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'echo IHD_ExportSelectedRoom($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'KNX: '.($report['coverage']['knx']??'unbekannt').' | Trace: '.($report['coverage']['trace']??'unbekannt').' | ETS: '.($report['discovery']['ets']['coverage']??'unbekannt')],
@@ -499,7 +605,8 @@ class IPSHomeDiagnostics extends IPSModule
                 'columns'=>$columns(['room'=>'Raum','device'=>'KNX-Versorgung','consumer'=>'Hue-Lampe','state'=>'Beobachtung','note'=>'Hinweis']),'values'=>$hueRows],
             ['type'=>'List','name'=>'PeriodicPreview','caption'=>'Zyklische Telegramme (hausweit, keine Fehlerbestätigung)','rowCount'=>6,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['ga'=>'GA','pa'=>'Absender','interval'=>'Intervall s','count'=>'Anzahl','payload'=>'Wert roh']),'values'=>$patterns],
-            ['type'=>'Label','caption'=>'Vollständigen Diagnose JSON Export, Raumdiagnose JSON Export oder 24h Statistik JSON im Objektbaum kopieren. Zuordnungsvorschläge im RoomsCatalog-Konfigurator bearbeiten.']
+            ['type'=>'Label','caption'=>'Für die gemeinsame Analyse nur Hausanalyse.txt herunterladen. Der Export enthält auch einen ausgewählten Raum, wenn ein Raumfilter gesetzt ist. Die bisherigen JSON-Variablen bleiben für bestehende Integrationen verfügbar.']
         ]]);
     }
 }
+
