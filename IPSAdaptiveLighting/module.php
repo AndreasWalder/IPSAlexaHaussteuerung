@@ -66,6 +66,9 @@ class IPSAdaptiveLighting extends IPSModule
             $value['room']=$rooms[$item['room']];
             $value['period']=['day'=>'Tag','night'=>'Nacht','linked'=>'Verknüpft','unknown'=>'Unbekannt'][$value['period']]??$value['period'];
             $value['proposal']=['disabled'=>'Nicht freigegeben','blocked'=>'Gesperrt','unknown'=>'Unklar','would_on'=>'Einschalten','keep'=>'Beibehalten','observe'=>'Beobachten','linked'=>'Siehe Haupteintrag'][$value['proposal']]??$value['proposal'];
+            $value['day']=!empty($item['profiles']['day']['allowed'])?'Freigegeben':'Gesperrt';
+            $value['night']=!empty($item['profiles']['night']['allowed'])?'Freigegeben':'Gesperrt';
+            $value['rotation']=($item['rotation']??'')==='activation'?'Bewegungssitzung':'Zeitintervall';
             $value['huePower']=isset($item['huePower'])?IAHHuePowerTopology::label($item['huePower']['state']):'—';
             $values[]=$value;
         }
@@ -73,7 +76,7 @@ class IPSAdaptiveLighting extends IPSModule
         $options=[['caption'=>'Alle Räume','value'=>'']];
         foreach($rooms as $key=>$name) $options[]=['caption'=>$name,'value'=>(string)$key];
         $columns=[];
-        foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','proposal'=>'Vorschlag','reason'=>'Begruendung','huePower'=>'Hue / Versorgung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene'] as $name=>$caption)
+        foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','day'=>'Tag','night'=>'Nacht','rotation'=>'Szenenwechsel','proposal'=>'Vorschlag','reason'=>'Begruendung','huePower'=>'Hue / Versorgung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
         return IAHLightingCatalog::json(['elements'=>[
             ['type'=>'Label','caption'=>'Ausschliesslich Analyse. Regeln werden nur im RoomsCatalog-Konfigurator (EDIT) gepflegt.'],
@@ -88,3 +91,4 @@ class IPSAdaptiveLighting extends IPSModule
         ]]);
     }
 }
+

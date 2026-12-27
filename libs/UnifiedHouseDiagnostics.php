@@ -1,0 +1,204 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/LightingCatalog.php';
+
+/** One locally generated diagnostic export. No scripts, actions, bus reads or external requests. */
+final class IAHUnifiedHouseDiagnostics
+{
+    /** Strictly select current, explicitly matched cached reports; never tick another module. */
+    public static function snapshot(array $candidates,int $catalogId,string $hash,int $now,int $maxAge): array
+    {
+        $active=array_values(array_filter($candidates,static fn($c)=>($c['active']??false)===true));
+        if(count($active)!==1)return ['state'=>!$candidates?'missing':(!$active?'disabled':'ambiguous'),'instances'=>array_column($candidates,'instance')];
+        $candidate=$active[0];$r=$candidate['report']??[];$at=(int)($r['at']??0);
+        $state=match(true){
+            !$at=>'unavailable',
+            ($r['catalogId']??0)!==$catalogId||($r['catalogHash']??'')!==$hash=>'catalog_mismatch',
+            $at>$now+60||$now-$at>$maxAge=>'stale',
+            ($r['deviceActions']??-1)!==0=>'unexpected_actions',
+            default=>'current'
+        };
+        return ['state'=>$state,'instance'=>$candidate['instance'],'at'=>$at,'publishKNX'=>$candidate['publishKNX']??null,'report'=>$state==='current'?$r:null];
+    }
+
+    /** Stable review identity, not textual timestamps. A disappeared review is not proof of repair. */
+    public static function observe(array $state,array $findings,int $now,string $hash): array
+    {
+        $current=[];$dropped=0;
+        foreach($findings as $f) {
+            if(($f['kind']??'')!=='review')continue;
+            $refs=array_values(array_unique(array_filter(array_merge([$f['ref']??''],(array)($f['refs']??[])))));sort($refs);
+            $key=hash('sha256',IAHLightingCatalog::json([$f['code']??'unknown',$f['id']??0,$refs,$f['ga']??'',$f['instance']??0]));
+            if(!isset($current[$key])&&count($current)>=500){$dropped++;continue;}
+            $current[$key]=array_intersect_key($f,array_flip(['code','ref','refs','id','instance','ga','note','kind']));
+        }
+        $baseline=(array)($state['baseline']??[]);
+        $pending=(array)($state['pending']??[]);
+        if(!empty($state['baselineAt']))foreach($current as $key=>$f) {
+            if(isset($baseline[$key]))continue;
+            if(!isset($pending[$key])&&count($pending)>=500){$dropped++;continue;}
+            $pending[$key]=['firstSeen'=>$pending[$key]['firstSeen']??$now,'lastSeen'=>$now,'finding'=>$f];
+        }
+        $state['current']=$current;$state['pending']=$pending;$state['currentHash']=$hash;$state['at']=$now;
+        $state['truncated']=!empty($state['truncated'])||$dropped>0;
+        return $state;
+    }
+
+    public static function changes(array $state): array
+    {
+        $current=(array)($state['current']??[]);$baseline=(array)($state['baseline']??[]);
+        $new=[];
+        foreach($state['pending']??[] as $key=>$f)$new[]=$f+['observedNow'=>isset($current[$key])];
+        return ['baselineAt'=>$state['baselineAt']??null,'catalogChanged'=>isset($state['baselineHash'])&&$state['baselineHash']!==($state['currentHash']??''),
+            'currentReviews'=>count($current),'newSinceLastExport'=>$new,'noLongerObserved'=>array_values(array_diff_key($baseline,$current)),
+            'truncated'=>!empty($state['truncated']),'note'=>'Erster Export ist die Vergleichsbasis. Nicht mehr beobachtet bedeutet nicht sicher behoben. Stichproben können Hinweise auslassen.'];
+    }
+
+    public static function exported(array $state): array
+    {
+        $state['baseline']=$state['current']??[];$state['baselineAt']=$state['at']??time();
+        $state['baselineHash']=$state['currentHash']??'';$state['pending']=[];$state['truncated']=false;return $state;
+    }
+
+    /** Compare absolute DPT5.001 and relative DPT3.007 receiving mappings, not guessed payload types. */
+    public static function dptConflicts(array $instances): array
+    {
+        $absolute=[];$relative=[];
+        foreach($instances as $i) {
+            foreach($i['addresses']??[] as $a) {
+                if(($i['dpt']??'')==='5.001')$absolute[$a['ga']][]=$i['id'];
+                if(($i['dpt']??'')==='3.007'&&!empty($i['receive']))$relative[]=[$i,$a];
+            }
+        }
+        $out=[];
+        foreach($relative as [$i,$a]) if(isset($absolute[$a['ga']]))$out[]=['kind'=>'review','code'=>'knx_dpt_mapping_conflict','id'=>$i['id'],'instance'=>$i['id'],'ga'=>$a['ga'],'role'=>$a['role'],'absoluteInstances'=>array_values(array_unique($absolute[$a['ga']])),
+            'note'=>$i['name'].': DPT 3.007 empfängt auch die absolute DPT 5.001 GA '.$a['ga'].'. Zuordnung prüfen; keine automatische Änderung.'];
+        return $out;
+    }
+
+    public static function dptInventory(): array
+    {
+        $out=[];
+        foreach(['3.007'=>'{EB931B1A-3A4A-47E9-AC67-D2A0D285B60C}','5.001'=>'{EBD0EE8D-DFA5-449F-BBE4-49CFC5F0EEB4}'] as $dpt=>$module)
+            foreach(IPS_GetInstanceListByModuleID($module) as $id) {
+                try {
+                    $c=json_decode(IPS_GetConfiguration($id),true,512,JSON_THROW_ON_ERROR);
+                    if((int)($c['Dimension']??0)!==(int)substr($dpt,2))continue;
+                    $mapping=$c['Mapping']??[];
+                    $maps=is_array($mapping)?$mapping:json_decode((string)$mapping,true);
+                    $addresses=[];
+                    foreach(array_merge([$c],is_array($maps)?$maps:[]) as $index=>$m) {
+                        if(!is_array($m)||!isset($m['Address1'],$m['Address2'],$m['Address3']))continue;
+                        $ga=implode('/',[$m['Address1'],$m['Address2'],$m['Address3']]);
+                        if(!preg_match('/^\d{1,2}\/\d\/\d{1,3}$/D',$ga))continue;
+                        $addresses[]=['ga'=>$ga,'role'=>$index===0?'primary':'mapping'];
+                    }
+                    $out[]=['id'=>$id,'name'=>IPS_GetName($id),'dpt'=>$dpt,'receive'=>(bool)($c['CapabilityReceive']??false),'addresses'=>$addresses];
+                }catch(Throwable $e){continue;}
+            }
+        return $out;
+    }
+
+    /** Redact credential fields and opaque values before writing a user-shareable file.
+     * Raw request bodies, auth headers, transcripts and arbitrary string variable values are not exported. */
+    public static function redact(mixed $v,string $key='',int $depth=0): mixed
+    {
+        if(preg_match('/password|passwort|secret|token|api.?key|authorization|cookie|credential|signing.?key|private.?key|session.?id|raw.?request|raw.?response|transcript|(?:^|_)url$|(?:^|_)host$|webhook|email/i',$key))return '[ausgeblendet]';
+        if($depth>30)return '[Tiefenlimit]';
+        if(is_array($v)){
+            $out=[];foreach($v as $k=>$x)$out[$k]=self::redact($x,(string)$k,$depth+1);
+            return $out;
+        }
+        if(!is_string($v))return $v;
+        // Nested JSON strings are common in catalog rules; sanitize decoded contents too.
+        if(strlen($v)<=256*1024&&preg_match('/^\s*[\[{]/',$v)){
+            $decoded=json_decode($v,true);
+            if(is_array($decoded))return self::redact($decoded,'',$depth+1);
+        }
+        // Never export credential-like log lines or endpoint details.
+        if(preg_match('/(?:authorization|bearer|password|passwort|api.?key|access.?token|refresh.?token|secret|cookie)\s*[:=]|\bBearer\s+\S+/i',$v))return '[vertraulicher Inhalt ausgeblendet]';
+        $v=preg_replace('~(?:https?|rtsp|smb|wss?)://[^\s"<>]+~i','[Adresse ausgeblendet]',$v)??'';
+        $v=preg_replace('/\b(?:sk-[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_.-]+)\b/','[Schlüssel ausgeblendet]',$v)??'';
+        return mb_substr($v,0,8*1024);
+    }
+
+    public static function readCatalog(int $id): array
+    {
+        if($id<=0||!IPS_ScriptExists($id))return ['id'=>$id,'state'=>'missing'];
+        try {
+            [$catalog,$hash]=IAHLightingCatalog::read($id);
+            return ['id'=>$id,'state'=>'available','hash'=>$hash,'catalog'=>self::redact($catalog)];
+        }catch(Throwable $e){return ['id'=>$id,'state'=>'not_static_or_unavailable'];}
+    }
+
+    /** All catalog domains, not only lighting. Only explicit variable roles are inspected, no commands executed. */
+    public static function catalogVariables(array $catalog): array
+    {
+        $ids=[];$rooms=$catalog['rooms']??$catalog;
+        foreach($rooms as $room=>$r) foreach((array)($r['domains']??[]) as $domain=>$groups)
+            foreach((array)$groups as $group=>$devices) foreach((array)$devices as $key=>$device) {
+                if(!is_array($device))continue;
+                $bindings=(array)($device['ai']['variables']??[]);
+                foreach(['state','toggle','value','set','id'] as $role)if(isset($device[$role]))$bindings[$role]=$device[$role];
+                foreach($bindings as $role=>$id)if((is_int($id)||(is_string($id)&&ctype_digit($id)))&&(int)$id>0)
+                    $ids[(int)$id][]=['room'=>$room,'domain'=>$domain,'group'=>$group,'device'=>$key,'role'=>$role];
+            }
+        $result=[];
+        foreach(array_slice($ids,0,1500,true) as $id=>$uses) {
+            $entry=['id'=>$id,'uses'=>$uses,'exists'=>IPS_VariableExists($id)];
+            if($entry['exists']){
+                $m=IPS_GetVariable($id);$entry['type']=$m['VariableType']??null;$entry['updated']=$m['VariableUpdated']??null;
+                $entry['action']=$m['VariableAction']??0;$entry['customAction']=$m['VariableCustomAction']??0;
+                $value=GetValue($id);
+                if(is_bool($value)||is_int($value)||is_float($value))$entry['value']=$value;
+            }
+            $result[]=$entry;
+        }
+        return ['total'=>count($ids),'truncated'=>count($ids)>count($result),'variables'=>$result,'note'=>'Nur explizite Katalogreferenzen; String-Messwerte werden aus Datenschutzgründen nicht exportiert.'];
+    }
+
+    public static function child(int $parent,string $ident): int
+    {
+        foreach(IPS_GetChildrenIDs($parent) as $id)if((IPS_GetObject($id)['ObjectIdent']??'')===$ident)return $id;
+        return 0;
+    }
+
+    public static function variable(int $parent,string $ident): mixed
+    {
+        $id=self::child($parent,$ident);
+        return $id&&IPS_VariableExists($id)?GetValue($id):null;
+    }
+
+    public static function recentLogs(string $raw,int $limit=100): array
+    {
+        $lines=preg_split('/\R/',substr($raw,-256*1024))?:[];
+        $result=[];
+        foreach(array_slice($lines,-$limit) as $line){
+            if(trim($line)==='')continue;
+            // Do not export arbitrary complete request bodies or authentication material.
+            if(preg_match('/authorization|bearer|password|passwort|api.?key|token|secret|cookie|raw.?request|raw.?response/i',$line)){$result[]='[vertrauliche Meldung ausgeblendet]';continue;}
+            $result[]=self::redact($line);
+        }
+        return $result;
+    }
+
+    public static function systemWarnings(string $dir): array
+    {
+        $files=array_merge(glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.log')?:[],glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.txt')?:[]);
+        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];
+        foreach(array_reverse(array_slice($files,0,3)) as $path){
+            if(!is_file($path)||!is_readable($path))continue;
+            $h=@fopen($path,'rb');if(!$h)continue;
+            try {
+                $offset=max(0,(int)filesize($path)-1024*1024);
+                if(fseek($h,$offset)!==0)continue;
+                if($offset)fgets($h);
+                while(($line=fgets($h))!==false){
+                    if(!preg_match('/warning|warnung|fatal|error|fehler|konnte daten nicht konvertieren|timerpool/i',$line))continue;
+                    $result=array_slice(array_merge($result,self::recentLogs($line,2)),-100);
+                }
+            }finally{fclose($h);}
+        }
+        return ['state'=>$files?'bounded_local_log':'not_available','messages'=>$result,'note'=>'Bis zu 100 relevante lokale Warnungen, zuletzt gelesene Dateien; keine vollständige Meldungshistorie.'];
+    }
+}
