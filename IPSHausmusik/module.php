@@ -190,10 +190,12 @@ class IPSHausmusik extends IPSModule
             $s=$r['displayStatus']??'idle';
             $r['statusText']=($r['status']??'')==='unmapped'?'Nicht zugeordnet':($labels[$s]??'Unbekannt');
             if (($r['available']??null)===false) $r['statusText']='Echo offline · '.$r['statusText'];
+            $r['providerText']=['plex'=>'Plex','navidrome'=>'Navidrome'][$r['provider']??'']??'–';
             $r['last']=$date($r['lastEventAt']??0);$devices[]=$r;
         }
         $events=[];
         foreach (array_reverse($d['transitions']??[]) as $r) {
+            $r['providerText']=['plex'=>'Plex','navidrome'=>'Navidrome'][$r['provider']??'']??'–';
             $r['atText']=$date($r['at']??0);$r['echoText']=$names[(int)($r['echo']??0)]??'Nicht zugeordnet';$events[]=$r;
         }
         return ['MusicSystemStatus'=>['caption'=>$status],'MusicHealthRows'=>['values'=>$h['checks']??[]],
@@ -235,6 +237,13 @@ class IPSHausmusik extends IPSModule
     {
         try {$d=json_decode(IAH_HausmusikTestConnection($this->source()),true);} catch(Throwable $ignored) {$d=[];}
         $this->UpdateFormField('NavTestStatus','caption',$d['message']??'Verbindungstest fehlgeschlagen.');
+        $this->RefreshMusicDiagnostics();
+    }
+    public function MusicMapEcho(): void
+    {
+        try {$d=json_decode(IAH_HausmusikUiCommand($this->source(),$this->ReadPropertyInteger('OwnAudioTestEchoId'),'map','',''),true);}
+        catch(Throwable $ignored) {$d=[];}
+        $this->UpdateFormField('MusicMapStatus','caption',$d['message']??'Zuordnung fehlgeschlagen.');
         $this->RefreshMusicDiagnostics();
     }
     public function MusicTestEcho(): void

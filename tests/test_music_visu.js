@@ -60,4 +60,5 @@ assert.equal(ids.rows.children[0].children[1].children[0].textContent,'Plex Test
 ids.rows.children[0].children[2].click();sent=next();assert.equal(sent.kind,'plex_artistAlbums');assert.equal(sent.id,'px-9');drain();
 ids.playAll.click();sent=next();assert.equal(sent.kind,'plex_artist');assert.equal(sent.id,'px-9');drain();
 ids.navSource.click();sent=next();assert.equal(sent.kind,'navidrome_artist');drain();
+ids.mapEcho.click();sent=next();assert.equal(sent.command,'map');assert.equal(sent.echo,11);drain();
 console.log('OK: parallel sources, tile JavaScript navigation, artist, playlist context, append, favorites, queue jump, Home, pause and volume');

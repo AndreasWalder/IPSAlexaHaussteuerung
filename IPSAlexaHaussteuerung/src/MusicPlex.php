@@ -302,7 +302,32 @@ final class IAHMusicPlex
                 } else $put('Signierter Plex-Musikstream','Nicht geprüft','Kein kompatibler Beispieltitel oder Proxy fehlt.');
             }
         } catch(Throwable $ignored) { $put('Plex API / Bibliothek','Fehler','Anmeldung oder Bibliotheksabfrage fehlgeschlagen.'); }
-        $put('Video-Pilot',self::videoEnabled($p)?'Prüfen':'Deaktiviert','VideoApp und echtes Echo Show separat prüfen.');
+        if (!empty($p['OwnAudioPlexVideoEnabled']) && !self::videoEnabled($p)) {
+            $put('Video-Pilot','Fehler','Aktivierung und separate Video-Bibliotheks-ID prüfen.');
+        } elseif (!self::videoEnabled($p)) {
+            $put('Video-Pilot','Deaktiviert','VideoApp und echtes Echo Show separat prüfen.');
+        } else {
+            $put('Video-Pilot','Prüfen','Keine Wiedergabe gestartet. VideoApp am Echo Show separat testen.');
+            try {
+                $section=(int)$p['OwnAudioPlexVideoSection'];$type=null;
+                foreach (self::sections($p) as $s) if ((int)$s['id']===$section)
+                    $type=['movie'=>1,'show'=>4][$s['type']]??null;
+                $put('Video-Bibliothek',$type===null?'Fehler':'OK',$type===null?'Film- oder Serienbibliotheks-ID prüfen.':'Konfigurierte Videobibliothek gefunden.');
+                if ($type!==null) {
+                    $raw=self::list($p,'video','',0,100,['type'=>$type]);
+                    $sample=null;
+                    foreach (self::convert($raw,'video',$section) as $row)
+                        if ($row['plexFormat']==='mp4') {$sample=$row;break;}
+                    $url=$sample===null?null:self::streamUrl($p,$sample['id'],'mp4','video');
+                    if ($url===null) $put('Signierter Plex-Videostream','Nicht geprüft','In den ersten 100 Einträgen kein kompatibles MP4 gefunden.');
+                    else {
+                        $h=IAHMusicHealth::head($url,true);
+                        $ok=$h['tls']&&in_array($h['http'],[200,206],true)&&$h['mime']==='video/mp4';
+                        $put('Signierter Plex-Videostream',$ok?'OK':'Fehler','HEAD HTTP '.$h['http'].'; keine Wiedergabe gestartet.');
+                    }
+                }
+            } catch(Throwable $ignored) {$put('Plex Video-API','Fehler','Videobibliothek konnte nicht geprüft werden.');}
+        }
         $put('Firewall / Alexa-Signatur','Nicht geprüft','Router, NAS-Firewall und Patami-Signaturmodus separat prüfen.');
         return ['checkedAt'=>time(),'source'=>'plex','checks'=>$checks,'inventory'=>$inventory,'certificateExpires'=>$cert];
     }

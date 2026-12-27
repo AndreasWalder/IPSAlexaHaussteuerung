@@ -146,6 +146,19 @@ ck($r['directive']['audioItem']['metadata']['title']==='C','tile queue jump exac
 ck($ui(11,'home')['ok']&&end($sent)===[11,'starte haussteuerung'],'explicit Echo home command');
 ck($dispatch($key,'IntentRequest','HausmusikResumeIntent')['directive']['type']==='AudioPlayer.Play','explicit resume works on same echo');
 ck($dispatch(hash('sha256','unknown'),'IntentRequest','HausmusikResumeIntent')['code']==='queue_empty','resume never guesses target');
+// Mapping does not start music, and retains the already known queue of that device.
+$prior=json_decode($m->attrs['HausmusikState'],true)['sessions'][$other];
+ck($ui(12,'map')['ok'],'explicit map request for second Echo');
+ck(!$ui(11,'map')['ok'],'one pending map at a time');
+ck($dispatch($key,'IntentRequest','HausmusikUiIntent')['code']==='queue_wrong_echo','already mapped other device rejected');
+$r=$dispatch($other,'IntentRequest','HausmusikUiIntent');
+ck($r['code']==='echo_mapped'&&!isset($r['directive']),'map callback has no playback directive');
+$after=json_decode($m->attrs['HausmusikState'],true);
+ck($after['mapping']['12']===$other&&$after['sessions'][$other]===array_replace($prior,['echo'=>12]),'mapping preserves queue and assigns Echo');
+ck($dispatch($other,'IntentRequest','HausmusikUiIntent')['code']==='queue_no_pending','mapping callback replay rejected');
+ck(!$ui(12,'map')['ok'],'no silent remapping');
+$shot=json_decode($m->HausmusikSnapshot(12),true);
+ck($shot['state']['provider']==='navidrome'&&$shot['deviceStatus'][1]['mapped']&&$shot['deviceStatus'][1]['provider']==='navidrome','mapped status identifies actual provider');
 $m->launch=[['id'=>'licht','title'=>'Licht','custom'=>'original']];$m->draft=null;
 ck(str_contains($m->HausmusikStageAplTile(),'in EDIT angelegt'),'stage APL tile');
 ck(count($m->launch)===1&&count($m->draft)===2&&$m->draft[0]===$m->launch[0],'preserve PROD and existing tile data');

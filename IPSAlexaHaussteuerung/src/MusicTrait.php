@@ -134,7 +134,11 @@ trait IAHMusicTrait
                 return $json(IAHMusicQueue::result('apl_tile_missing','Hausmusik-Startkachel ist noch nicht veröffentlicht.'));
             if (!IAHMusicPlex::enabled($p)&&!IAHMusicPlex::videoEnabled($p))
                 return $json(IAHMusicQueue::result('apl_disabled','Hausmusik oder die Musikbibliothek ist deaktiviert.'));
-            if ($e['command']==='videoPlay') return $json(IAHMusicPlex::video($p,$e['id']));
+            if ($e['command']==='videoPlay') {
+                $r=IAHMusicPlex::video($p,$e['id']);
+                $this->musicLogProvider($r+['provider'=>'plex']);
+                return $json($r);
+            }
             if ($e['command']==='browse') {
                 if (!IAHMusicPlex::enabled($p)&&$e['kind']!=='video') $e=['command'=>'browse','kind'=>'video','id'=>'','offset'=>0];
                 $this->musicLocked(static function(array &$s) use($e,$key): array {
@@ -182,7 +186,7 @@ trait IAHMusicTrait
             }
             // Native Play and Stop still use the proven AudioPlayer response path.
             // Non-play actions stay in the music UI instead of closing the skill.
-            if (isset($r['directive'])) return $json($r);
+            if (isset($r['directive'])) { $this->musicLogProvider($r); return $json($r); }
             $s=$this->musicState();
             $view=$s['views'][$key]??['kind'=>'artist','id'=>'','offset'=>0];
             $page=$this->musicAplPage($p,$key,$view,(string)($r['speech']??''));
@@ -217,6 +221,15 @@ trait IAHMusicTrait
         } catch(Throwable $ignored) {}
     }
 
+    private function musicLogProvider(array $r): void
+    {
+        $provider=$r['provider']??'';
+        $code=$r['code']??'';
+        if (in_array($provider,['plex','navidrome'],true)
+            && preg_match('/^[a-z_]{1,60}$/D',(string)$code))
+            $this->HausmusikDiagnostic('Hausmusik.source provider='.$provider.' event='.$code);
+    }
+
     public function HausmusikDiagnosticData(): string
     {
         try {
@@ -226,6 +239,7 @@ trait IAHMusicTrait
             $health=json_decode($this->ReadAttributeString('HausmusikHealth'),true);
             $sessions=[];
             foreach ($s['sessions']??[] as $q) $sessions[]=['echo'=>(int)($q['echo']??0),'status'=>(string)($q['status']??''),
+                'provider'=>IAHMusicQueue::provider(IAHMusicQueue::track($q)),
                 'tracks'=>count($q['tracks']??[]),'position'=>(int)($q['pos']??0)+1,
                 'nextAvailable'=>isset($q['order'][(int)($q['pos']??0)+1])||!empty($q['loop']),
                 'nextEnqueued'=>!empty($q['nextToken']),'interrupted'=>!empty($q['interrupted'])];
@@ -237,7 +251,7 @@ trait IAHMusicTrait
             return json_encode(['owner'=>(int)$p['configOwner'],'musicEnabled'=>$p['OwnAudioEnabled'],'queueEnabled'=>$p['OwnAudioQueueEnabled'],
                 'navEnabled'=>$p['OwnAudioNavEnabled'],'navServerValid'=>IAHNavidrome::localServer($p['OwnAudioNavServer'])!==null,
                 'navUserSet'=>$p['OwnAudioNavUser']!=='','navPasswordSet'=>$p['OwnAudioNavPassword']!=='',
-                'source'=>IAHMusicPlex::defaultSource($p),'sources'=>IAHMusicPlex::sources($p),
+                'source'=>IAHMusicPlex::defaultSource($p),'defaultSource'=>IAHMusicPlex::defaultSource($p),'sources'=>IAHMusicPlex::sources($p),
                 'plexEnabled'=>!empty($p['OwnAudioPlexEnabled']),'plexConfigured'=>IAHMusicPlex::config($p),'plexVideoEnabled'=>IAHMusicPlex::videoEnabled($p),
                 'proxyConfigured'=>IAHNavidrome::streamUrl($p,'config-check')!==null,
                 'plexProxyConfigured'=>IAHMusicPlex::streamUrl($p,'px-1','mp3')!==null,
@@ -363,7 +377,12 @@ trait IAHMusicTrait
                         return IAHMusicQueue::control($q,$p,$cmd);
                     }
                     $wasAutomatic=!empty($q['autoNext'])||($q['status']??'')==='transition'||(($q['nextToken']??'')!==''&&$q['nextToken']===$token);
+                    // Capture the callback provider before queue advancement; an ENQUEUE
+                    // directive has its own next-track provider (mixed queues are valid).
+                    $eventTrack=IAHMusicQueue::track($q,(($q['nextToken']??'')!==''&&$q['nextToken']===$token)?(int)$q['nextPos']:null);
                     $r=IAHMusicQueue::event($q,$p,$type,$token,$offset);
+                    if (!in_array($r['code'],['queue_stale','queue_ignored'],true))
+                        $r+=['provider'=>IAHMusicQueue::provider($eventTrack)];
                     if (!in_array($r['code'],['queue_stale','queue_ignored'],true)) {
                         $q['lastEventAt']=time();$q['lastEvent']=$type;
                         if ($type==='AudioPlayer.PlaybackFinished'&&$r['code']==='nav_play_sent') $q['autoNext']=true;
@@ -388,7 +407,16 @@ trait IAHMusicTrait
                         return IAHMusicQueue::result('queue_wrong_echo','Dieses Echo ist nicht das ausgewählte Gerät.');
                     }
                     // First explicit, targeted text request binds the device; never fan out.
+                    if (!$this->musicEchoValid($echo)) {
+                        $s['pending']=null;
+                        return IAHMusicQueue::result('queue_target_missing','Ausgewähltes Echo ist nicht verfügbar.');
+                    }
                     $s['pending']=null;
+                    if (($pending['command']??'')==='map') {
+                        $s['mapping'][(string)$echo]=$resolved;
+                        if (isset($s['sessions'][$resolved])) $s['sessions'][$resolved]['echo']=$echo;
+                        return IAHMusicQueue::result('echo_mapped','Echo-Zuordnung bestätigt.');
+                    }
                     if (($pending['command']??'')==='play') {
                         $new=IAHMusicQueue::start($pending['tracks']??[],$echo);
                         if (is_array($pending['source']??null)) $new['source']=$pending['source'];
@@ -437,6 +465,8 @@ trait IAHMusicTrait
                 return IAHMusicQueue::control($q,$p,$command);
             });
         } catch (Throwable $ignored) { $result=IAHMusicQueue::result('queue_error','Hausmusik konnte nicht verarbeitet werden.'); }
+        $this->musicLogProvider($result);
+        if (($result['code']??'')==='echo_mapped') $this->HausmusikDiagnostic('echo_mapping_confirmed');
         return json_encode($result,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
@@ -538,7 +568,7 @@ trait IAHMusicTrait
             $track=IAHMusicQueue::track($q);
             $devices[]=['id'=>$id,'name'=>IAHMusicCatalogue::clean(IPS_GetName($id)),'available'=>$this->musicEchoValid($id),
                 'mapped'=>$key!=='','status'=>$key===''?'unmapped':($q['status']??'idle'),
-                'title'=>$track['title']??'','artist'=>$track['artist']??'','album'=>$track['album']??'',
+                'provider'=>IAHMusicQueue::provider($track),'title'=>$track['title']??'','artist'=>$track['artist']??'','album'=>$track['album']??'',
                 'position'=>isset($q['pos'])?(int)$q['pos']+1:0,'total'=>count($q['order']??[])]
                 + IAHMusicQueue::display($q);
         }
@@ -547,7 +577,7 @@ trait IAHMusicTrait
             if (isset($known[$key])) continue;
             $track=IAHMusicQueue::track($q);
             $devices[]=['id'=>0,'name'=>'Alexa ohne Echo-Zuordnung '.(++$n),'available'=>null,'mapped'=>false,
-                'status'=>$q['status']??'idle','title'=>$track['title']??'','artist'=>$track['artist']??'','album'=>$track['album']??'',
+                'status'=>$q['status']??'idle','provider'=>IAHMusicQueue::provider($track),'title'=>$track['title']??'','artist'=>$track['artist']??'','album'=>$track['album']??'',
                 'position'=>(int)($q['pos']??0)+1,'total'=>count($q['order']??[])]
                 + IAHMusicQueue::display($q);
         }
@@ -558,7 +588,7 @@ trait IAHMusicTrait
     {
         $track=IAHMusicQueue::track($q);
         $s['transitions'][]=['at'=>time(),'echo'=>(int)($q['echo']??0),'event'=>$event,'result'=>$code,
-            'title'=>$track['title']??'','position'=>(int)($q['pos']??0)+1];
+            'provider'=>IAHMusicQueue::provider($track),'title'=>$track['title']??'','position'=>(int)($q['pos']??0)+1];
         $s['transitions']=array_slice($s['transitions'],-80);
     }
 
@@ -658,7 +688,7 @@ trait IAHMusicTrait
                 });
                 return json_encode(['ok'=>$r['code']==='queue_appended','message'=>$r['speech']??'Warteschlange beschäftigt.']);
             }
-            if (!in_array($command,['play','jump','playFrom','pause','resume','stop','next','previous','restart','shuffle_on','shuffle_off','loop_on','loop_off'],true))
+            if (!in_array($command,['map','play','jump','playFrom','pause','resume','stop','next','previous','restart','shuffle_on','shuffle_off','loop_on','loop_off'],true))
                 return json_encode(['ok'=>false,'message'=>'Unbekannter Musikbefehl.']);
             $position=0;$source=[];
             if ($command==='playFrom') {
@@ -687,14 +717,15 @@ trait IAHMusicTrait
             $r=$this->musicLocked(static function(array &$s) use($echo,$command,$tracks,$lease,$position,$source,$id): array {
                 if (is_array($s['pending']) && ($s['pending']['until']??0)>=time()) return ['ok'=>false,'message'=>'Ein Musikbefehl wartet noch auf Alexa.'];
                 $key=$s['mapping'][(string)$echo]??'';
-                if ($command!=='play' && ($key==='' || !isset($s['sessions'][$key]))) return ['ok'=>false,'message'=>'Auf diesem Echo zuerst Musik aus dieser Übersicht starten.'];
+                if ($command==='map' && $key!=='') return ['ok'=>false,'message'=>'Echo ist bereits zugeordnet.'];
+                if (!in_array($command,['play','map'],true) && ($key==='' || !isset($s['sessions'][$key]))) return ['ok'=>false,'message'=>'Auf diesem Echo zuerst Musik aus dieser Übersicht starten.'];
                 $s['pending']=['echo'=>$echo,'command'=>$command,'tracks'=>$tracks,'lease'=>$lease,'position'=>$position,'source'=>$source,'songId'=>$command==='jump'?$id:'','until'=>time()+45];
                 return ['ok'=>true];
             });
             if (empty($r['ok'])) return json_encode(['ok'=>false,'message'=>$r['message']??'Musik beschäftigt.']);
             if (ECHOREMOTE_TextCommand($echo,'sage '.$invocation.' befehl musikstart')===true) {
-                $this->HausmusikDiagnostic('ui_echo_command_accepted');
-                return json_encode(['ok'=>true,'waiting'=>true,'message'=>'Echo-Befehl angenommen; warte auf Alexa.']);
+                $this->HausmusikDiagnostic($command==='map'?'echo_mapping_requested':'ui_echo_command_accepted');
+                return json_encode(['ok'=>true,'waiting'=>true,'message'=>$command==='map'?'Zuordnung angefordert. Nur die Alexa-Rückmeldung bestätigt sie.':'Echo-Befehl angenommen; warte auf Alexa.']);
             }
         } catch(Throwable $ignored) {}
         if ($lease!=='') $this->musicLocked(static function(array &$s) use($lease): array {
