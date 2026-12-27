@@ -104,7 +104,8 @@ final class IAHMusicApl
             $rkind=(string)($r['kind']??'');$rid=(string)($r['id']??'');
             if (!IAHNavidrome::validId($rid) || !in_array($rkind,['artist','album','playlist','song','video'],true)) continue;
             $nested=['artist'=>'artistAlbums','album'=>'albumSongs','playlist'=>'playlistSongs'][$rkind]??'';
-            $list[]=['title'=>IAHMusicCatalogue::clean($r['title']??''),'subtitle'=>IAHMusicCatalogue::clean($r['artist']??''),
+            $list[]=['title'=>IAHMusicCatalogue::clean($r['title']??''),'subtitle'=>IAHMusicCatalogue::clean($rkind==='video'&&($r['plexFormat']??'')!=='mp4'?'Nicht direkt kompatibel':($r['artist']??'')),
+                'playable'=>$rkind!=='video'||($r['plexFormat']??'')==='mp4',
                 'kind'=>$rkind,'scopedKind'=>in_array($rkind,['song','artist','album','playlist'],true)?(($r['provider']??'')==='plex'?'plex_':'navidrome_').$rkind:$rkind,'id'=>$rid,'nested'=>$nested!==''?$scope($nested):'','index'=>$offset+$rowIndex,
                 'favorite'=>in_array($rid,$state['favoriteIds']??[],true),
                 'current'=>$kind==='queue'&&$offset+$rowIndex===(int)($state['position']??-1)];
@@ -126,14 +127,17 @@ final class IAHMusicApl
                 self::button('+', ['iahHausmusik','append','${data.scopedKind}','${data.id}'],'#364B5C',in_array($kind,['queue','video'],true)?'${false}':'${true}'),
                 self::button('☆',['iahHausmusik','favorite','${data.id}',1,'${data.scopedKind}'],'#364B5C','${data.kind == "song" && !data.favorite}'),
                 self::button('★',['iahHausmusik','favorite','${data.id}',0,'${data.scopedKind}'],'#087E80','${data.kind == "song" && data.favorite}'),
-                self::button('▶',$playArgs)
+                self::button('▶',$playArgs,'#087E80','${data.playable}')
             ]]];
         // Exact 4-argument play events; separate wrappers for playable single songs.
         $row['item']['items'][0]['when']='${data.nested != ""}';
         $row['item']['items'][0]['onPress']['arguments']=['iahHausmusik','browse','${data.nested}','${data.id}',0];
-        array_splice($row['item']['items'],1,0,[['type'=>'TouchWrapper','when'=>'${data.nested == ""}','grow'=>1,'shrink'=>1,
+        array_splice($row['item']['items'],1,0,[['type'=>'TouchWrapper','when'=>'${data.nested == "" && data.playable}','grow'=>1,'shrink'=>1,
             'accessibilityLabel'=>'${data.title}','onPress'=>['type'=>'SendEvent','arguments'=>$playArgs],
             'item'=>['type'=>'Container','items'=>[$text,['type'=>'Text','text'=>'${data.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]]]]]);
+        // Unsupported video remains visible but cannot launch even by tapping its title.
+        array_splice($row['item']['items'],2,0,[['type'=>'Container','when'=>'${!data.playable}','grow'=>1,'items'=>[
+            $text,['type'=>'Text','text'=>'${data.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]]]]);
         $header=['type'=>'Container','direction'=>'row','alignItems'=>'center','items'=>[
             ['type'=>'Text','text'=>'Hausmusik','fontWeight'=>'bold','fontSize'=>'${viewport.width >= 700 ? 34 : 24}',
                 'color'=>'#50DBD0','grow'=>1], self::button('Haussteuerung',['GetHaus','home'],'#364B5C')]];
@@ -185,6 +189,6 @@ final class IAHMusicApl
             'parameters'=>['payload'],'items'=>[['type'=>'Container','width'=>'100%','height'=>'100%','padding'=>'12dp',
                 'backgroundColor'=>'#13232F','items'=>$items]]]],
             'ds'=>['music'=>['rows'=>$list,'message'=>$error!==''?$error:($list===[]?'Keine Einträge gefunden.':''),
-                'status'=>$status.(!empty($state['total'])?' · Titel '.((int)$state['position']+1).' / '.(int)$state['total']:''),'track'=>IAHMusicCatalogue::clean($track['title']??''),'subtitle'=>IAHMusicCatalogue::clean(implode(' · ',array_filter([$track['artist']??'',$track['album']??'']))),'cover'=>(string)($state['cover']??''),'warning'=>(string)($state['warning']??'')]]];
+                'status'=>$status.($track?(' · '.(IAHMusicQueue::provider($track)==='plex'?'Plex':'Navidrome')):'').(!empty($state['total'])?' · Titel '.((int)$state['position']+1).' / '.(int)$state['total']:''),'track'=>IAHMusicCatalogue::clean($track['title']??''),'subtitle'=>IAHMusicCatalogue::clean(implode(' · ',array_filter([$track['artist']??'',$track['album']??'']))),'cover'=>(string)($state['cover']??''),'warning'=>(string)($state['warning']??'')]]];
     }
 }

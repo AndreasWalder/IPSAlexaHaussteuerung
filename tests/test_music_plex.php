@@ -67,4 +67,12 @@ ck(IAHMusicApl::event(['iahHausmusik','browse','plex_artist','',0],IAHMusicApl::
 ck(IAHMusicApl::event(['iahHausmusik','playFrom','plex_album','px-12','px-8',0],IAHMusicApl::TOKEN)['kind']==='plex_album','APL source playFrom');
 $page=IAHMusicApl::page(['kind'=>'plex_artist','id'=>'','offset'=>0],['rows'=>[['id'=>'px-8','kind'=>'artist','title'=>'Fixture Artist','provider'=>'plex']]],['sources'=>['navidrome','plex'],'source'=>'plex']);
 ck($page['ds']['music']['rows'][0]['nested']==='plex_artistAlbums'&&str_contains(json_encode($page),'navidrome_artist'),'both APL buttons and scoped drilldown');
+ck(IAHMusicQueue::publicState($q)['provider']==='plex','actual queue provider');
+$mixed=IAHMusicQueue::start([$rows[0],['id'=>'nav-song','title'=>'Navidrome test']]);
+$both=array_replace($both,['OwnAudioNavSigningKey'=>str_repeat('b',64)]);
+$playing=IAHMusicQueue::play($mixed,$both,0);
+ck($playing['provider']==='plex','issued Plex directive source');
+ck(IAHMusicQueue::provider(IAHMusicQueue::track($mixed,1))==='navidrome','mixed queue next source derived from track');
+$page=IAHMusicApl::page(['kind'=>'video','id'=>'','offset'=>0],['rows'=>[['id'=>'px-20','kind'=>'video','title'=>'Supported','plexFormat'=>'mp4'],['id'=>'px-21','kind'=>'video','title'=>'Unsupported','plexFormat'=>'']]],['videoEnabled'=>true]);
+ck($page['ds']['music']['rows'][0]['playable']&&!$page['ds']['music']['rows'][1]['playable'],'video launch limited to compatible rows');
 echo "Plex adapter, direct format, dual sources, queue, APL, signing tests passed\n";

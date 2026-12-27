@@ -218,6 +218,16 @@
           "type": "Label",
           "name": "MusicTestStatus",
           "caption": "Erst Einstellungen übernehmen, anschließend testen."
+        },
+        {
+          "type": "Button",
+          "caption": "Gespeichertes Standard-Echo zuordnen (ohne Musikstart)",
+          "onClick": "IAHMUSIC_MusicMapEcho($id);"
+        },
+        {
+          "type": "Label",
+          "name": "MusicMapStatus",
+          "caption": "Echo auswählen, übernehmen, Zuordnung starten. Alexa-Rückmeldung abwarten; ein laufender Titel kann kurz unterbrochen werden."
         }
       ]
     },
@@ -529,6 +539,12 @@
               "save": false
             },
             {
+              "name": "providerText",
+              "caption": "Quelle",
+              "width": "110px",
+              "save": false
+            },
+            {
               "name": "title",
               "caption": "Titel",
               "width": "auto",
@@ -574,6 +590,12 @@
               "name": "echoText",
               "caption": "Echo",
               "width": "120px",
+              "save": false
+            },
+            {
+              "name": "providerText",
+              "caption": "Quelle",
+              "width": "110px",
               "save": false
             },
             {

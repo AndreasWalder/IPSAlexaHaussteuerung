@@ -323,6 +323,12 @@ final class IAHMusicQueue
         $i = $s['order'][$pos ?? ($s['pos'] ?? 0)] ?? null;
         return is_int($i) ? ($s['tracks'][$i] ?? null) : null;
     }
+    /** The playing track, not the catalogue tab or default library, identifies the provider. */
+    public static function provider(?array $track): string
+    {
+        if (!$track) return '';
+        return ($track['provider']??'')==='plex'?'plex':'navidrome';
+    }
     private static function next(array $s): ?int
     {
         $p = (int)$s['pos']+1;
@@ -346,7 +352,7 @@ final class IAHMusicQueue
         $s['updated']=time();
         return self::result($enqueue ? 'queue_enqueued' : 'nav_play_sent', $enqueue ? '' : 'Ich starte '.$t['title'].'.',
             ['type'=>'AudioPlayer.Play','playBehavior'=>$enqueue?'ENQUEUE':'REPLACE_ALL',
-             'audioItem'=>IAHOwnAudio::audioItem(IAHMusicPlex::artProps($props),$stream,$t['title'],IAHMusicCatalogue::clean(implode(' · ',array_filter([$t['artist'],$t['album']]))),(string)($t['coverId']??''))]);
+             'audioItem'=>IAHOwnAudio::audioItem(IAHMusicPlex::artProps($props),$stream,$t['title'],IAHMusicCatalogue::clean(implode(' · ',array_filter([$t['artist'],$t['album']]))),(string)($t['coverId']??''))]) + ['provider'=>self::provider($t)];
     }
     /** Append without disturbing current or already enqueued tracks. */
     public static function append(array &$s,array $tracks): array
@@ -490,6 +496,7 @@ final class IAHMusicQueue
     {
         return ['status'=>$s['status']??'idle','track'=>self::track($s),'position'=>(int)($s['pos']??0),
             'total'=>count($s['order']??[]),'queue'=>array_values(array_filter(array_map(static fn($i)=>$s['tracks'][$i]??null,$s['order']??[]))),
+            'provider'=>self::provider(self::track($s)),
             'source'=>is_array($s['source']??null)?array_intersect_key($s['source'],['kind'=>true,'id'=>true]):[],
             'offset'=>(int)($s['offset']??0),'updated'=>(int)($s['updated']??0),'shuffle'=>(bool)($s['shuffle']??false),'loop'=>(bool)($s['loop']??false)]
             +self::display($s);
