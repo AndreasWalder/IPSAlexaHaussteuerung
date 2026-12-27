@@ -50,6 +50,9 @@ check(IAHHomeDiagnosticsCore::correlations($rows,$events,$night)===[],'observed 
 
 function IPS_GetInstanceListByModuleID(string $id):array {return [7];}
 function IHD_GetVoiceSummary(int $instance,int $catalog):string {
+    if($catalog===4) return json_encode(['at'=>time(),'findings'=>0,'count'=>2,'coverage'=>['knx'=>'filtered','knxGap'=>false],
+        'rooms'=>[['name'=>'Stiegenhaus','count'=>1,'findings'=>0],['name'=>'Keller Stiegenhaus','count'=>1,'findings'=>0,
+            'statusQuality'=>['command_estimate'=>1],'statusDetails'=>[['title'=>'Deckenlicht','quality'=>'command_estimate','value'=>true]]]]]);
     if($catalog===3) return json_encode(['at'=>time(),'findings'=>2,'count'=>3,'coverage'=>['knx'=>'filtered','knxGap'=>false,'knxObservation'=>'logger_max_lines_reached']]);
     return $catalog===1?json_encode(['at'=>time(),'findings'=>2,'count'=>3,'coverage'=>['knx'=>'filtered','knxGap'=>false],
         'lighting'=>['would_on'=>1,'disabled'=>2]]):'{}';
@@ -59,4 +62,45 @@ check(IAHHomeDiagnosticsVoice::answer('Was meldet die Lichtautomatik?',2)['dataS
 check(IAHHomeDiagnosticsVoice::answer('Schalte das Licht ein',1)===null,'no command route');
 $stoppedAnswer=IAHHomeDiagnosticsVoice::answer('Gibt es Probleme mit der Lichtsteuerung?',3);
 check($stoppedAnswer['dataStatus']==='partial'&&str_contains($stoppedAnswer['answer'],'Zeilenlimit'),'voice reports source stop despite filtered coverage');
+// Derived status is deliberately distinct from an independently observed actuator state.
+$derived=$rows[$light];$derived['rule']=['statusMode'=>'last_command','statusSources'=>'2,5'];
+$derived['effective']['enabled']=true;
+$cache=[1=>['available'=>true,'value'=>false,'updated'=>0],
+    2=>['available'=>true,'value'=>true,'updated'=>$night-30],
+    5=>['available'=>true,'value'=>false,'updated'=>$night-10]];
+$cached=static function(int $id)use(&$cache):array {return $cache[$id]??['available'=>false];};
+$estimate=IAHLightingCatalog::status($derived,$cached);
+check($estimate['value']===false&&$estimate['quality']==='command_estimate'&&$estimate['updated']===$night-10,'most recent alias command is estimate only');
+check(IAHAdaptiveLightingCore::power($derived,$estimate)===null,'command estimate is never confirmed power');
+$cache[3]=['available'=>true,'value'=>true,'updated'=>$night-5];
+$cache[4]=['available'=>true,'value'=>20,'updated'=>$night-5];
+$plan=IAHAdaptiveLightingCore::evaluate(array_replace($rows,[$light=>$derived]),$cached,$night,[]);
+check($plan['items'][0]['proposal']==='unknown'&&$plan['deviceActions']===0,'no automatic proposal based on command estimate');
+$diag=IAHHomeDiagnosticsCore::inspect([$light=>$derived],$cached);
+check(!isset($diag['items'][0]['ids']['status'])&&$diag['items'][0]['ids']['legacyPhysicalStatus']===1,'computed value not attached to legacy physical GA');
+check(in_array(5,$diag['variables'],true)&&$diag['items'][0]['states']['statusSource2']['value']===false,'both command aliases observed');
+check(!in_array('status_never_updated',array_column($diag['findings'],'code'),true),'legacy phantom feedback not required');
+$feedback=IAHHomeDiagnosticsCore::feedback($diag['items'],[['id'=>1,'ga'=>['1/4/2']],['id'=>2,'ga'=>['1/1/2']],['id'=>5,'ga'=>['1/1/30']]],[]);
+check($feedback['byRef'][$light]['classification']==='command_estimate'&&$feedback['byRef'][$light]['sourceGA']===['1/1/2','1/1/30'],'report estimates from both sources without physical GA');
+check(IAHHomeDiagnosticsCore::correlations([$light=>$derived],[['kind'=>'variable','time'=>$night-10,'id'=>2,'value'=>true]],$night)===[],'no misleading missing-feedback correlation');
+$cache[5]['updated']=$cache[2]['updated'];
+check(!IAHLightingCatalog::status($derived,$cached)['available'],'tie with conflicting commands unknown');
+$cache[5]['updated']=0;
+check(!IAHLightingCatalog::status($derived,$cached)['available'],'uninitialized alias unknown');
+$derived['rule']=['statusMode'=>'all_on','statusSources'=>'5,6,7'];
+$cache[5]=['available'=>true,'value'=>false,'updated'=>$night-10];$cache[6]=['available'=>true,'value'=>true,'updated'=>$night-9];$cache[7]=$cache[6];
+$group=IAHLightingCatalog::status($derived,$cached);
+check($group['available']&&$group['value']===false&&$group['partial']&&IAHAdaptiveLightingCore::power($derived,$group)===null,'partial group cannot start a group action');
+$cache[5]['value']=true;$group=IAHLightingCatalog::status($derived,$cached);
+check($group['value']===true&&IAHAdaptiveLightingCore::power($derived,$group)===true,'all three feedback values are on');
+$derived['rule']=['statusMode'=>'brightness','statusSources'=>'5'];
+$cache[5]['value']=42;
+check(IAHLightingCatalog::status($derived,$cached)['value']===true,'numeric brightness feedback');
+$cache[5]['value']=101;
+check(!IAHLightingCatalog::status($derived,$cached)['available'],'invalid percentage not treated as status');
+$derived['rule']=['statusMode'=>'all_on','statusSources'=>'2,5'];
+check(!IAHLightingCatalog::status($derived,$cached)['available'],'command cannot be a confirmed part status');
+$spoken=IAHHomeDiagnosticsVoice::answer('Gibt es Probleme mit der Lichtsteuerung im Keller Stiegenhaus?',4);
+check(str_contains($spoken['answer'],'letzter Schaltwert ein')&&str_contains($spoken['answer'],'tatsächlicher Zustand unbekannt'),'room-specific Alexa diagnosis clearly labels estimate');
 echo "Adaptive lighting and diagnostics tests passed.\n";
+

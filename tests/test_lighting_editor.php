@@ -9,7 +9,8 @@ $scripts=[1=>IAHLightingCatalog::encode($source),2=>IAHLightingCatalog::encode($
 function IPS_ScriptExists(int $id):bool {return isset($GLOBALS['scripts'][$id]);}
 function IPS_GetScriptContent(int $id):string {return $GLOBALS['scripts'][$id];}
 function IPS_SetScriptContent(int $id,string $source):void {$GLOBALS['scripts'][$id]=$source;}
-function IPS_VariableExists(int $id):bool {return in_array($id,[3,4],true);}
+function IPS_VariableExists(int $id):bool {return in_array($id,[3,4,6],true);}
+function IPS_GetVariable(int $id):array {return ['VariableType'=>0];}
 class EditorHost {
     use RCCLightingEditorTrait;
     public array $backups=[];
@@ -40,4 +41,22 @@ verify(str_contains($stale,'veraltet')&&count($editor->backups)===1,'stale form 
 ob_start();$editor->SaveLightingSettings(json_encode($row),false);ob_end_clean();
 $catalog=IAHVoiceRuleLiteralReader::read($scripts[2]);
 verify($catalog['gang']['domains']['licht']['switches']['a']['lighting']===[],'reset inherits');
+$before=$scripts[2];$backupCount=count($editor->backups);
+ob_start();$editor->ConfigureLightingStatus(4,3,'last_command','4,6');$preview=ob_get_clean();
+verify(str_contains($preview,'Vorschau')&&$scripts[2]===$before&&count($editor->backups)===$backupCount,'preview only');
+ob_start();$editor->ConfigureLightingStatus(4,3,'last_command','6',true);$bad=ob_get_clean();
+verify(str_contains($bad,'eigene Schaltbefehl')&&$scripts[2]===$before,'missing own command blocked');
+ob_start();$editor->ConfigureLightingStatus(4,3,'last_command','4,99',true);$bad=ob_get_clean();
+verify(str_contains($bad,'nicht vorhanden')&&$scripts[2]===$before,'missing alias blocked');
+ob_start();$editor->ConfigureLightingStatus(4,3,'last_command','4,6',true);$saved=ob_get_clean();
+verify(str_contains($saved,'EDIT gespeichert')&&count($editor->backups)===$backupCount+1&&$scripts[1]===$originalProd,'status configuration EDIT only with one backup');
+$lamp=IAHVoiceRuleLiteralReader::read($scripts[2])['gang']['domains']['licht']['switches']['a'];
+verify($lamp['lighting']===['statusMode'=>'last_command','statusSources'=>'4,6']&&$lamp['state']===3&&$lamp['toggle']===4,'legacy control and status remain untouched');
+ob_start();$editor->ConfigureLightingStatus(4,3,'last_command','4,6',true);$again=ob_get_clean();
+verify(str_contains($again,'Bereits konfiguriert')&&count($editor->backups)===$backupCount+1,'repeat idempotent');
+[$rows]=$editor->formData();
+$row=$rows[0];$row['inheritAll']=true;
+ob_start();$editor->SaveLightingSettings(json_encode($row),false);ob_end_clean();
+verify(IAHVoiceRuleLiteralReader::read($scripts[2])['gang']['domains']['licht']['switches']['a']['lighting']===$lamp['lighting'],'reset leaves explicit status wiring');
 echo "Lighting catalog EDIT inheritance, backup, permissions and stale form checks passed.\n";
+

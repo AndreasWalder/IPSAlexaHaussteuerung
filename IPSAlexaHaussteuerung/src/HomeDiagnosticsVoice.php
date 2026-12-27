@@ -162,8 +162,12 @@ final class IAHHomeDiagnosticsVoice
         $q=self::norm($question);$rooms=[];
         foreach($summary['rooms']??[] as $room){
             $name=self::norm((string)($room['name']??''));
-            if($name!==''&&preg_match('/\b'.preg_quote($name,'/').'\b/',$q))$rooms[$name]=$room;
+            if($name!==''&&(preg_match('/\b'.preg_quote($name,'/').'\b/',$q)||
+                (str_contains($name,' ')&&preg_match('/\b'.preg_quote(str_replace(' ','',$name),'/').'\b/',$q))))$rooms[$name]=$room;
         }
+        // Prefer a fully named room over the shorter name contained in it.
+        if(count($rooms)>1) foreach(array_keys($rooms) as $short) foreach(array_keys($rooms) as $long)
+            if($long!==$short&&preg_match('/\b'.preg_quote($short,'/').'\b/',$long)) {unset($rooms[$short]);break;}
         if(count($rooms)>1)return self::reply($title,'Welchen Raum meinst du?',[],'partial');
         $room=$rooms!==[]?reset($rooms):null;
         $scope=$room??$summary;
@@ -187,7 +191,7 @@ final class IAHHomeDiagnosticsVoice
             ||in_array($summary['coverage']['variableObservation']??'',['registrations_missing','metadata_ahead_of_observations','callback_without_journal'],true);
         if($knxState==='logger_max_lines_reached')$answer.=' Der KNX Traffic Logger hat sein Zeilenlimit erreicht. Die KNX-Aufzeichnung ist unterbrochen.';
         elseif($partial)$answer.=' Die Beobachtung ist unvollständig.';
-        foreach(['status_missing'=>'Rückmeldung fehlt','variable_unavailable'=>'Variable nicht verfügbar','status_never_updated'=>'Rückmeldung nie aktualisiert',
+        foreach(['status_missing'=>'Rückmeldung fehlt','variable_unavailable'=>'Variable nicht verfügbar','status_never_updated'=>'Rückmeldung nie aktualisiert','derived_status_unknown'=>'Berechneter Status unbekannt',
             'observed_status_mismatch'=>'Abweichende Rückmeldung','no_observed_status_update'=>'Keine beobachtete Rückmeldungsänderung',
             'knx_emulated_status'=>'KNX-Status prüfen','hue_power_invalid'=>'Hue-Stromversorgung prüfen','hue_offline_powered'=>'Hue offline bei KNX EIN',
             'hue_power_legacy_mapping'=>'Hue-Katalogzuordnung prüfen','online_false'=>'Offline gemeldet'] as $key=>$label)
@@ -204,6 +208,18 @@ final class IAHHomeDiagnosticsVoice
             foreach(['power_off'=>'KNX stromlos (normal)','starting'=>'Hue startet','online'=>'Hue erreichbar','offline_powered'=>'Hue offline bei KNX EIN',
                 'unknown_online'=>'Hue-Erreichbarkeit unbekannt','supply_unknown'=>'Versorgung unbekannt','invalid'=>'Hue-Zuordnung prüfen'] as $key=>$label)
                 if(!empty($h[$key])) $rows[]=['label'=>$label,'value'=>(string)(int)$h[$key]];
+        }
+        $q=$scope['statusQuality']??[];
+        if(!empty($q['command_estimate'])) $answer.=' Bei '.(int)$q['command_estimate'].' Lichtgruppen ist nur der letzte Schaltwert bekannt, keine Aktorbestätigung.';
+        if(!empty($q['derived_feedback'])) $rows[]=['label'=>'Aus Rückmeldungen berechnet','value'=>(string)(int)$q['derived_feedback']];
+        if(!empty($q['command_estimate'])) $rows[]=['label'=>'Schaltwert (unbestätigt)','value'=>(string)(int)$q['command_estimate']];
+        foreach(array_slice((array)($scope['statusDetails']??[]),0,8) as $detail) {
+            $quality=$detail['quality']??'unknown';
+            $value=($detail['value']??null)===true?'EIN':(($detail['value']??null)===false?'AUS':'Unbekannt');
+            if(!empty($detail['partial']))$value='Teilweise EIN';
+            if($quality==='command_estimate') $value.=' (letzter Schaltwert, unbestätigt)';
+            $rows[]=['label'=>(string)($detail['title']??'Licht'),'value'=>$value];
+            if($room&&$quality==='command_estimate') $answer.=' '.(string)($detail['title']??'Licht').': letzter Schaltwert '.(($detail['value']??null)===true?'ein':'aus').', tatsächlicher Zustand unbekannt.';
         }
         $rows[]=['label'=>'Modus','value'=>'Passiv, keine Geräteaktionen'];
         return self::reply($title,$answer,$rows,$partial?'partial':'observed');

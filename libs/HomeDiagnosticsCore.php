@@ -21,10 +21,28 @@ final class IAHHomeDiagnosticsCore
             }
             if ($row['kind']==='light') {
                 $status=(int)($row['ids']['status']??0);$command=(int)($row['ids']['command']??0);
-                if (!$status) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'status_missing'];
-                elseif (($states['status']['available']??false) && !IAHLightingCatalog::initialized($states['status']))
+                $derived=($row['rule']['statusMode']??'direct')!=='direct'||trim((string)($row['rule']['statusSources']??''))!=='';
+                if($derived) {
+                    if($status>0) {
+                        $ids['legacyPhysicalStatus']=$status;
+                        $states['legacyPhysicalStatus']=$states['status']??['available'=>false];
+                    }
+                    unset($ids['status']);
+                    $states['status']=IAHLightingCatalog::status($row,$read);
+                    try {
+                        foreach(IAHLightingCatalog::statusSourceIds($row['rule']) as $n=>$id) {
+                            $role='statusSource'.($n+1);$ids[$role]=$id;$states[$role]=$read($id);$variables[$id]=$id;
+                        }
+                    } catch(Throwable $e) {}
+                    $quality=$states['status']['quality']??'unknown';
+                    $findings[]=['ref'=>$ref,'kind'=>$quality==='unknown'?'review':'info',
+                        'code'=>match($quality){'derived_feedback'=>'derived_light_status','command_estimate'=>'command_estimate_status',default=>'derived_status_unknown'},
+                        'id'=>$status,'note'=>$states['status']['reason']??'Statusquelle prüfen'];
+                }
+                if (!$derived&&!$status) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'status_missing'];
+                elseif (!$derived&&($states['status']['available']??false) && !IAHLightingCatalog::initialized($states['status']))
                     $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'status_never_updated','id'=>$status,'note'=>'Kein Aktualisierungszeitstempel; der Initialwert ist kein bestätigter Zustand.'];
-                if ($status>0&&$status===$command) $findings[]=['ref'=>$ref,'kind'=>'info','code'=>'shared_status_command','id'=>$status,'note'=>'Bei bidirektionalen Geräten korrekt möglich. Unabhängige Rückmeldung anhand des Protokolls prüfen.'];
+                if (!$derived&&$status>0&&$status===$command) $findings[]=['ref'=>$ref,'kind'=>'info','code'=>'shared_status_command','id'=>$status,'note'=>'Bei bidirektionalen Geräten korrekt möglich. Unabhängige Rückmeldung anhand des Protokolls prüfen.'];
                 if(!empty($row['rule']['groupRef'])&&IAHLightingCatalog::groupTarget($rows,$ref)===null)
                     $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'invalid_group_link'];
                 if (isset($states['online']['value']) && IAHLightingCatalog::initialized($states['online']) && $states['online']['value']===false) {
@@ -316,8 +334,15 @@ final class IAHHomeDiagnosticsCore
                 $last=0;
                 foreach($ga as $address) if(!in_array($address,$commandGa,true)) $last=max($last,$gaObserved[$address]??0);
                 $type=!$sid?'missing':($cid===$sid?'shared_variable':(($ga&&array_intersect($ga,$commandGa))?'shared_ga':($last>0?'separate_ga_observed':($ga?'separate_ga_unobserved':'variable_only'))));
-                $out[$item['ref']]=['classification'=>$type,'statusId'=>$sid,'commandId'=>$cid,'statusGA'=>$ga,'commandGA'=>$commandGa,
-                    'emulated'=>$p['emulated']??null,'initialized'=>IAHLightingCatalog::initialized($item['states']['status']??[]),'lastSeparateGaTelegram'=>$last?:null];
+                $calculated=$item['states']['status']['mode']??null;
+                $sourceGa=[];
+                if($calculated!==null) {
+                    $type=$item['states']['status']['quality']??'unknown';
+                    foreach($item['ids'] as $role=>$id) if(str_starts_with($role,'statusSource'))
+                        $sourceGa=array_merge($sourceGa,$byId[$id]['ga']??[]);
+                }
+                $out[$item['ref']]=['classification'=>$type,'statusId'=>$sid,'commandId'=>$cid,'statusGA'=>$ga,'sourceGA'=>array_values(array_unique($sourceGa)),'commandGA'=>$commandGa,
+                    'emulated'=>$p['emulated']??null,'initialized'=>IAHLightingCatalog::initialized($item['states']['status']??[]),'derivedStatus'=>isset($item['states']['status']['mode'])?$item['states']['status']:null,'lastSeparateGaTelegram'=>$last?:null];
             }
             foreach($item['ids'] as $role=>$id) {
                 if(!$id||empty($byId[$id]['emulated'])) continue;
@@ -413,7 +438,7 @@ final class IAHHomeDiagnosticsCore
         foreach($byId as &$updates) usort($updates,static fn($a,$b)=>($a['time']??0)<=>($b['time']??0));
         unset($updates);
         foreach($rows as $ref=>$row) {
-            if($row['kind']!=='light') continue;
+            if($row['kind']!=='light'||($row['rule']['statusMode']??'direct')!=='direct'||trim((string)($row['rule']['statusSources']??''))!=='') continue;
             $command=(int)($row['ids']['command']??0);$status=(int)($row['ids']['status']??0);
             if(!$command||!$status||$command===$status) continue;
             $updates=$byId[$command]??[];$feedback=$byId[$status]??[];
@@ -489,6 +514,7 @@ final class IAHHomeDiagnosticsCore
     {
         return [
             'variable_unavailable'=>'Variable nicht verfügbar','status_missing'=>'Status fehlt','status_never_updated'=>'Status noch nie aktualisiert',
+            'derived_light_status'=>'Aus Rückmeldungen berechnet','command_estimate_status'=>'Letzter Schaltwert (unbestätigt)','derived_status_unknown'=>'Berechneter Status unbekannt',
             'shared_status_command'=>'Befehl und Status identisch','knx_emulated_status'=>'KNX-Status-Emulation',
             'hue_power_invalid'=>'Hue-Stromversorgung ungültig','hue_offline_powered'=>'Hue offline bei KNX EIN','hue_power_legacy_mapping'=>'Hue in anderem Kataloggerät zugeordnet',
             'online_false'=>'Erreichbarkeit meldet AUS','no_observed_status_update'=>'Keine Statusaktualisierung beobachtet',
@@ -531,3 +557,4 @@ final class IAHHomeDiagnosticsCore
         return $safe;
     }
 }
+
