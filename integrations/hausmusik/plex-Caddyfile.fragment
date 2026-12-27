@@ -1,0 +1,11 @@
+# Innerhalb des bestehenden http://:5080 { ... } Blocks VOR dem Catch-all.
+# Vorhandene Navidrome- und Music-Assistant-Routen vollständig beibehalten.
+    @hausmusik_plex {
+        method GET HEAD
+        path /hausmusik/v2/plex/*
+    }
+    handle @hausmusik_plex {
+        reverse_proxy 127.0.0.1:5082 {
+            flush_interval -1
+        }
+    }

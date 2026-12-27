@@ -2,11 +2,16 @@ name: Alexa embedded PHP helper guards
 
 on:
   push:
-    branches: [main, "codex/hausmusik-artwork-checks", "codex/hausmusik-manager-checks", "codex/hausmusik-health-checks"]
+    branches: [main, "codex/hausmusik-artwork-checks", "codex/hausmusik-manager-checks", "codex/hausmusik-health-checks", "codex/hausmusik-plex-checks"]
     paths:
       - 'IPSAlexaHaussteuerung/src/WeatherForecastTrait.php'
       - 'IPSAlexaHaussteuerung/src/VoiceRuleEditorTrait.php'
       - 'IPSAlexaHaussteuerung/module.php'
+      - 'IPSAlexaHaussteuerung/src/Music*.php'
+      - 'IPSHausmusik/**'
+      - 'integrations/hausmusik/**'
+      - 'tests/test_music*.php'
+      - 'tests/test_*bridge.py'
       - 'IPSAlexaHaussteuerung/resources/helpers/KIHouseController.php'
       - 'IPSAlexaHaussteuerung/src/VisualNavigationEditorTrait.php'
       - 'tests/test_visual_navigation_dynamic_editor.php'
@@ -18,6 +23,11 @@ on:
       - 'IPSAlexaHaussteuerung/src/WeatherForecastTrait.php'
       - 'IPSAlexaHaussteuerung/src/VoiceRuleEditorTrait.php'
       - 'IPSAlexaHaussteuerung/module.php'
+      - 'IPSAlexaHaussteuerung/src/Music*.php'
+      - 'IPSHausmusik/**'
+      - 'integrations/hausmusik/**'
+      - 'tests/test_music*.php'
+      - 'tests/test_*bridge.py'
       - 'IPSAlexaHaussteuerung/resources/helpers/KIHouseController.php'
       - 'IPSAlexaHaussteuerung/src/VisualNavigationEditorTrait.php'
       - 'tests/test_visual_navigation_dynamic_editor.php'
@@ -52,6 +62,7 @@ jobs:
       - name: Syntax Hausmusik and Action
         run: |
           php -l IPSAlexaHaussteuerung/src/MusicHealth.php
+          php -l IPSAlexaHaussteuerung/src/MusicPlex.php
           php -l IPSAlexaHaussteuerung/src/MusicApl.php
           php -l IPSAlexaHaussteuerung/src/MusicTrait.php
           php -l IPSAlexaHaussteuerung/resources/helpers/HausmusikArtworkHook.php
@@ -68,4 +79,6 @@ jobs:
           php tests/test_music_health.php
           php tests/test_navidrome_audio.php
           php tests/test_music_artwork.php
+          php tests/test_music_plex.php
           node tests/test_music_visu.js
+          python3 -m unittest discover -s tests -p 'test_*bridge.py'

@@ -31,7 +31,7 @@ final class IAHMusicApl
             $kind=$args[2];$id=$args[3];$offset=(int)$args[4];
             $nested=in_array($kind,['artistAlbums','albumSongs','playlistSongs'],true);
             $query=$args[5]??'';
-            if (in_array($kind,['artist','album','song','playlist','artistAlbums','albumSongs','playlistSongs','favorites','recent','queue'],true)
+            if (in_array($kind,['artist','album','song','playlist','artistAlbums','albumSongs','playlistSongs','favorites','recent','queue','video'],true)
                 && ($nested?IAHNavidrome::validId($id):$id==='') && $offset>=0 && $offset<=5000 && $offset%self::PAGE_SIZE===0
                 && is_string($query) && strlen($query)<=600 && (!$nested||$query==='') && ($kind!=='queue'||$query==='')) {
                 $event=['command'=>'browse','kind'=>$kind,'id'=>$id,'offset'=>$offset];
@@ -39,6 +39,8 @@ final class IAHMusicApl
                 return $event;
             }
         }
+        if (count($args)===3 && ($args[1]??null)==='videoPlay' && is_string($args[2]) && IAHMusicPlex::id($args[2])!==null)
+            return ['command'=>'videoPlay','id'=>$args[2]];
         if (count($args)===4 && ($args[1]??null)==='play' && is_string($args[2]) && is_string($args[3])
             && in_array($args[2],['artist','album','song','playlist','random'],true)
             && ($args[2]==='random'?$args[3]==='':IAHNavidrome::validId($args[3])))
@@ -82,7 +84,7 @@ final class IAHMusicApl
         $kind=$event['kind'];$id=$event['id'];$offset=$event['offset'];$query=$event['query']??'';
         $parentKind=['artistAlbums'=>'artist','albumSongs'=>'album','playlistSongs'=>'playlist'][$kind]??'';
         $heading=['artist'=>'Künstler','album'=>'Alben','playlist'=>'Playlists','artistAlbums'=>'Alben des Künstlers',
-            'albumSongs'=>'Titel des Albums','playlistSongs'=>'Titel der Playlist','song'=>'Titel','favorites'=>'Favoriten','recent'=>'Zuletzt gehört','queue'=>'Warteschlange'][$kind]??'Musikbibliothek';
+            'albumSongs'=>'Titel des Albums','playlistSongs'=>'Titel der Playlist','song'=>'Titel','favorites'=>'Favoriten','recent'=>'Zuletzt gehört','queue'=>'Warteschlange','video'=>'Plex-Videos'][$kind]??'Musikbibliothek';
         $buttons=[];
         foreach (['artist'=>'Künstler','album'=>'Alben','song'=>'Titel','playlist'=>'Playlists'] as $k=>$label)
             $buttons[]=self::button($label,['iahHausmusik','browse',$k,'',0],$k===$kind?'#087E80':'#284252');
@@ -90,19 +92,20 @@ final class IAHMusicApl
         $secondary=[];
         foreach (['favorites'=>'Favoriten','recent'=>'Zuletzt gehört','queue'=>'Warteschlange'] as $k=>$label)
             $secondary[]=self::button($label,['iahHausmusik','browse',$k,'',0],$k===$kind?'#087E80':'#284252');
+        if (!empty($state['videoEnabled'])) $secondary[]=self::button('Videos',['iahHausmusik','browse','video','',0],$kind==='video'?'#087E80':'#284252');
         $list=[];
         foreach (array_slice($rows['rows']??[],0,self::PAGE_SIZE) as $rowIndex=>$r) {
             $rkind=(string)($r['kind']??'');$rid=(string)($r['id']??'');
-            if (!IAHNavidrome::validId($rid) || !in_array($rkind,['artist','album','playlist','song'],true)) continue;
+            if (!IAHNavidrome::validId($rid) || !in_array($rkind,['artist','album','playlist','song','video'],true)) continue;
             $nested=['artist'=>'artistAlbums','album'=>'albumSongs','playlist'=>'playlistSongs'][$rkind]??'';
             $list[]=['title'=>IAHMusicCatalogue::clean($r['title']??''),'subtitle'=>IAHMusicCatalogue::clean($r['artist']??''),
                 'kind'=>$rkind,'id'=>$rid,'nested'=>$nested,'index'=>$offset+$rowIndex,
                 'favorite'=>in_array($rid,$state['favoriteIds']??[],true),
                 'current'=>$kind==='queue'&&$offset+$rowIndex===(int)($state['position']??-1)];
         }
-        $playArgs=$kind==='queue'?['iahHausmusik','jump','${data.index}','${data.id}']:(in_array($kind,['albumSongs','playlistSongs'],true)
+        $playArgs=$kind==='video'?['iahHausmusik','videoPlay','${data.id}']:($kind==='queue'?['iahHausmusik','jump','${data.index}','${data.id}']:(in_array($kind,['albumSongs','playlistSongs'],true)
             ? ['iahHausmusik','playFrom',$parentKind,$id,'${data.id}','${data.index}']
-            : ['iahHausmusik','play','${data.kind}','${data.id}']);
+            : ['iahHausmusik','play','${data.kind}','${data.id}']));
         $track=$state['track']??[];
         $status=['idle'=>'Keine Wiedergabe','playing'=>'Spielt jetzt','uncertain'=>'Status nicht bestätigt','interrupted'=>'Von Alexa unterbrochen','sent'=>'Wiedergabe angefordert',
             'paused'=>'Pausiert','ready'=>'Bereit','pausing'=>'Pause angefordert','transition'=>'Titelwechsel','stopped'=>'Gestoppt','finished'=>'Beendet','failed'=>'Wiedergabefehler'][$state['displayStatus']??$state['status']??'idle']??'Status unbekannt';
@@ -114,7 +117,7 @@ final class IAHMusicApl
                     'onPress'=>['type'=>'SendEvent','arguments'=>['iahHausmusik','${data.nested != "" ? "browse" : "play"}',
                         '${data.nested != "" ? data.nested : data.kind}','${data.id}',0]],
                     'item'=>['type'=>'Container','items'=>[$text,['type'=>'Text','text'=>'${data.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]]]],
-                self::button('+', ['iahHausmusik','append','${data.kind}','${data.id}'],'#364B5C',$kind==='queue'?'${false}':'${true}'),
+                self::button('+', ['iahHausmusik','append','${data.kind}','${data.id}'],'#364B5C',in_array($kind,['queue','video'],true)?'${false}':'${true}'),
                 self::button('☆',['iahHausmusik','favorite','${data.id}',1],'#364B5C','${data.kind == "song" && !data.favorite}'),
                 self::button('★',['iahHausmusik','favorite','${data.id}',0],'#087E80','${data.kind == "song" && data.favorite}'),
                 self::button('▶',$playArgs)
@@ -161,7 +164,7 @@ final class IAHMusicApl
         $items=[$header,$nowPlaying,['type'=>'Container','direction'=>'row','items'=>$buttons],
             ['type'=>'Container','direction'=>'row','items'=>$secondary],
             ['type'=>'Text','text'=>$heading.($query!==''?' · '.$query:''),'color'=>'#DDE9EF','fontSize'=>'18dp','fontWeight'=>'bold'],
-            ['type'=>'EditText','when'=>in_array($kind,['artist','album','song','playlist','favorites','recent'],true),
+            ['type'=>'EditText','when'=>in_array($kind,['artist','album','song','playlist','favorites','recent','video'],true),
                 'width'=>'100%','height'=>'${viewport.height < 400 ? 32 : 42}','hint'=>'Suchen','text'=>$query,'fontSize'=>'18dp','maxLength'=>120,
                 'submitKeyType'=>'search','color'=>'#F4F7FA','onSubmit'=>['type'=>'SendEvent',
                     'arguments'=>['iahHausmusik','browse',$kind,'',0,'${event.source.value}']]],

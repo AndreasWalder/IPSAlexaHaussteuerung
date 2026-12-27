@@ -1547,7 +1547,7 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_OWN_AUDIO_V1_BEGIN
-        // IAH_OWN_AUDIO_SETTINGS_V9
+        // IAH_OWN_AUDIO_SETTINGS_V10
         // Explicit dedicated intents, plus an opt-in exact test phrase in
         // the existing HausBefehlIntent or GetHaus action slot. No generic "Test".
         $iahMusicProps=$propsEarly;
@@ -1686,6 +1686,9 @@ function Execute($request = null)
                         if (!$iahMusicVerified || !function_exists('IAH_HausmusikAplEvent'))
                             throw new RuntimeException('apl_unverified');
                         if ($iahMusicTile) $iahMusicArgs=['GetHaus','hausmusik'];
+                        if (($iahMusicArgs[0]??null)==='iahHausmusik' && ($iahMusicArgs[1]??null)==='videoPlay'
+                            && !array_key_exists('VideoApp',(array)($iahAudioDevice['supportedInterfaces']??[])))
+                            return TellResponse::CreatePlainText('Dieses Echo unterstützt keine VideoApp-Wiedergabe.');
                         $iahAplResult=json_decode(IAH_HausmusikAplEvent($instanceId,$iahAudioKey,
                             json_encode($iahMusicArgs,JSON_THROW_ON_ERROR), (is_array($iahMusicVoiceArgs)?'iah-hausmusik':(string)($iahAudioEvent['token']??''))),true);
                         if (!is_array($iahAplResult)||empty($iahAplResult['handled'])) throw new RuntimeException('apl_unhandled');
@@ -1703,7 +1706,18 @@ function Execute($request = null)
                         }
                         // Native AudioPlayer playback ends the skill session. Never send an APL RenderDocument alongside it.
                         $iahMusicResponse=TellResponse::CreatePlainText((string)($iahAplResult['speech']??''));
-                        if (is_array($iahAplResult['directive']??null)) $iahMusicResponse->AddDirective($iahAplResult['directive']);
+                        if (is_array($iahAplResult['directive']??null)) {
+                            $iahMusicResponse->AddDirective($iahAplResult['directive']);
+                            if (($iahAplResult['directive']['type']??'')==='VideoApp.Launch') {
+                                $iahVideoParent=iah_get_child_object($instanceId,'iahHelper','Alexa new devices helper');
+                                $iahVideoHelper=iah_get_child_object($iahVideoParent,'ownAudioScript','OwnAudio');
+                                if ($iahVideoHelper<=0 || !IPS_ScriptExists($iahVideoHelper)
+                                    || iah_resolve_instance_from_object($iahVideoHelper)!==$instanceId) throw new RuntimeException('video_helper_missing');
+                                require_once IPS_GetScriptFile($iahVideoHelper);
+                                $iahMusicResponse=IAHOwnAudio::silentEventResponse($iahMusicResponse,$iahAplResult['directive']);
+                                if ($iahMusicResponse===null) throw new RuntimeException('video_response_unsupported');
+                            }
+                        }
                         return $iahMusicResponse;
                     } catch(Throwable $ignored) {
                         $iahAplRejected=$iahAplResult['directive']['audioItem']['stream']['token']??'';

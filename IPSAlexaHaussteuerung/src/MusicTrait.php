@@ -59,14 +59,22 @@ trait IAHMusicTrait
     }
 
     /** Local library and queue views, all bounded and free of access credentials. */
-    private function musicRows(array $p,array $s,string $kind,string $query,string $id,int $offset,string $key=''): array
+    private function musicRows(array $p,array $s,string $kind,string $query,string $id,int $offset,string $key='',int $size=50): array
     {
-        if (in_array($kind,['favorites','recent'],true))
-            return IAHMusicLibrary::list($s['library'],$kind,$query,$offset);
+        if (in_array($kind,['favorites','recent'],true)) {
+            $library=$s['library'];
+            $library[$kind]=array_values(array_filter($library[$kind]??[],static fn($r)=>(($r['provider']??'')==='plex')===IAHMusicPlex::selected($p)));
+            return IAHMusicLibrary::list($library,$kind,$query,$offset);
+        }
         if ($kind==='queue') {
             $queue=IAHMusicQueue::publicState($s['sessions'][$key]??[])['queue'];
             $rows=array_slice($queue,max(0,$offset),IAHMusicApl::PAGE_SIZE+1);
             return ['rows'=>array_slice($rows,0,IAHMusicApl::PAGE_SIZE),'more'=>count($rows)>IAHMusicApl::PAGE_SIZE];
+        }
+        if ($kind==='video') return IAHMusicPlex::browse($p,$kind,$query,$id,$offset,$size);
+        if (IAHMusicPlex::selected($p)) {
+            if (!IAHMusicPlex::enabled($p)) return ['rows'=>[],'more'=>false];
+            return IAHMusicPlex::browse($p,$kind,$query,$id,$offset,$size);
         }
         return IAHMusicCatalogue::browse($this->musicCall($p),$kind,$query,$id,$offset);
     }
@@ -75,15 +83,16 @@ trait IAHMusicTrait
     {
         $s=$this->musicState();
         try {
-            $rows=$this->musicRows($p,$s,$e['kind'],$e['query']??'',$e['id'],$e['offset'],$key);
-        } catch(Throwable $ignored) { $rows=[];$message='Navidrome nicht erreichbar.'; }
+            $rows=$this->musicRows($p,$s,$e['kind'],$e['query']??'',$e['id'],$e['offset'],$key,IAHMusicApl::PAGE_SIZE);
+        } catch(Throwable $ignored) { $rows=[];$message='Medienbibliothek nicht erreichbar.'; }
         // A title can advance while a catalogue request is in flight. Read the
         // latest state of this exact Alexa device after the network request.
         $s=$this->musicState();$state=IAHMusicQueue::publicState($s['sessions'][$key]??[]);
         if ($e['kind']==='queue') $rows=$this->musicRows($p,$s,$e['kind'],'','',$e['offset'],$key);
         $state['favoriteIds']=IAHMusicLibrary::favoriteIds($s['library']);
+        $state['videoEnabled']=IAHMusicPlex::videoEnabled($p);
         if (isset($state['track']['coverId']))
-            $state['cover']=IAHOwnAudio::artworkUrl($p,'art',(string)$state['track']['coverId'])??'';
+            $state['cover']=IAHOwnAudio::artworkUrl(IAHMusicPlex::artProps($p),'art',(string)$state['track']['coverId'])??'';
         $echo=(int)(array_search($key,$s['mapping'],true)?:0);
         $state['volume']=$this->musicEchoVolume($echo);
         return ['handled'=>true,'code'=>'apl_browse','speech'=>'','apl'=>IAHMusicApl::page($e,$rows,$state,$message)];
@@ -117,9 +126,11 @@ trait IAHMusicTrait
             $tiles=json_decode($this->ReadPropertyString('LaunchCatalog'),true);
             if (!is_array($tiles)||IAHMusicApl::tileStatus($tiles)!=='ready')
                 return $json(IAHMusicQueue::result('apl_tile_missing','Hausmusik-Startkachel ist noch nicht veröffentlicht.'));
-            if (!$p['OwnAudioEnabled']||!$p['OwnAudioNavEnabled'])
+            if (!IAHMusicPlex::enabled($p)&&!IAHMusicPlex::videoEnabled($p))
                 return $json(IAHMusicQueue::result('apl_disabled','Hausmusik oder die Musikbibliothek ist deaktiviert.'));
+            if ($e['command']==='videoPlay') return $json(IAHMusicPlex::video($p,$e['id']));
             if ($e['command']==='browse') {
+                if (!IAHMusicPlex::enabled($p)&&$e['kind']!=='video') $e=['command'=>'browse','kind'=>'video','id'=>'','offset'=>0];
                 $this->musicLocked(static function(array &$s) use($e,$key): array {
                     unset($s['views'][$key]); $s['views'][$key]=$e;
                     $s['views']=array_slice($s['views'],-24,null,true);
@@ -214,15 +225,17 @@ trait IAHMusicTrait
             $action=0; $migration=false;
             try {
                 $action=$this->getActionScriptId();
-                if ($action>0 && IPS_ScriptExists($action)) $migration=str_contains((string)$this->getScriptContent($action),'IAH_OWN_AUDIO_SETTINGS_V9');
+                if ($action>0 && IPS_ScriptExists($action)) $migration=str_contains((string)$this->getScriptContent($action),'IAH_OWN_AUDIO_SETTINGS_V10');
             } catch(Throwable $ignored) {}
             return json_encode(['owner'=>(int)$p['configOwner'],'musicEnabled'=>$p['OwnAudioEnabled'],'queueEnabled'=>$p['OwnAudioQueueEnabled'],
                 'navEnabled'=>$p['OwnAudioNavEnabled'],'navServerValid'=>IAHNavidrome::localServer($p['OwnAudioNavServer'])!==null,
                 'navUserSet'=>$p['OwnAudioNavUser']!=='','navPasswordSet'=>$p['OwnAudioNavPassword']!=='',
-                'proxyConfigured'=>IAHNavidrome::streamUrl($p,'config-check')!==null,
+                'source'=>IAHMusicPlex::selected($p)?'plex':'navidrome',
+                'plexConfigured'=>IAHMusicPlex::config($p),'plexVideoEnabled'=>IAHMusicPlex::videoEnabled($p),
+                'proxyConfigured'=>IAHMusicPlex::selected($p)?IAHMusicPlex::streamUrl($p,'px-1','mp3')!==null:IAHNavidrome::streamUrl($p,'config-check')!==null,
                 'echoTestEnabled'=>$p['OwnAudioEchoTestEnabled'],'testEcho'=>(int)$p['OwnAudioTestEchoId'],
                 'actionId'=>$action,'actionCurrent'=>$migration,'alexaStartTile'=>IAHMusicApl::tileStatus(is_array($tileRows)?$tileRows:[]),'sessions'=>$sessions,'favorites'=>count($s['library']['favorites']??[]),'recent'=>count($s['library']['recent']??[]),'mappedEchoes'=>count($s['mapping']??[]),
-                'systemHealth'=>is_array($health)?$health:[], 'deviceStatus'=>$this->musicDeviceOverview($s), 'transitions'=>$s['transitions'],
+                'systemHealth'=>is_array($health)&&($health['source']??'navidrome')===(IAHMusicPlex::selected($p)?'plex':'navidrome')?$health:[], 'deviceStatus'=>$this->musicDeviceOverview($s), 'transitions'=>$s['transitions'],
                 'pending'=>is_array($s['pending']??null)&&($s['pending']['until']??0)>=time(),'logs'=>is_array($rows)?$rows:[]],
                 JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
         } catch(Throwable $ignored) {return '{"error":"diagnostic_unavailable","logs":[]}';}
@@ -234,10 +247,19 @@ trait IAHMusicTrait
         try {$this->WriteAttributeString('HausmusikDiagnosticLog','[]');} finally {IPS_SemaphoreLeave($lock);}
     }
 
+    public function HausmusikTestPlex(): string
+    {
+        try {
+            $p=$this->musicProps();$sections=IAHMusicPlex::sections($p);
+            return json_encode(['ok'=>true,'sections'=>$sections,'message'=>'Plex-Anmeldung erfolgreich. Bibliotheks-IDs unten auswählen.'],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+        } catch(Throwable $ignored) {return json_encode(['ok'=>false,'message'=>'Plex nicht erreichbar oder Token ungültig.']);}
+    }
+
     public function HausmusikTestConnection(): string
     {
         try {
             $p=$this->musicProps();
+            if (IAHMusicPlex::selected($p)) return $this->HausmusikTestPlex();
             IAHNavidrome::request($p,'ping');
             $ok=IAHNavidrome::streamUrl($p,'config-check')!==null;
             $this->HausmusikDiagnostic($ok?'nav_connection_ok proxy_config_ok':'nav_connection_ok proxy_config_missing');
@@ -266,7 +288,8 @@ trait IAHMusicTrait
 
     private function musicCall(array $p): callable
     {
-        if (!$p['OwnAudioEnabled'] || !$p['OwnAudioNavEnabled']) throw new RuntimeException('music_disabled');
+        if (!IAHMusicPlex::enabled($p)) throw new RuntimeException('music_disabled');
+        if (IAHMusicPlex::selected($p)) return static fn(string $method,array $params)=>IAHMusicPlex::call($p,$method,$params);
         return static fn(string $method,array $params)=>IAHNavidrome::request($p,$method,$params);
     }
     private function musicState(): array
@@ -301,7 +324,7 @@ trait IAHMusicTrait
         if (!$p['OwnAudioEnabled']) return json_encode($result);
         if ($intent==='HausmusikArtistIntent') { $intent='HausmusikPlayIntent'; $alias='musik von '.$alias; }
         if ($intent==='HausmusikTestIntent' || (!$p['OwnAudioQueueEnabled'] && in_array($intent,['HausmusikPlayIntent','HausmusikStopIntent'],true)))
-            return json_encode(IAHOwnAudio::decide($p,$intent,$alias)+['handled'=>true],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+            return json_encode(IAHOwnAudio::decide(IAHMusicPlex::selected($p)?array_replace($p,['OwnAudioNavEnabled'=>false]):$p,$intent,$alias)+['handled'=>true],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
         if (!$p['OwnAudioQueueEnabled']) return json_encode($result);
         try {
             if (!preg_match('/^[a-f0-9]{64}$/D',$key)) $key='';
@@ -437,12 +460,12 @@ trait IAHMusicTrait
     {
         try {
             $p=$this->musicProps();
-            if (!$p['OwnAudioEnabled'] || !$p['OwnAudioNavEnabled']) throw new RuntimeException('music_disabled');
+            if (!IAHMusicPlex::enabled($p)&&!IAHMusicPlex::videoEnabled($p)) throw new RuntimeException('music_disabled');
             $s=$this->musicState();
             $result=$this->musicRows($p,$s,$kind,$query,$id,$offset);
             $result['favoriteIds']=IAHMusicLibrary::favoriteIds($s['library']);
             return json_encode(['ok'=>true]+$result,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
-        } catch(Throwable $ignored) { return json_encode(['ok'=>false,'message'=>'Navidrome nicht erreichbar oder Musik deaktiviert.']); }
+        } catch(Throwable $ignored) { return json_encode(['ok'=>false,'message'=>'Medienbibliothek nicht erreichbar oder Musik deaktiviert.']); }
     }
 
     /** Only the dedicated signed image hook uses this endpoint. */
@@ -450,12 +473,12 @@ trait IAHMusicTrait
     {
         try {
             $p=$this->musicProps();
-            if (!$p['OwnAudioEnabled'] || !IAHOwnAudio::artworkAuthorized($p,$kind,$cover,$expires,$signature))
+            if (!$p['OwnAudioEnabled'] || !IAHOwnAudio::artworkAuthorized(IAHMusicPlex::artProps($p),$kind,$cover,$expires,$signature))
                 return json_encode(['ok'=>false]);
             $bytes=false;
-            if ($kind==='art' && $cover!=='' && $p['OwnAudioNavEnabled']) {
+            if ($kind==='art' && $cover!=='') {
                 try {
-                    $image=IAHNavidrome::cover($p,$cover,512);
+                    $image=IAHMusicPlex::cover($p,$cover,512);
                     $raw=is_array($image)?base64_decode((string)($image['data']??''),true):false;
                     if (is_string($raw) && ($image['mime']??'')==='image/jpeg') $bytes=$raw;
                     // The URL uses .jpg and always returns real JPEG bytes.
@@ -483,7 +506,7 @@ trait IAHMusicTrait
     {
         try {
             $p=$this->musicProps();
-            $cover=$p['OwnAudioEnabled']&&$p['OwnAudioNavEnabled']?IAHNavidrome::cover($p,$id):null;
+            $cover=$p['OwnAudioEnabled']?IAHMusicPlex::cover($p,$id):null;
             return json_encode(['ok'=>$cover!==null,'id'=>$id,'cover'=>$cover]);
         } catch(Throwable $ignored) { return json_encode(['ok'=>false]); }
     }
@@ -540,9 +563,9 @@ trait IAHMusicTrait
         try {
             $p=$this->musicProps();
             $cache=json_decode($this->ReadAttributeString('HausmusikHealth'),true);
-            if (is_array($cache) && ($cache['checkedAt']??0)>time()-30)
+            if (is_array($cache) && ($cache['source']??'navidrome')===(IAHMusicPlex::selected($p)?'plex':'navidrome') && ($cache['checkedAt']??0)>time()-30)
                 return json_encode(['ok'=>true,'message'=>'Letztes Prüfergebnis (maximal 30 Sekunden alt).']);
-            $report=IAHMusicHealth::run($p,static fn($method,$params)=>IAHNavidrome::request($p,$method,$params),
+            $report=IAHMusicPlex::selected($p)?IAHMusicPlex::health($p):IAHMusicHealth::run($p,static fn($method,$params)=>IAHNavidrome::request($p,$method,$params),
                 static fn($url)=>IAHMusicHealth::head($url));
             $this->WriteAttributeString('HausmusikHealth',json_encode($report,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR));
             return json_encode(['ok'=>true,'message'=>'Systemprüfung abgeschlossen. Einzelprüfungen und Teilzählungen beachten.']);
@@ -571,7 +594,7 @@ trait IAHMusicTrait
              $p=$this->musicProps();
             return json_encode(['ok'=>true,'devices'=>$devices,'volume'=>$volume,'defaultEcho'=>$p['OwnAudioTestEchoId'],
                 'preferredEcho'=>count($playing)===1?$playing[0]['id']:0,'deviceStatus'=>$overview,
-                'waiting'=>$waiting,'libraryEnabled'=>$p['OwnAudioEnabled']&&$p['OwnAudioNavEnabled'],'enabled'=>$p['OwnAudioQueueEnabled'] && $p['OwnAudioEnabled']
+                'waiting'=>$waiting,'source'=>IAHMusicPlex::selected($p)?'plex':'navidrome','videoEnabled'=>IAHMusicPlex::videoEnabled($p),'libraryEnabled'=>IAHMusicPlex::enabled($p),'enabled'=>$p['OwnAudioQueueEnabled'] && $p['OwnAudioEnabled']
                     && $p['OwnAudioEchoTestEnabled'],'state'=>$state],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
         } catch(Throwable $ignored) { return json_encode(['ok'=>false,'message'=>'Musikstatus nicht verfügbar.']); }
     }
@@ -594,7 +617,7 @@ trait IAHMusicTrait
         try {
             $p=$this->musicProps();
             $invocation=trim($p['OwnAudioTestInvocation']);
-            if ($p['OwnAudioEnabled'] && $p['OwnAudioNavEnabled'] && in_array($command,['favorite_on','favorite_off'],true)) {
+            if (IAHMusicPlex::enabled($p) && in_array($command,['favorite_on','favorite_off'],true)) {
                 $r=$this->musicFavorite($p,$id,$command==='favorite_on');
                 return json_encode(['ok'=>$r['code']==='favorite_saved','message'=>$r['speech']]);
             }
@@ -644,7 +667,7 @@ trait IAHMusicTrait
                     $position=(int)$kind;
                 }
             }
-            if ($command==='play' && (!$tracks || IAHNavidrome::streamUrl($p,$tracks[$position]['id'])===null))
+            if ($command==='play' && (!$tracks || IAHMusicPlex::trackUrl($p,$tracks[$position])===null))
                 return json_encode(['ok'=>false,'message'=>'Keine abspielbaren Titel oder Musikzugang ungültig.']);
             $lease=bin2hex(random_bytes(16));
             $r=$this->musicLocked(static function(array &$s) use($echo,$command,$tracks,$lease,$position,$source,$id): array {

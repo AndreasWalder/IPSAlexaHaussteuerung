@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/MusicPlex.php';
 
 /** Single configuration schema. The old instance remains a fall-back until the one-time transfer. */
 final class IAHMusicSettings
@@ -10,7 +11,7 @@ final class IAHMusicSettings
         'OwnAudioTestAlias'=>'test','OwnAudioStreams'=>'[]','OwnAudioNavEnabled'=>false,
         'OwnAudioNavServer'=>'','OwnAudioNavUser'=>'','OwnAudioNavPassword'=>'','OwnAudioNavSigningKey'=>'',
         'OwnAudioEchoTestEnabled'=>false,'OwnAudioTestEchoId'=>0,'OwnAudioTestInvocation'=>'haussteuerung',
-    ];
+    ] + IAHMusicPlex::DEFAULTS;
     public static function typed(string $name,$value)
     {
         $default=self::DEFAULTS[$name];
@@ -35,7 +36,10 @@ final class IAHMusicSettings
     public static function legacy(int $id): array
     {
         $p=[];
-        foreach (self::DEFAULTS as $name=>$default) $p[$name]=self::typed($name,IPS_GetProperty($id,$name));
+        foreach (self::DEFAULTS as $name=>$default) {
+            try {$p[$name]=self::typed($name,IPS_GetProperty($id,$name));}
+            catch(Throwable $e) {if (!array_key_exists($name,IAHMusicPlex::DEFAULTS)) throw $e; $p[$name]=$default;}
+        }
         return $p;
     }
 }

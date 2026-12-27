@@ -21,7 +21,7 @@ final class IAHMusicHealth
             $r['http']=(int)curl_getinfo($h,CURLINFO_RESPONSE_CODE);
             $r['tls']=$r['http']>0;
             $mime=strtolower(trim(explode(';',(string)curl_getinfo($h,CURLINFO_CONTENT_TYPE))[0]));
-            $r['mime']=in_array($mime,['audio/mpeg','audio/mp3'],true)?$mime:'';
+            $r['mime']=in_array($mime,['audio/mpeg','audio/mp3','audio/mp4','audio/x-m4a','audio/aac'],true)?$mime:'';
             $certs=curl_getinfo($h,CURLINFO_CERTINFO);
             $leaf=is_array($certs)?($certs[0]??[]):[];
             if (function_exists('openssl_x509_parse') && is_string($leaf['Cert']??null)) {

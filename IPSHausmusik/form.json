@@ -40,6 +40,21 @@
           "caption": "Hausmusik aktivieren"
         },
         {
+          "type": "Select",
+          "name": "OwnAudioSource",
+          "caption": "Musikquelle",
+          "options": [
+            {
+              "caption": "Navidrome (bisherige Einstellung)",
+              "value": "navidrome"
+            },
+            {
+              "caption": "Plex (Direct Play)",
+              "value": "plex"
+            }
+          ]
+        },
+        {
           "type": "CheckBox",
           "name": "OwnAudioNavEnabled",
           "caption": "Navidrome-Musikbibliothek aktivieren"
@@ -76,12 +91,88 @@
         },
         {
           "type": "Button",
-          "caption": "Navidrome-Verbindung testen",
+          "caption": "Musikquellen-Verbindung testen",
           "onClick": "IAHMUSIC_MusicTestConnection($id);"
         },
         {
           "type": "Label",
-          "caption": "Die bisherigen Synology-Dateien bleiben unverändert. Zugangsdaten werden nicht im Musik-Log oder der Visu angezeigt."
+          "caption": "Navidrome bleibt unverändert. Plex benötigt einen separaten Musikproxy."
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "Plex – Musik & Video (optional)",
+      "expanded": false,
+      "items": [
+        {
+          "type": "ValidationTextBox",
+          "name": "OwnAudioPlexServer",
+          "caption": "Lokale Plex-URL (private IPv4, z. B. http://192.168.1.10:32400)"
+        },
+        {
+          "type": "PasswordTextBox",
+          "name": "OwnAudioPlexToken",
+          "caption": "Plex-Token (privat halten)"
+        },
+        {
+          "type": "NumberSpinner",
+          "name": "OwnAudioPlexMusicSection",
+          "caption": "ID der Plex-Musikbibliothek",
+          "minimum": 0
+        },
+        {
+          "type": "PasswordTextBox",
+          "name": "OwnAudioPlexSigningKey",
+          "caption": "Separater Plex-Proxy-Signaturschlüssel (64 Hex-Zeichen)"
+        },
+        {
+          "type": "CheckBox",
+          "name": "OwnAudioPlexVideoEnabled",
+          "caption": "Plex-Videos auf Echo Show aktivieren (Pilot)"
+        },
+        {
+          "type": "NumberSpinner",
+          "name": "OwnAudioPlexVideoSection",
+          "caption": "ID der Plex-Film- oder Serienbibliothek",
+          "minimum": 0
+        },
+        {
+          "type": "Button",
+          "caption": "Plex-Verbindung testen / Bibliotheks-IDs anzeigen",
+          "onClick": "IAHMUSIC_MusicTestPlex($id);"
+        },
+        {
+          "type": "Label",
+          "name": "PlexTestStatus",
+          "caption": "Zuerst URL und Token übernehmen."
+        },
+        {
+          "type": "List",
+          "name": "PlexSections",
+          "caption": "Plex-Bibliotheken",
+          "rowCount": 5,
+          "columns": [
+            {
+              "name": "id",
+              "caption": "ID",
+              "width": "80px"
+            },
+            {
+              "name": "type",
+              "caption": "Typ",
+              "width": "100px"
+            },
+            {
+              "name": "title",
+              "caption": "Name",
+              "width": "auto"
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "Nur direkt kompatible Dateien. Plex-Musik: MP3 oder AAC/M4A. Video-Pilot: H.264/AAC MP4 bis 720p; kompatibles Echo Show mit VideoApp. Keine Transcodierung. Siehe Setup-Anleitung."
         }
       ]
     },

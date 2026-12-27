@@ -135,7 +135,7 @@ class IPSHausmusik extends IPSModule
             if (!is_array($data)) return ['error'=>'Diagnose fehlt','logs'=>[]];
             $data['musicInstance']=$this->InstanceID;
             $data['visualizationType']=$this->ReadAttributeBoolean('MusicVisualizationReady')
-                && str_contains($this->GetVisualizationTile(),'Deine Navidrome-Musikbibliothek');
+                && str_contains($this->GetVisualizationTile(),'id="allEchoes"');
             $data['houseLink']=$this->findMusicLink($this->source());
             $category=$this->ReadPropertyInteger('MusicVisualizationCategory');
             $data['tileCategory']=$category;
@@ -220,6 +220,13 @@ class IPSHausmusik extends IPSModule
         if ($this->source()>0) IAH_HausmusikClearDiagnostic($this->source());
         $this->RefreshMusicDiagnostics();
     }
+    public function MusicTestPlex(): void
+    {
+        try {$d=json_decode(IAH_HausmusikTestPlex($this->source()),true);} catch(Throwable $ignored) {$d=[];}
+        $this->UpdateFormField('PlexTestStatus','caption',$d['message']??'Plex-Verbindungstest fehlgeschlagen.');
+        $this->UpdateFormField('PlexSections','values',json_encode($d['sections']??[],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
     public function MusicTestConnection(): void
     {
         try {$d=json_decode(IAH_HausmusikTestConnection($this->source()),true);} catch(Throwable $ignored) {$d=[];}

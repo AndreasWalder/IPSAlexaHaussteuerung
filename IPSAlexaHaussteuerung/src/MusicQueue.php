@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/MusicPlex.php';
 
 /** Bounded, read-only catalogue + per Echo playback state. No credentials or signed URLs in state. */
 final class IAHMusicCatalogue
@@ -33,6 +34,10 @@ final class IAHMusicCatalogue
                 'artistId'=>IAHNavidrome::validId((string)($r['artistId'] ?? '')) ? $r['artistId'] : '',
                 'coverId'=>IAHNavidrome::validId((string)($r['coverArt']??$r['coverId']??'')) ? (string)($r['coverArt']??$r['coverId']) : '',
                 'duration'=>max(0, min(12*60*60, (int)($r['duration'] ?? 0)))];
+            if (($r['provider']??'')==='plex' && IAHMusicPlex::id($r['id'])!==null) {
+                $rows[count($rows)-1]['provider']='plex';
+                $rows[count($rows)-1]['plexFormat']=in_array($r['plexFormat']??'',['mp3','m4a','mp4'],true)?$r['plexFormat']:'';
+            }
             if (count($rows) >= 5000) break;
         }
         return $rows;
@@ -83,24 +88,32 @@ final class IAHMusicCatalogue
 
     public static function byId(callable $call, string $kind, string $id): array
     {
-        if ($kind === 'random') return array_slice(self::rows($call('getRandomSongs',['size'=>100])['randomSongs']['song'] ?? [],'song'),0,self::MAX_TRACKS);
+        if ($kind === 'random') return array_slice(self::playable(self::rows($call('getRandomSongs',['size'=>100])['randomSongs']['song'] ?? [],'song')),0,self::MAX_TRACKS);
         if (!IAHNavidrome::validId($id)) return [];
         switch ($kind) {
             case 'song':
                 $r = self::rows($call('getSong',['id'=>$id])['song'] ?? [],'song');
-                return isset($r[0]) && $r[0]['id'] === $id ? [$r[0]] : [];
+                return isset($r[0]) && $r[0]['id'] === $id ? self::playable([$r[0]]) : [];
             case 'album': $r = self::rows($call('getAlbum',['id'=>$id])['album']['song'] ?? [],'song'); break;
             case 'playlist': $r = self::rows($call('getPlaylist',['id'=>$id])['playlist']['entry'] ?? [],'song'); break;
             case 'artist':
                 $a = $call('getArtist',['id'=>$id])['artist'] ?? [];
                 $name = self::clean($a['name'] ?? '');
                 if ($name === '' || ($a['id'] ?? '') !== $id) return [];
+                if (($a['provider']??'')==='plex') {
+                    $r=self::rows($call('getArtistTracks',['id'=>$id])['song']??[],'song');break;
+                }
                 $r = self::rows($call('search3',['query'=>$name,'artistCount'=>0,'albumCount'=>0,'songCount'=>self::MAX_TRACKS])['searchResult3']['song'] ?? [],'song');
                 $r = array_values(array_filter($r, static fn($s)=>$s['artistId'] === $id || ($s['artistId'] === '' && self::normal($s['artist']) === self::normal($name))));
                 break;
             default: return [];
         }
-        return array_slice($r, 0, self::MAX_TRACKS);
+        return array_slice(self::playable($r), 0, self::MAX_TRACKS);
+    }
+
+    public static function playable(array $rows): array
+    {
+        return array_values(array_filter($rows,static fn($r)=>($r['provider']??'')!=='plex'||in_array($r['plexFormat']??'',['mp3','m4a'],true)));
     }
 
     /** Select a song in its original album/playlist, preserving the queue order.
@@ -119,6 +132,9 @@ final class IAHMusicCatalogue
             if (count($matches)!==1) return [];
             $index=$matches[0];
         }
+        if (!self::playable([$rows[$index]])) return [];
+        $index=count(self::playable(array_slice($rows,0,$index)));
+        $rows=self::playable($rows);
         // Keep the entire album if small. For a large playlist select a bounded
         // window containing the requested song, earlier songs and following ones.
         $start=min(max(0,$index-50),max(0,count($rows)-self::MAX_TRACKS));
@@ -148,7 +164,7 @@ final class IAHMusicCatalogue
             $rows = self::rows($r[$k] ?? [],$k);
             $m = array_values(array_filter($rows,static fn($row)=>self::normal($row['title']) === $q));
             if (count($m)>1) return [];
-            if (count($m)===1) return $k==='song' ? [$m[0]] : self::byId($call,$k,$m[0]['id']);
+            if (count($m)===1) return $k==='song' ? self::playable([$m[0]]) : self::byId($call,$k,$m[0]['id']);
         }
         return [];
     }
@@ -315,7 +331,7 @@ final class IAHMusicQueue
     public static function play(array &$s, array $props, int $pos, int $offset=0, bool $enqueue=false): array
     {
         $t = self::track($s,$pos);
-        $url = $t ? IAHNavidrome::streamUrl($props,$t['id']) : null;
+        $url = $t ? IAHMusicPlex::trackUrl($props,$t) : null;
         if ($url === null) return self::result('queue_no_track','Kein Titel verfügbar.');
         $token = self::token();
         $stream = ['token'=>$token,'url'=>$url,'offsetInMilliseconds'=>max(0,$offset)];
@@ -330,7 +346,7 @@ final class IAHMusicQueue
         $s['updated']=time();
         return self::result($enqueue ? 'queue_enqueued' : 'nav_play_sent', $enqueue ? '' : 'Ich starte '.$t['title'].'.',
             ['type'=>'AudioPlayer.Play','playBehavior'=>$enqueue?'ENQUEUE':'REPLACE_ALL',
-             'audioItem'=>IAHOwnAudio::audioItem($props,$stream,$t['title'],IAHMusicCatalogue::clean(implode(' · ',array_filter([$t['artist'],$t['album']]))),(string)($t['coverId']??''))]);
+             'audioItem'=>IAHOwnAudio::audioItem(IAHMusicPlex::artProps($props),$stream,$t['title'],IAHMusicCatalogue::clean(implode(' · ',array_filter([$t['artist'],$t['album']]))),(string)($t['coverId']??''))]);
     }
     /** Append without disturbing current or already enqueued tracks. */
     public static function append(array &$s,array $tracks): array

@@ -90,6 +90,11 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterPropertyString('OwnAudioNavUser', '');
         $this->RegisterPropertyString('OwnAudioNavPassword', '');
         $this->RegisterPropertyString('OwnAudioNavSigningKey', '');
+        foreach (IAHMusicPlex::DEFAULTS as $name=>$value) {
+            if (is_bool($value)) $this->RegisterPropertyBoolean($name,$value);
+            elseif (is_int($value)) $this->RegisterPropertyInteger($name,$value);
+            else $this->RegisterPropertyString($name,$value);
+        }
         $this->RegisterPropertyBoolean('OwnAudioEchoTestEnabled', false);
         $this->RegisterPropertyInteger('OwnAudioTestEchoId', 0);
         $this->RegisterPropertyString('OwnAudioTestInvocation', 'haussteuerung');
@@ -1538,6 +1543,7 @@ class IPSAlexaHaussteuerung extends IPSModule
                 '76ae6764683498fa08a175ee29fd1782575b67374ab2ce3c6c6dffe475f1882d',
                 'dae63529461053f85ee7708ae14ac0818191f0a29470b5320ad1cc5c6eac8130',
                 'c4574b575858b61bd74a029a3b4056754dbd5f770b155bab715117bb4cd06975',
+                '8c468fb9b08d96de8ecc23b5c7ec4319626b22d959a51d20fbdd46986fd34fcf',
             ], true)) {
                 IPS_LogMessage('Alexa', 'Hausmusik: bestehender Action-Block wurde individuell geändert; Update übersprungen.');
                 return;
