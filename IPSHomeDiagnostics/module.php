@@ -256,13 +256,22 @@ class IPSHomeDiagnostics extends IPSModule
         try { [, $hash]=IAHLightingCatalog::read($catalogId); }
         catch(Throwable $e){return '{}';}
         if(($report['catalogHash']??'')!==$hash||($report['deviceActions']??-1)!==0)return '{}';
-        $rooms=[];$refs=[];$huePower=[];
+        $rooms=[];$refs=[];$huePower=[];$statusQuality=[];$statusDetails=[];
         foreach($report['items']??[] as $item){
             $key=(string)($item['room']??'');
             if($key==='')continue;
-            $rooms[$key]??=['name'=>(string)($item['roomLabel']??$key),'count'=>0,'findings'=>0,'codes'=>[],'lighting'=>[],'huePower'=>[]];
+            $rooms[$key]??=['name'=>(string)($item['roomLabel']??$key),'count'=>0,'findings'=>0,'codes'=>[],'lighting'=>[],'huePower'=>[],'statusQuality'=>[],'statusDetails'=>[]];
             $rooms[$key]['count']++;
             $refs[$item['ref']??'']=$key;
+            if(isset($item['states']['status']['quality'])) {
+                $quality=$item['states']['status']['quality'];
+                $statusQuality[$quality]=($statusQuality[$quality]??0)+1;
+                $rooms[$key]['statusQuality'][$quality]=($rooms[$key]['statusQuality'][$quality]??0)+1;
+                $state=$item['states']['status'];
+                $detail=['title'=>$item['title'],'quality'=>$quality,'value'=>$state['value']??null,'partial'=>!empty($state['partial']),'updated'=>$state['updated']??0];
+                if(count($rooms[$key]['statusDetails'])<20) $rooms[$key]['statusDetails'][]=$detail;
+                if(count($statusDetails)<20) $statusDetails[]=$detail+['room'=>$rooms[$key]['name']];
+            }
             if(isset($item['huePower'])) {
                 $states=$item['huePower']['counts']??[];
                 if(empty($item['huePower']['valid'])) $states=['invalid'=>1];
@@ -294,7 +303,7 @@ class IPSHomeDiagnostics extends IPSModule
         return IAHLightingCatalog::json(['count'=>count($report['items']??[]),
             'findings'=>$report['findingCounts']['review']??count($report['findings']??[]),
             'information'=>$report['findingCounts']['info']??0,'codes'=>$codes,'rooms'=>$rooms,
-            'events'=>count($report['events']??[]),'huePower'=>$huePower,'lighting'=>$report['adaptiveLighting']['counts']??null,
+            'events'=>count($report['events']??[]),'huePower'=>$huePower,'statusQuality'=>$statusQuality,'statusDetails'=>$statusDetails,'lighting'=>$report['adaptiveLighting']['counts']??null,
             'coverage'=>$report['coverage'],'registration'=>['active'=>$sub['active']??null,'expected'=>$sub['expected']??null],
             'knxFilter'=>['accepted'=>$filter['acceptedRows']??null,'read'=>$filter['rawRowsRead']??null],
             'at'=>$report['at']]);
@@ -409,10 +418,14 @@ class IPSHomeDiagnostics extends IPSModule
         $feedback=[];
         foreach($report['feedback']??[] as $ref=>$f) {
             $item=$itemsByRef[$ref]??[];if(!$item||($selected!==''&&$item['room']!==$selected)) continue;
+            $state=$item['states']['status']??[];
+            $display=IAHLightingCatalog::initialized($state)?(!empty($state['partial'])?'Teilweise EIN':(($state['value']??null)===true?'EIN':(($state['value']??null)===false?'AUS':(string)($state['value']??'')))):'Unbekannt';
+            if(($state['quality']??'')==='command_estimate') $display.=' (unbestätigt)';
             $feedback[]=['room'=>$item['roomLabel']??$item['room'],'device'=>$item['title'],'status'=>match($f['classification']??'') {
                 'separate_ga_observed'=>'Eigene GA beobachtet','separate_ga_unobserved'=>'Eigene GA ohne Beobachtung','shared_variable'=>'Gemeinsame Variable',
-                'shared_ga'=>'Gemeinsame GA','missing'=>'Fehlt',default=>'Nur Variablenwert'
-            },'ga'=>implode(', ',$f['statusGA']??[]),'initialized'=>!empty($f['initialized'])?'Ja':'Nein'];
+                'shared_ga'=>'Gemeinsame GA','missing'=>'Fehlt','derived_feedback'=>'Berechnet (Rückmeldungen)','command_estimate'=>'Schaltwert (unbestätigt)','unknown'=>'Berechnung unbekannt',default=>'Nur Variablenwert'
+            },'ga'=>implode(', ',($f['sourceGA']??[])?:($f['statusGA']??[])),'value'=>$display,
+                'updated'=>!empty($state['updated'])?date('d.m. H:i:s',(int)$state['updated']):'—','initialized'=>!empty($f['initialized'])?'Ja':'Nein'];
         }
         $candidateRows=[];
         foreach($report['lightingBindings']??[] as $candidate) {
@@ -476,7 +489,7 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'List','name'=>'FindingPreview','caption'=>'Diagnosehinweise','rowCount'=>12,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['severity'=>'Bewertung','code'=>'Prüfung','room'=>'Raum','device'=>'Gerät','object'=>'Objekt-ID','note'=>'Hinweis']),'values'=>$findings],
             ['type'=>'List','name'=>'FeedbackPreview','caption'=>'Rückmeldung und Beobachtungsbasis','rowCount'=>10,'add'=>false,'delete'=>false,
-                'columns'=>$columns(['room'=>'Raum','device'=>'Gerät','status'=>'Statusquelle','ga'=>'Status-GA','initialized'=>'Initialisiert']),'values'=>$feedback],
+                'columns'=>$columns(['room'=>'Raum','device'=>'Gerät','status'=>'Statusquelle','ga'=>'Quell-GA','value'=>'Wert','updated'=>'Aktualisiert','initialized'=>'Initialisiert']),'values'=>$feedback],
             ['type'=>'List','name'=>'CandidateEvidence','caption'=>'Status-Zuordnungsvorschläge (noch nicht übernommen)','rowCount'=>6,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['room'=>'Raum','device'=>'Gerät','object'=>'Kandidat-ID','ga'=>'Kandidat-GA','value'=>'Wert','updated'=>'Aktualisiert','telegram'=>'Letztes Bus-Ereignis']),'values'=>$candidateRows],
             ['type'=>'List','name'=>'TriggerPreview','caption'=>'Mehrfachtrigger – Bedingungen berücksichtigt soweit vergleichbar','rowCount'=>6,'add'=>false,'delete'=>false,
