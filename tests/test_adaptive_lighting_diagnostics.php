@@ -102,5 +102,19 @@ $derived['rule']=['statusMode'=>'all_on','statusSources'=>'2,5'];
 check(!IAHLightingCatalog::status($derived,$cached)['available'],'command cannot be a confirmed part status');
 $spoken=IAHHomeDiagnosticsVoice::answer('Gibt es Probleme mit der Lichtsteuerung im Keller Stiegenhaus?',4);
 check(str_contains($spoken['answer'],'letzter Schaltwert ein')&&str_contains($spoken['answer'],'tatsächlicher Zustand unbekannt'),'room-specific Alexa diagnosis clearly labels estimate');
+$derived['rule']=['statusMode'=>'brightness','statusSources'=>'2','statusThreshold'=>3,'statusSharedValue'=>true];
+foreach([0=>false,3=>false,4=>true,43=>true] as $percent=>$on) {
+    $cache[2]=['available'=>true,'value'=>$percent,'updated'=>$night-10];
+    $state=IAHLightingCatalog::status($derived,$cached);
+    check($state['value']===$on&&$state['quality']==='value_estimate'&&IAHAdaptiveLightingCore::power($derived,$state)===null,'shared dim value threshold, no independent action state');
+}
+$direct=$rows[$light];$direct['rule']['statusCommandReliable']=false;
+$events=[['kind'=>'variable','time'=>$night-10,'id'=>2,'value'=>false,'changed'=>true]];
+$snapshot=[['ref'=>$light,'states'=>['status'=>['available'=>true,'value'=>true,'updated'=>$night-20]]]];
+$f=IAHHomeDiagnosticsCore::correlations([$light=>$direct],$events,$night,$snapshot);
+check($f[0]['kind']==='info'&&$f[0]['code']==='status_authoritative','known unreliable command mismatch informational only');
+$snapshot[0]['states']['status']['updated']=0;
+$f=IAHHomeDiagnosticsCore::correlations([$light=>$direct],$events,$night,$snapshot);
+check($f[0]['kind']==='review','uninitialized authoritative status not silently accepted');
 echo "Adaptive lighting and diagnostics tests passed.\n";
 

@@ -99,7 +99,7 @@ final class IAHLightingCatalog
         return $target;
     }
 
-    public const STATUS_FIELDS=['statusMode'=>'direct','statusSources'=>''];
+    public const STATUS_FIELDS=['statusMode'=>'direct','statusSources'=>'','statusThreshold'=>0,'statusSharedValue'=>false,'statusCommandReliable'=>true,'statusOutputId'=>0,'statusPublishGA'=>'','statusOnly'=>false];
 
     /** Source IDs are device-local. A missing/invalid configuration must not silently fall back. */
     public static function statusSourceIds(array $rule): array
@@ -122,13 +122,21 @@ final class IAHLightingCatalog
     public static function validateStatusRule(array $row,array $rule): void
     {
         $ids=self::statusSourceIds($rule);
+        $threshold=$rule['statusThreshold']??0;$shared=$rule['statusSharedValue']??false;
+        $output=$rule['statusOutputId']??0;$ga=$rule['statusPublishGA']??'';
+        if(!is_int($threshold)||$threshold<0||$threshold>99||!is_bool($shared)||!is_bool($rule['statusCommandReliable']??true)||!is_bool($rule['statusOnly']??false)||!is_int($output)||$output<0||!is_string($ga))
+            throw new RuntimeException('Ungültige Statusparameter.');
+        if(($ga!==''&&($shared||!$output||!preg_match('/^1\/4\/(?:0|[1-9][0-9]{0,2})$/D',$ga)||(int)substr($ga,4)>255))||
+            ($output&&(!in_array($rule['statusMode']??'direct',['all_on','brightness'],true)||$output!==($row['ids']['status']??0)||in_array($output,$ids,true)||!IPS_VariableExists($output)||(IPS_GetVariable($output)['VariableType']??-1)!==0)))
+            throw new RuntimeException('Statusausgabe muss eine separate bestätigte Boolean-Statusvariable sein; KNX nur Licht-Status-GA 1/4/x.');
+        if(($threshold!==0||$shared)&&($rule['statusMode']??'direct')!=='brightness') throw new RuntimeException('Schwelle und gemeinsamer Wert gelten nur für Helligkeitsstatus.');
         if(!$ids) return;
         if(!empty($rule['hueConsumers'])) throw new RuntimeException('KNX-gespeiste Hue nutzt die eigene Stromversorgungstopologie.');
         $mode=$rule['statusMode'];
         $command=(int)($row['ids']['command']??0);
         if($mode==='last_command'&&!in_array($command,$ids,true))
             throw new RuntimeException('Der eigene Schaltbefehl muss in der Quellenliste enthalten sein.');
-        if($mode!=='last_command'&&in_array($command,$ids,true))
+        if($mode!=='last_command'&&in_array($command,$ids,true)&&!($mode==='brightness'&&$shared))
             throw new RuntimeException('Schaltbefehl ist keine separate Rückmeldung.');
         foreach($ids as $id) {
             if(!IPS_VariableExists($id)) throw new RuntimeException('Statusquelle nicht vorhanden: #'.$id);
@@ -147,7 +155,11 @@ final class IAHLightingCatalog
         try {$ids=self::statusSourceIds($rule);} catch(Throwable $e) {return array_replace($unknown,['reason'=>$e->getMessage()]);}
         if(!$ids) return $read((int)($row['ids']['status']??0));
         $command=(int)($row['ids']['command']??0);
-        if(($mode==='last_command')!==in_array($command,$ids,true))
+        $shared=($rule['statusSharedValue']??false)===true;
+        $threshold=$rule['statusThreshold']??0;
+        if(!is_int($threshold)||$threshold<0||$threshold>99||(($threshold!==0||$shared)&&$mode!=='brightness'))
+            return array_replace($unknown,['reason'=>'Ungültige Helligkeitsschwelle','sourceIds'=>$ids]);
+        if(($mode==='last_command'&&!in_array($command,$ids,true))||($mode!=='last_command'&&in_array($command,$ids,true)&&!($mode==='brightness'&&$shared)))
             return array_replace($unknown,['reason'=>'Schaltquelle und Statusmodus passen nicht','sourceIds'=>$ids]);
         $values=[];
         foreach($ids as $id) {
@@ -166,7 +178,8 @@ final class IAHLightingCatalog
             if(count(array_unique($selected,SORT_REGULAR))!==1) return array_replace($unknown,['reason'=>'Widersprüchliche gleichzeitige Schaltwerte','sourceIds'=>$ids]);
             return array_replace($base,['value'=>$selected[0],'updated'=>$latest,'quality'=>'command_estimate','reason'=>'Letzter lokaler Schaltwert; keine Aktorbestätigung']);
         }
-        if($mode==='brightness') return $base+['value'=>$values[0]['value']>0,'quality'=>'derived_feedback','reason'=>'Aus prozentualer Rückmeldevariable abgeleitet'];
+        if($mode==='brightness') return $base+['value'=>$values[0]['value']>$threshold,'brightness'=>$values[0]['value'],'threshold'=>$threshold,
+            'quality'=>$shared?'value_estimate':'derived_feedback','reason'=>$shared?'Aus bestätigtem lokalem Dimmwert abgeleitet; keine unabhängige Aktormeldung':'Aus prozentualer Rückmeldevariable abgeleitet'];
         $on=count(array_filter(array_column($values,'value'),static fn($v)=>$v===true));
         return $base+['value'=>$on===count($ids),'quality'=>'derived_feedback','partial'=>$on>0&&$on<count($ids),
             'onCount'=>$on,'sourceCount'=>count($ids),'reason'=>'Alle Teilrückmeldungen müssen EIN sein'];

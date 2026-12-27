@@ -58,5 +58,13 @@ verify(str_contains($again,'Bereits konfiguriert')&&count($editor->backups)===$b
 $row=$rows[0];$row['inheritAll']=true;
 ob_start();$editor->SaveLightingSettings(json_encode($row),false);ob_end_clean();
 verify(IAHVoiceRuleLiteralReader::read($scripts[2])['gang']['domains']['licht']['switches']['a']['lighting']===$lamp['lighting'],'reset leaves explicit status wiring');
+$n=count($editor->backups);
+$batch=[['commandId'=>4,'expectedStatusId'=>3,'rule'=>['statusMode'=>'direct','statusSources'=>'','statusCommandReliable'=>false]]];
+ob_start();$editor->ConfigureLightingStatusBatch(json_encode($batch),false);$preview=ob_get_clean();
+verify(str_contains($preview,'Vorschau')&&count($editor->backups)===$n,'batch preview no write');
+ob_start();$editor->ConfigureLightingStatusBatch(json_encode($batch),true);$note=ob_get_clean();
+verify(str_contains($note,'EDIT gespeichert')&&count($editor->backups)===$n+1&&$scripts[1]===$originalProd,'batch backup and prod guard');
+$entry=IAHVoiceRuleLiteralReader::read($scripts[2])['gang']['domains']['licht']['switches']['a'];
+verify($entry['lighting']['statusCommandReliable']===false&&$entry['toggle']===4&&$entry['kiReadOnly']===true,'command authority without permission change');
 echo "Lighting catalog EDIT inheritance, backup, permissions and stale form checks passed.\n";
 

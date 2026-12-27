@@ -62,7 +62,7 @@ trait RCCLightingEditorTrait
                 'motionRef'=>'Bewegung','luxRef'=>'Luxsensor','colorFeedbackId'=>'Farbstatus-ID','onlineFeedbackId'=>'Online-ID',
                 'groupRef'=>'Gemeinsame Lichtregel','statusFeedbackId'=>'Status-Rückmeldung','brightnessFeedbackId'=>'Helligkeits-Rückmeldung',
                 'temperatureFeedbackId'=>'Farbtemperatur-ID','effectFeedbackId'=>'Effekt-ID','presetFeedbackId'=>'Preset-ID','sceneFeedbackId'=>'Szenenstatus-ID',
-                'statusMode'=>'Statusquelle','statusSources'=>'Quellvariablen (IDs)','hueConsumers'=>'Hue-Instanzen / Online-ID','hueStartupSeconds'=>'Hue Start s','hueProfiles'=>'Hue Einzelprofile (JSON)'];
+                'statusMode'=>'Statusquelle','statusSources'=>'Quellvariablen (IDs)','statusThreshold'=>'EIN über %','statusSharedValue'=>'Dimmwert gemeinsam','statusCommandReliable'=>'Befehlswert zuverlässig','statusOutputId'=>'Status-Ausgabe (ID)','statusPublishGA'=>'KNX-Status-GA','statusOnly'=>'Nur Status','hueConsumers'=>'Hue-Instanzen / Online-ID','hueStartupSeconds'=>'Hue Start s','hueProfiles'=>'Hue Einzelprofile (JSON)'];
             foreach ($this->lightingDefaults() as $name=>$default) {
                 $edit=['type'=>is_bool($default)?'CheckBox':(is_int($default)?'NumberSpinner':'ValidationTextBox')];
                 if ($name==='motionRef'||$name==='luxRef') $edit=['type'=>'Select','options'=>$name==='motionRef'?$motion:$lux];
@@ -70,7 +70,7 @@ trait RCCLightingEditorTrait
                     ['caption'=>'Direkte Rückmeldung','value'=>'direct'],['caption'=>'Alle Teillichter EIN','value'=>'all_on'],
                     ['caption'=>'Letzter Schaltwert (unbestätigt)','value'=>'last_command'],['caption'=>'Helligkeitsrückmeldung > 0','value'=>'brightness']]];
                 if($name==='groupRef') $edit=['type'=>'Select','options'=>$groups];
-                if(array_key_exists($name,IAHLightingBindings::FIELDS)) $edit=['type'=>'SelectVariable'];
+                if(array_key_exists($name,IAHLightingBindings::FIELDS)||$name==='statusOutputId') $edit=['type'=>'SelectVariable'];
                 $columns[]=['name'=>$name,'caption'=>$captions[$name],'width'=>in_array($name,['motionRef','luxRef','dayScenes','nightScenes','groupRef','hueConsumers','hueProfiles','statusMode','statusSources'],true)?'180px':'100px','edit'=>$edit];
             }
             $columns[]=['name'=>'inheritAll','caption'=>'Vorgaben zurücksetzen','width'=>'150px','edit'=>['type'=>'CheckBox']];
@@ -89,7 +89,7 @@ trait RCCLightingEditorTrait
                     'columns'=>$scopeColumns,'values'=>$scopes,'onEdit'=>$callback('LightingScopes',true,array_values(array_diff($fields,$this->lightingDeviceFields())))],
                 ['type'=>'List','name'=>'LightingRows','caption'=>'Vorhandene Licht-Katalogeintraege','rowCount'=>18,'add'=>false,'delete'=>false,
                     'columns'=>$columns,'values'=>$values,'onEdit'=>$callback('LightingRows',false,$fields)],
-                ['type'=>'Label','caption'=>'Verknüpfte Zeilen nutzen die Lichtregel des gewählten Haupteintrags im selben Raum. Die ursprünglichen Schalt-/Dimmeinträge und Alexa-Befehle bleiben bestehen. Zusatz-Rückmeldungen sind nur für die passive Analyse. Statusquelle und Quellvariablen (IDs kommagetrennt) gemeinsam ändern. Letzter Schaltwert ist immer unbestätigt; er löst keinen Automatikvorschlag aus.'],
+                ['type'=>'Label','caption'=>'Verknüpfte Zeilen nutzen die Lichtregel des gewählten Haupteintrags im selben Raum. Die ursprünglichen Schalt-/Dimmeinträge und Alexa-Befehle bleiben bestehen. Die Analyse bleibt passiv. Optionale Status-Ausgaben werden ausschließlich durch die separate Instanz IPSLightingStatus aktualisiert; KNX nur explizit freigegebene Status-GA. Statusquelle und Quellvariablen (IDs kommagetrennt) gemeinsam ändern. Letzter Schaltwert ist immer unbestätigt; er löst keinen Automatikvorschlag aus.'],
                 ['type'=>'Label','caption'=>'KNX-gespeiste Hue: Im bestehenden KNX-Schalteintrag Hue-Instanz-IDs kommagetrennt eintragen; optional Instanz-ID:Online-ID. Zigbee Connectivity wird über Hue-DeviceID und Bridge zugeordnet; deren Statusvariable muss aktiviert sein. Der Lampenstatus ist keine Erreichbarkeit. Einzelprofile sind optionales JSON je Instanz-ID mit dayBrightness, nightBrightness, dayColor, nightColor. Keine neue Geräteliste.'],
                 ['type'=>'Button','caption'=>'Hue / WLED / KNX und Lichtgruppen – Vorschläge suchen','onClick'=>'RCC_PreviewLightingBindings($id);'],
                 ['type'=>'List','name'=>'LightingProposals','caption'=>'Zuordnungsvorschläge – einzeln nach Prüfung übernehmen','rowCount'=>12,'add'=>false,'delete'=>false,
@@ -312,6 +312,95 @@ trait RCCLightingEditorTrait
         } catch(Throwable $e) {echo 'Licht-Status: '.$e->getMessage();}
     }
 
+    /**
+     * Stage a set of explicitly selected status repairs in one EDIT backup.
+     * No actions, variable writes, new device commands or PROD changes.
+     */
+    public function ConfigureLightingStatusBatch(string $json,bool $apply=false): void
+    {
+        try {
+            $input=json_decode($json,true,512,JSON_THROW_ON_ERROR);
+            if(!is_array($input)||!array_is_list($input)||!count($input)||count($input)>20) throw new RuntimeException('Ungültige Statusliste.');
+            $edit=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');$prod=$this->ReadPropertyInteger('RoomsCatalogScriptID');
+            if($edit<=0||$prod<=0||$edit===$prod||!IPS_ScriptExists($prod)) throw new RuntimeException('EDIT/PROD nicht getrennt.');
+            $original=(string)IPS_GetScriptContent($edit);
+            [$catalog,$hash]=IAHLightingCatalog::read($edit);
+            if(hash('sha256',$original)!==$hash) throw new RuntimeException('EDIT gleichzeitig geändert.');
+            $before=$catalog;$messages=[];$seen=[];
+            foreach($input as $patch) {
+                if(!is_array($patch)||!is_array($patch['rule']??null)) throw new RuntimeException('Statusregel fehlt.');
+                $fields=IAHLightingCatalog::STATUS_FIELDS+['groupRef'=>'','statusFeedbackId'=>0,'brightnessFeedbackId'=>0];
+                if(array_diff_key($patch['rule'],$fields)) throw new RuntimeException('Nicht erlaubtes Statusfeld.');
+                foreach($patch['rule'] as $name=>$value) if(gettype($value)!==gettype($fields[$name])) throw new RuntimeException('Unpassender Typ: '.$name);
+                $rows=IAHLightingCatalog::rows($catalog);
+                if(isset($patch['addStatus'])) {
+                    $a=$patch['addStatus'];$room=(string)($a['room']??'');$key=(string)($a['key']??'');$title=trim((string)($a['title']??''));$id=(int)($a['statusId']??0);
+                    if(!preg_match('/^[a-z0-9_]+$/D',$key)||$title===''||strlen($title)>150||!IPS_VariableExists($id)||(IPS_GetVariable($id)['VariableType']??-1)!==0)
+                        throw new RuntimeException('Statusgruppe nicht eindeutig oder Statusvariable fehlt.');
+                    $root=&$catalog;if(isset($catalog['rooms'])) $root=&$catalog['rooms'];
+                    if(!isset($root[$room]['domains']['licht']['switches'])||!is_array($root[$room]['domains']['licht']['switches'])) throw new RuntimeException('Lichtraum nicht gefunden.');
+                    $devices=&$root[$room]['domains']['licht']['switches'];
+                    if(!isset($devices[$key])) {
+                        foreach($rows as $existing) if(($existing['ids']['status']??0)===$id||($existing['ids']['command']??0)===$id) throw new RuntimeException('Statusvariable bereits im Katalog belegt.');
+                        $devices[$key]=['title'=>$title,'state'=>$id,'toggle'=>0,'entityId'=>'light.'.$room.'_'.$key,'order'=>90,'kiEnabled'=>true,'kiReadOnly'=>true,
+                            'iconOn'=>'bulb_on.png','iconOff'=>'bulb_off.png','ai'=>['version'=>1,'type'=>'light','variables'=>['power'=>$id,'status'=>$id],'stateMapping'=>['on'=>true,'off'=>false]],
+                            'lighting'=>['statusOnly'=>true,'enabled'=>false]];
+                    } elseif(($devices[$key]['state']??0)!==$id||!empty($devices[$key]['toggle'])||empty($devices[$key]['lighting']['statusOnly'])) throw new RuntimeException('Statusgruppe kollidiert mit vorhandenem Eintrag.');
+                    unset($devices,$root);
+                    $rows=IAHLightingCatalog::rows($catalog);
+                    $matches=array_filter($rows,static fn($r)=>$r['room']===$room&&($r['path'][count($r['path'])-1]??null)===$key&&($r['ids']['status']??0)===$id&&empty($r['ids']['command']));
+                } else {
+                    $command=(int)($patch['commandId']??0);$expected=(int)($patch['expectedStatusId']??0);
+                    $allowed=array_filter([$expected,(int)($patch['readStatusId']??0),(int)($patch['rule']['statusFeedbackId']??0)]);
+                    $matches=array_filter($rows,static fn($r)=>$r['kind']==='light'&&$command>0&&($r['ids']['command']??0)===$command&&in_array($r['ids']['status']??0,$allowed,true));
+                }
+                if(count($matches)!==1) throw new RuntimeException('Erwarteter Licht-Katalogeintrag nicht eindeutig.');
+                $row=reset($matches);$ref=$row['ref'];
+                if(isset($seen[$ref])) throw new RuntimeException('Doppelter Eintrag im Status-Batch.');
+                $seen[$ref]=true;
+                $rule=array_replace($row['rule'],$patch['rule']);
+                if(isset($patch['addStatus'])) {$rule['statusOnly']=true;$rule['enabled']=false;}
+                // Change only read-side value/status mappings; preserve set/toggle and all permissions.
+                if(isset($patch['readBrightnessId'])||isset($patch['readStatusId'])) {
+                    if($row['group']!=='dimmers') throw new RuntimeException('Lesezuordnung nur für Dimmeintrag.');
+                    $node=&$catalog;foreach($row['path'] as $segment) $node=&$node[$segment];
+                    if(isset($patch['readBrightnessId'])) {
+                        $id=(int)$patch['readBrightnessId'];
+                        if(!IPS_VariableExists($id)||!in_array(IPS_GetVariable($id)['VariableType']??-1,[1,2],true)) throw new RuntimeException('Helligkeitswert fehlt.');
+                        $node['value']=$id;$node['ai']['variables']['brightness']=$id;$rule['brightnessFeedbackId']=$id;
+                    }
+                    if(isset($patch['readStatusId'])) {
+                        $id=(int)$patch['readStatusId'];
+                        if(!IPS_VariableExists($id)||(IPS_GetVariable($id)['VariableType']??-1)!==0) throw new RuntimeException('Boolean-Status fehlt.');
+                        $node['state']=$id;$node['ai']['variables']['power']=$id;$node['ai']['variables']['status']=$id;$rule['statusFeedbackId']=$id;
+                    }
+                    unset($node);
+                }
+                if(isset($patch['linkCommandId'])) {
+                    $primary=(int)$patch['linkCommandId'];
+                    $targets=array_filter($rows,static fn($r)=>$r['room']===$row['room']&&($r['ids']['command']??0)===$primary&&$r['ref']!==$ref);
+                    if(count($targets)!==1) throw new RuntimeException('Lichtgruppe nicht eindeutig.');
+                    $rule['groupRef']=array_key_first($targets);
+                }
+                $catalog=IAHLightingCatalog::setRule($catalog,$row['path'],$rule,true);
+                $updated=IAHLightingCatalog::rows($catalog);
+                IAHLightingCatalog::validateStatusRule($updated[$ref],$rule);
+                if(!empty($rule['groupRef'])&&IAHLightingCatalog::groupTarget($updated,$ref)!==$rule['groupRef']) throw new RuntimeException('Lichtgruppen-Verknüpfung ungültig.');
+                $messages[]=$row['roomLabel'].' / '.$row['title'];
+            }
+            if($catalog===$before) {echo 'Bereits konfiguriert. Keine Änderung.';return;}
+            if(!$apply) {echo 'Vorschau: '.implode('; ',$messages).'. Nur EDIT; keine Geräteaktionen.';return;}
+            $next=IAHLightingCatalog::encode($catalog);
+            if((string)IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT gleichzeitig geändert.');
+            $backup=$this->catalogBackupCurrentEdit($edit,$original,'before_status_batch');
+            if((string)IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT gleichzeitig geändert.');
+            IPS_SetScriptContent($edit,$next);
+            if((string)IPS_GetScriptContent($edit)!==$next) throw new RuntimeException('Schreibverifikation fehlgeschlagen; Backup #'.$backup.' prüfen.');
+            $this->reloadAllFromCatalog();$this->RefreshVisibleLists();
+            echo 'EDIT gespeichert, Backup #'.$backup.'. '.implode('; ',$messages).'. PROD unverändert. Keine Geräteaktionen.';
+        } catch(Throwable $e) {echo 'Status-Batch: '.$e->getMessage();}
+    }
+
     public function SaveLightingSettings(string $json,bool $scope=false): void
     {
         try {
@@ -347,7 +436,7 @@ trait RCCLightingEditorTrait
                     if(!is_numeric($value)||floor((float)$value)!==(float)$value) throw new RuntimeException('Ganzzahl erwartet.');
                     $value=(int)$value;
                     $min=['sceneMinutes'=>15,'holdSeconds'=>5,'hueStartupSeconds'=>5][$key]??0;
-                    $max=['dayBrightness'=>100,'nightBrightness'=>100,'sceneMinutes'=>240,'holdSeconds'=>3600,'luxLimit'=>100*1000,'hueStartupSeconds'=>300][$key]??(100*1000);
+                    $max=['dayBrightness'=>100,'nightBrightness'=>100,'sceneMinutes'=>240,'holdSeconds'=>3600,'luxLimit'=>100*1000,'hueStartupSeconds'=>300,'statusThreshold'=>99][$key]??(100*1000);
                     if($value<$min||$value>$max) throw new RuntimeException('Wert ausserhalb des Bereichs: '.$key);
                     if(array_key_exists($key,IAHLightingBindings::FIELDS)&&$value>0&&$value!==($effective[$key]??null)) {
                         if(!IPS_VariableExists($value)||!IAHLightingBindings::validType(IAHLightingBindings::FIELDS[$key],(int)(IPS_GetVariable($value)['VariableType']??-1)))

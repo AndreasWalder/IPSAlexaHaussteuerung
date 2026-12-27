@@ -36,7 +36,7 @@ final class IAHHomeDiagnosticsCore
                     } catch(Throwable $e) {}
                     $quality=$states['status']['quality']??'unknown';
                     $findings[]=['ref'=>$ref,'kind'=>$quality==='unknown'?'review':'info',
-                        'code'=>match($quality){'derived_feedback'=>'derived_light_status','command_estimate'=>'command_estimate_status',default=>'derived_status_unknown'},
+                        'code'=>match($quality){'derived_feedback'=>'derived_light_status','value_estimate'=>'derived_value_status','command_estimate'=>'command_estimate_status',default=>'derived_status_unknown'},
                         'id'=>$status,'note'=>$states['status']['reason']??'Statusquelle prüfen'];
                 }
                 if (!$derived&&!$status) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>'status_missing'];
@@ -467,9 +467,10 @@ final class IAHHomeDiagnosticsCore
                 &&(int)($snapshot['updated']??0)>0&&(float)$snapshot['updated']<=$t;
             // A current matching status updated later is not a missing-feedback case; timing/causality remain unknown.
             $laterMatching=IAHLightingCatalog::initialized($snapshot)&&$current===$wanted&&(int)($snapshot['updated']??0)>$t;
-            if(!$ack&&!$alreadyMatches&&!$laterMatching&&!$sameCycle) $findings[]=['ref'=>$ref,'kind'=>'review','code'=>$after?'observed_status_mismatch':'no_observed_status_update',
+            $commandUnreliable=($row['rule']['statusCommandReliable']??true)===false&&$current!==null;
+            if(!$ack&&!$alreadyMatches&&!$laterMatching&&!$sameCycle) $findings[]=['ref'=>$ref,'kind'=>$commandUnreliable?'info':'review','code'=>$commandUnreliable?'status_authoritative':($after?'observed_status_mismatch':'no_observed_status_update'),
                 'commandId'=>$command,'statusId'=>$status,'observedAt'=>$t,'currentPower'=>$current,'commandChanged'=>$latest['changed']??null,
-                'note'=>'Nur Variablenbeobachtung; kein nachgewiesener Schaltbefehl. Fehlende Beobachtung ist kein Defektbeweis.'];
+                'note'=>$commandUnreliable?'Rückmeldung ist maßgeblich; lokaler Befehlswert nicht zuverlässig.':'Nur Variablenbeobachtung; kein nachgewiesener Schaltbefehl. Fehlende Beobachtung ist kein Defektbeweis.'];
             $duplicates=0;
             foreach($updates as $u) if($u['time']>=$t-2&&($u['value']??null)===$wanted) $duplicates++;
             if($duplicates>1) $findings[]=['ref'=>$ref,'kind'=>'info','code'=>'repeated_command_variable_update','count'=>$duplicates,'commandId'=>$command,
@@ -514,7 +515,7 @@ final class IAHHomeDiagnosticsCore
     {
         return [
             'variable_unavailable'=>'Variable nicht verfügbar','status_missing'=>'Status fehlt','status_never_updated'=>'Status noch nie aktualisiert',
-            'derived_light_status'=>'Aus Rückmeldungen berechnet','command_estimate_status'=>'Letzter Schaltwert (unbestätigt)','derived_status_unknown'=>'Berechneter Status unbekannt',
+            'derived_value_status'=>'Aus lokalem Dimmwert berechnet','status_authoritative'=>'Rückmeldung maßgeblich','derived_light_status'=>'Aus Rückmeldungen berechnet','command_estimate_status'=>'Letzter Schaltwert (unbestätigt)','derived_status_unknown'=>'Berechneter Status unbekannt',
             'shared_status_command'=>'Befehl und Status identisch','knx_emulated_status'=>'KNX-Status-Emulation',
             'hue_power_invalid'=>'Hue-Stromversorgung ungültig','hue_offline_powered'=>'Hue offline bei KNX EIN','hue_power_legacy_mapping'=>'Hue in anderem Kataloggerät zugeordnet',
             'online_false'=>'Erreichbarkeit meldet AUS','no_observed_status_update'=>'Keine Statusaktualisierung beobachtet',
