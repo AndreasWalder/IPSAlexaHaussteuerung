@@ -13,7 +13,8 @@ final class IAHAdaptiveLightingCore
 
     public static function power(array $row,array $status): ?bool
     {
-        if (!IAHLightingCatalog::initialized($status)) return null;
+        if (!IAHLightingCatalog::initialized($status)||($status['quality']??'')==='command_estimate'||!empty($status['partial'])) return null;
+        if(($status['quality']??'')==='derived_feedback') return is_bool($status['value']??null)?$status['value']:null;
         $value=$status['value'];
         $mapping=$row['stateMapping']??[];
         if (array_key_exists('on',$mapping)&&array_key_exists('off',$mapping)) {
@@ -55,10 +56,10 @@ final class IAHAdaptiveLightingCore
             $luxRef=(string)($r['luxRef']??'');
             $luxSensor=$rows[$luxRef]??null;
             $lux=$luxSensor && $luxSensor['kind']==='lux' ? $read((int)$luxSensor['ids']['lux']) : ['available'=>false];
-            $status=$read((int)($row['ids']['status']??0));
+            $status=IAHLightingCatalog::status($row,$read);
             $power=self::power($row,$status);
             $hue=isset($supplies[$ref])?IAHHuePowerTopology::observe($supplies[$ref],$read,$now):null;
-            if($hue!==null) $power=$hue['power'];
+            if($hue!==null) $power=isset($status['mode'])?null:$hue['power'];
             $hold=max(5,min(3600,(int)($r['holdSeconds']??120)));
             $last=(int)($previous[$ref]['lastMotion']??0);
             if (IAHLightingCatalog::initialized($motion) && $motion['value']===true) $last=$now;
@@ -76,7 +77,7 @@ final class IAHAdaptiveLightingCore
             elseif ($period==='unknown') {$reason='Ungueltige Zeitgrenzen';}
             elseif (!$allowed) {$action='blocked';$reason='Zeitprofil sperrt Automatik';}
             elseif (!IAHLightingCatalog::initialized($motion) || !is_bool($motion['value'])) {$reason='Keine eindeutige Bewegungsrueckmeldung';}
-            elseif ($power===null) {$reason='Kein eindeutig interpretierbarer Lichtstatus';}
+            elseif ($power===null) {$reason=(string)($status['reason']??'Kein eindeutig interpretierbarer Lichtstatus'); if(!empty($status['partial'])) $reason='Teilweise eingeschaltet; keine automatische Gruppenaktion';}
             elseif (!empty($r['luxLimit']) && (!IAHLightingCatalog::initialized($lux) || !is_numeric($lux['value']))) {$reason='Luxgrenze ohne lesbaren Sensor';}
             elseif (!empty($r['luxLimit']) && $lux['value']>(float)$r['luxLimit']) {$action='blocked';$reason='Ausreichend Tageslicht';}
             elseif ($motion['value'] || ($last>0 && $now-$last<$hold)) {
@@ -97,3 +98,4 @@ final class IAHAdaptiveLightingCore
         return ['items'=>$items,'memory'=>$next,'deviceActions'=>0];
     }
 }
+
