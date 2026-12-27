@@ -5,7 +5,7 @@ declare(strict_types=1);
 final class IAHMusicHealth
 {
     /** A validated HTTPS HEAD only; no redirects, no audio downloads. */
-    public static function head(string $url,bool $video=false): array
+    public static function head(string $url,bool $video=false,bool $hls=false): array
     {
         $r=['http'=>0,'tls'=>false,'expires'=>null,'mime'=>''];
         if (!function_exists('curl_init')) return $r;
@@ -21,7 +21,7 @@ final class IAHMusicHealth
             $r['http']=(int)curl_getinfo($h,CURLINFO_RESPONSE_CODE);
             $r['tls']=$r['http']>0;
             $mime=strtolower(trim(explode(';',(string)curl_getinfo($h,CURLINFO_CONTENT_TYPE))[0]));
-            $r['mime']=in_array($mime,$video?['video/mp4']:['audio/mpeg','audio/mp3','audio/mp4','audio/x-m4a','audio/aac'],true)?$mime:'';
+            $r['mime']=in_array($mime,$hls?['application/vnd.apple.mpegurl']:($video?['video/mp4']:['audio/mpeg','audio/mp3','audio/mp4','audio/x-m4a','audio/aac']),true)?$mime:'';
             $certs=curl_getinfo($h,CURLINFO_CERTINFO);
             $leaf=is_array($certs)?($certs[0]??[]):[];
             if (function_exists('openssl_x509_parse') && is_string($leaf['Cert']??null)) {

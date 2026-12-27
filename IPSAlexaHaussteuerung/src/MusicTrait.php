@@ -137,6 +137,8 @@ trait IAHMusicTrait
             if ($e['command']==='videoPlay') {
                 $r=IAHMusicPlex::video($p,$e['id']);
                 $this->musicLogProvider($r+['provider'=>'plex']);
+                if (($r['videoMode']??'')==='hls') $this->HausmusikDiagnostic('Hausmusik.video mode=hls quality='.(int)$r['videoQuality']);
+                elseif (($r['videoMode']??'')==='direct') $this->HausmusikDiagnostic('Hausmusik.video mode=direct');
                 return $json($r);
             }
             if ($e['command']==='browse') {
@@ -253,6 +255,7 @@ trait IAHMusicTrait
                 'navUserSet'=>$p['OwnAudioNavUser']!=='','navPasswordSet'=>$p['OwnAudioNavPassword']!=='',
                 'source'=>IAHMusicPlex::defaultSource($p),'defaultSource'=>IAHMusicPlex::defaultSource($p),'sources'=>IAHMusicPlex::sources($p),
                 'plexEnabled'=>!empty($p['OwnAudioPlexEnabled']),'plexConfigured'=>IAHMusicPlex::config($p),'plexVideoEnabled'=>IAHMusicPlex::videoEnabled($p),
+                'plexVideoTranscodeEnabled'=>IAHMusicPlex::transcodeEnabled($p),'plexVideoQuality'=>IAHMusicPlex::videoQuality($p),
                 'proxyConfigured'=>IAHNavidrome::streamUrl($p,'config-check')!==null,
                 'plexProxyConfigured'=>IAHMusicPlex::streamUrl($p,'px-1','mp3')!==null,
                 'echoTestEnabled'=>$p['OwnAudioEchoTestEnabled'],'testEcho'=>(int)$p['OwnAudioTestEchoId'],

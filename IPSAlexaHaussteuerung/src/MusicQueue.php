@@ -37,6 +37,8 @@ final class IAHMusicCatalogue
             if (($r['provider']??'')==='plex' && IAHMusicPlex::id($r['id'])!==null) {
                 $rows[count($rows)-1]['provider']='plex';
                 $rows[count($rows)-1]['plexFormat']=in_array($r['plexFormat']??'',['mp3','m4a','mp4'],true)?$r['plexFormat']:'';
+                if ($kind==='video') foreach (['videoWidth','videoHeight','videoBitrate','videoCodec','videoAudioCodec','videoCandidate'] as $k)
+                    if (isset($r[$k])) $rows[count($rows)-1][$k]=$r[$k];
             }
             if (count($rows) >= 5000) break;
         }

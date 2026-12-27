@@ -15,9 +15,10 @@ import re
 import json
 import threading
 import time
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit, unquote
+from urllib.parse import urlsplit, unquote, urlencode, urljoin
 
 PORT = 5082
 TTL = {"audio": 30 * 60, "video": 3 * 60 * 60}
@@ -39,6 +40,8 @@ class Config:
     key: str
     music_section: int
     video_section: int
+    transcode: bool = False
+    max_quality: int = 720
 
     @classmethod
     def from_env(cls, env=None):
@@ -59,12 +62,16 @@ class Config:
             token, key = (env[k] for k in ("HAUSMUSIK_PLEX_TOKEN", "HAUSMUSIK_PLEX_SIGNING_SECRET"))
             music = int(env.get("HAUSMUSIK_PLEX_MUSIC_SECTION", "0"))
             video = int(env.get("HAUSMUSIK_PLEX_VIDEO_SECTION", "0"))
+            transcode = env.get("HAUSMUSIK_PLEX_TRANSCODE_ENABLED", "0")
+            max_quality = int(env.get("HAUSMUSIK_PLEX_TRANSCODE_MAX_QUALITY", "720"))
+            if transcode not in ("0", "1") or max_quality not in (480, 720, 1080) or (transcode == "1" and not video):
+                raise ValueError()
             if not (1 <= port <= 65535 and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", token)
                     and re.fullmatch(r"[a-fA-F0-9]{64}", key)
                     and 0 <= music < 10**12 and 0 <= video < 10**12
                     and (music or video) and (not music or music != video)):
                 raise ValueError()
-            return cls(str(address), port, u.scheme == "https", token, key, music, video)
+            return cls(str(address), port, u.scheme == "https", token, key, music, video, transcode == "1", max_quality)
         except (KeyError, ValueError, UnicodeError):
             raise ValueError("Invalid or missing private bridge configuration") from None
 
@@ -143,6 +150,283 @@ def resolve_part(config: Config, kind: str, rating: str, fmt: str):
         conn.close()
 
 
+# HLS resources are not a generic reverse proxy. A signed root names a video
+# in one configured section. Every child is discovered in its own validated
+# Plex manifest and rewritten to an opaque, session-scoped capability.
+HLS_ROOT = re.compile(r"/hausmusik/v2/plex/hls/([1-9][0-9]{0,11})/(480|720|1080)/([0-9]{1,12})/([a-f0-9]{32})/([a-f0-9]{64})/(index\.m3u8|[a-f0-9]{32}\.(?:m3u8|ts))\Z")
+HLS_QUALITIES = {480: ("854x480", 1200), 720: ("1280x720", 2500), 1080: ("1920x1080", 4000)}
+HLS_MIME = ("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl")
+HLS_PREFIX = "/video/:/transcode/universal/"
+HLS_MAX_MANIFEST = 512 * 1024
+HLS_MAX_SEGMENT = 16 * 1024 * 1024
+HLS_IDLE = 120
+HLS_RESOURCE_LIMIT = 8192
+
+
+def hls_signature(key, rating, quality, expiry, nonce):
+    return hmac.new(key.encode("ascii"), f"hls1\n{rating}\n{quality}\n{expiry}\n{nonce}".encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def validate_hls(path, config, now=None):
+    m = HLS_ROOT.fullmatch(path)
+    if not m or not config.transcode or not config.video_section:
+        return None
+    rating, quality, expiry, nonce, sig, resource = m.groups()
+    now = int(time.time()) if now is None else now
+    if (str(int(expiry)) != expiry or not now < int(expiry) <= now + TTL["video"] + SKEW
+            or int(quality) > config.max_quality
+            or not hmac.compare_digest(sig, hls_signature(config.key, rating, quality, expiry, nonce))):
+        return None
+    return rating, int(quality), int(expiry), nonce, sig, resource
+
+
+def transcode_index(container, config, rating):
+    rows = container.get("Metadata", [])
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    row = rows[0]
+    if (str(row.get("ratingKey")) != rating or not config.video_section
+            or str(row.get("librarySectionID", container.get("librarySectionID"))) != str(config.video_section)
+            or row.get("type") not in ("movie", "episode", "clip")):
+        return None
+    media = row.get("Media", [])
+    if not isinstance(media, list):
+        return None
+    for i, m in enumerate(media[:16]):
+        if not isinstance(m, dict) or not m.get("videoCodec"):
+            continue
+        parts = m.get("Part", [])
+        if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
+            continue
+        part = parts[0]
+        if part.get("accessible") in (False, 0, "0") or part.get("exists") in (False, 0, "0"):
+            continue
+        key = part.get("key")
+        if isinstance(key, str) and PART.fullmatch(key):
+            filename = unquote(key.rsplit("/", 1)[1])
+            if filename not in (".", "..") and not any(c in filename for c in "/\\?#%") and not any(ord(c) < 32 or ord(c) == 127 for c in filename):
+                return i
+    return None
+
+
+def plex_read(config, path, limit, accepts, session="", extra=None, timeout=20):
+    """Fixed local upstream, no redirects and no outward token or raw response leak."""
+    cls = http.client.HTTPSConnection if config.tls else http.client.HTTPConnection
+    conn = cls(config.host, config.port, timeout=timeout)
+    headers = {"X-Plex-Token": config.token, "Accept": ", ".join(accepts),
+               "Accept-Encoding": "identity", "Connection": "close",
+               "X-Plex-Client-Identifier": "IAH-Hausmusik-HLS"}
+    if session:
+        headers["X-Plex-Session-Identifier"] = session
+    if extra:
+        headers.update(extra)
+    try:
+        conn.request("GET", path, headers=headers)
+        r = conn.getresponse()
+        mime = (r.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if r.status != 200 or mime not in accepts or (r.getheader("Content-Encoding") or "identity").lower() != "identity":
+            raise ValueError("unexpected upstream response")
+        raw = r.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("upstream size limit")
+        return raw
+    finally:
+        conn.close()
+
+
+def hls_media_index(config, rating):
+    raw = plex_read(config, "/library/metadata/" + rating, 2 * 1024 * 1024, ("application/json",), timeout=5)
+    return transcode_index(json.loads(raw)["MediaContainer"], config, rating)
+
+
+def hls_start_path(rating, quality, index, session):
+    resolution, bitrate = HLS_QUALITIES[quality]
+    # Both current API and established PMS streaming clients use these fixed
+    # options. TS/H264/AAC is requested explicitly, not a user-provided profile.
+    params = {"path": "/library/metadata/" + rating, "mediaIndex": index, "partIndex": 0,
+              "protocol": "hls", "session": session, "transcodeSessionId": session,
+              "directPlay": 0, "directStream": 0, "autoAdjustQuality": 0,
+              "videoResolution": resolution, "maxVideoBitrate": bitrate, "videoBitrate": bitrate,
+              "videoQuality": 75, "audioChannelCount": 2, "subtitles": "none", "skipSubtitles": 1,
+              "offset": 0, "secondsPerSegment": 6, "location": "lan"}
+    return HLS_PREFIX + "start.m3u8?" + urlencode(params)
+
+
+def hls_profile(quality):
+    resolution, bitrate = HLS_QUALITIES[quality]
+    width, height = resolution.split("x")
+    return ("add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264&audioCodec=aac&replace=true)"
+            "+add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.width&value=" + width + "&replace=true)"
+            "+add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.height&value=" + height + "&replace=true)"
+            "+add-limitation(scope=audioCodec&scopeName=aac&type=upperBound&name=audio.channels&value=2&replace=true)")
+
+
+def hls_stop(config, session):
+    """Only stop a session started by this bridge. No caller-supplied target."""
+    cls = http.client.HTTPSConnection if config.tls else http.client.HTTPConnection
+    conn = cls(config.host, config.port, timeout=5)
+    try:
+        conn.request("GET", HLS_PREFIX + "stop?" + urlencode({"session": session, "transcodeSessionId": session}),
+                     headers={"X-Plex-Token": config.token, "X-Plex-Client-Identifier": "IAH-Hausmusik-HLS",
+                              "X-Plex-Session-Identifier": session, "Connection": "close"})
+        r = conn.getresponse()
+        return r.status in (200, 204, 404)
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+@dataclass
+class HlsSession:
+    rating: str
+    quality: int
+    expires: int
+    sig: str
+    session: str
+    last: float
+    users: int = 0
+    starting: bool = True
+    stopping: bool = False
+    master: bytes = b""
+    resources: dict = field(default_factory=dict)
+
+
+def hls_rewrite(raw, session, source):
+    """Allow only plain TS HLS. Reject external, encrypted, byterange and fMP4
+    manifests rather than forwarding arbitrary URI attributes or NAS paths."""
+    if len(raw) > HLS_MAX_MANIFEST:
+        raise ValueError("manifest too large")
+    lines = raw.decode("utf-8-sig").splitlines()
+    if not lines or lines[0].strip() != "#EXTM3U":
+        raise ValueError("not HLS")
+    out = ["#EXTM3U"]
+    resources = {}
+    prefix = HLS_PREFIX + "session/" + session.session + "/"
+    # Restrict to one fixed session; no queries, escape sequences, absolute
+    # external URLs, dot segments, or tokens in client-visible text.
+    for original in lines[1:]:
+        line = original.strip()
+        if not line:
+            continue
+        if not line.startswith("#"):
+            if not re.fullmatch(r"[A-Za-z0-9_./-]{1,300}", line) or line.startswith("//") or ".." in line.split("/"):
+                raise ValueError("bad HLS resource")
+            target = urljoin(source.split("?", 1)[0], line)
+            if not target.startswith(prefix) or not re.fullmatch(r"(?:[A-Za-z0-9_-]{1,64}/){0,3}[A-Za-z0-9_-]{1,100}\.(?:m3u8|ts)", target[len(prefix):]):
+                raise ValueError("foreign HLS resource")
+            ext = target.rsplit(".", 1)[1]
+            opaque = hashlib.sha256((session.sig + "\n" + target).encode()).hexdigest()[:32] + "." + ext
+            resources[opaque] = target
+            out.append(opaque)
+            continue
+        if line.startswith("#EXTINF:"):
+            m = re.fullmatch(r"#EXTINF:(\d{1,5}(?:\.\d{1,9})?),.*", line)
+            if not m:
+                raise ValueError("bad duration")
+            out.append("#EXTINF:" + m.group(1) + ",")
+        elif re.fullmatch(r"#EXT-X-(?:VERSION|TARGETDURATION|MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE):\d{1,9}", line):
+            out.append(line)
+        elif line in ("#EXT-X-INDEPENDENT-SEGMENTS", "#EXT-X-ENDLIST", "#EXT-X-DISCONTINUITY",
+                      "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-PLAYLIST-TYPE:EVENT",
+                      "#EXT-X-ALLOW-CACHE:YES", "#EXT-X-ALLOW-CACHE:NO", "#EXT-X-KEY:METHOD=NONE"):
+            out.append(line)
+        elif line.startswith("#EXT-X-STREAM-INF:"):
+            # Only preserve the fixed numeric and codec descriptor fields;
+            # never preserve URI, NAME or an arbitrary upstream attribute.
+            attrs = line.split(":", 1)[1]
+            bw = re.search(r"(?:^|,)BANDWIDTH=(\d{1,9})(?:,|$)", attrs)
+            codecs = re.search(r'(?:^|,)CODECS="([A-Za-z0-9.,-]{1,100})"(?:,|$)', attrs)
+            res = re.search(r"(?:^|,)RESOLUTION=(\d{1,4}x\d{1,4})(?:,|$)", attrs)
+            if not bw or re.search(r"(?:URI|AUDIO|VIDEO|SUBTITLES)=", attrs) or re.search(r"CLOSED-CAPTIONS=(?!NONE(?:,|$))", attrs):
+                raise ValueError("unsupported master")
+            if codecs and not all(re.fullmatch(r"(?:avc1|avc3|mp4a)\.[A-Za-z0-9.]+", x) for x in codecs.group(1).split(",")):
+                raise ValueError("unsupported codecs")
+            if res:
+                w, h = map(int, res.group(1).split("x"))
+                mw, mh = map(int, HLS_QUALITIES[session.quality][0].split("x"))
+                if not 0 < w <= mw or not 0 < h <= mh:
+                    raise ValueError("resolution exceeds target")
+            out.append("#EXT-X-STREAM-INF:BANDWIDTH=" + bw.group(1)
+                       + (',CODECS="' + codecs.group(1) + '"' if codecs else "")
+                       + (",RESOLUTION=" + res.group(1) if res else ""))
+        elif line.startswith("#EXT-X-PROGRAM-DATE-TIME:"):
+            continue
+        elif line.startswith("#EXT"):
+            raise ValueError("unsupported HLS tag")
+        # Other comments are discarded.
+    if not resources or len(resources) > HLS_RESOURCE_LIMIT:
+        raise ValueError("no/beyond resource limit")
+    return ("\n".join(out) + "\n").encode(), resources
+
+
+class HlsRegistry:
+    """One active Plex transcode for the NAS, including setup and cleanup.
+    No unbounded queue. An unsuccessful stop keeps the slot reserved."""
+    def __init__(self, config):
+        self.config = config
+        self.lock = threading.Lock()
+        self.current = None
+
+    def begin(self, claims):
+        rating, quality, expiry, nonce, sig, resource = claims
+        with self.lock:
+            s = self.current
+            if s is None:
+                if resource != "index.m3u8":
+                    return None, False, 403
+                sid = hmac.new(self.config.key.encode(), ("session\n" + sig).encode(), hashlib.sha256).hexdigest()[:32]
+                s = HlsSession(rating, quality, expiry, sig, str(uuid.UUID(hex=sid)), time.monotonic(), users=1)
+                self.current = s
+                return s, True, 200
+            if s.sig != sig or s.stopping or s.starting:
+                return None, False, 503
+            if resource != "index.m3u8" and resource not in s.resources:
+                return None, False, 403
+            s.users += 1
+            s.last = time.monotonic()
+            return s, False, 200
+
+    def publish(self, s, body, resources, master=False):
+        with self.lock:
+            if len(set(s.resources) | set(resources)) > HLS_RESOURCE_LIMIT:
+                raise ValueError("too many resources")
+            s.resources.update(resources)
+            if master:
+                s.master = body
+                s.starting = False
+
+    def release(self, s, failed_start=False):
+        with self.lock:
+            s.users -= 1
+            s.last = time.monotonic()
+            if failed_start:
+                s.starting = False
+                s.stopping = True
+                self._stop_async(s)
+
+    def _stop_async(self, s):
+        # Caller holds lock. Stop runs outside the server accept loop.
+        def stop():
+            ok = hls_stop(self.config, s.session)
+            with self.lock:
+                if self.current is s:
+                    if ok:
+                        self.current = None
+                    else:
+                        s.stopping = False
+                        s.starting = True  # don't serve an uncertain session
+                        s.last = time.monotonic()
+        threading.Thread(target=stop, daemon=True).start()
+
+    def reap(self):
+        with self.lock:
+            s = self.current
+            if s is not None and not s.users and not s.stopping and (time.monotonic() - s.last > HLS_IDLE or time.time() >= s.expires):
+                s.stopping = True
+                self._stop_async(s)
+
+
 class BridgeHandler(BaseHTTPRequestHandler):
     server_version = "HausmusikPlexBridge"
     sys_version = ""
@@ -182,6 +466,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self.brief(404)
             return
         config = self.server.config
+        if self.path.startswith("/hausmusik/v2/plex/hls/"):
+            self.serve_hls()
+            return
         track = validate_path(self.path, config)
         if track is None:
             self.brief(403)
@@ -248,14 +535,113 @@ class BridgeHandler(BaseHTTPRequestHandler):
             upstream.close()
 
 
+    def hls_reply(self, mime, body, unknown_length=False):
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if not unknown_length:
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def serve_hls(self):
+        config = self.server.config
+        claims = validate_hls(self.path, config)
+        if claims is None:
+            self.brief(403)
+            return
+        rating, quality, expiry, nonce, sig, resource = claims
+        ranges = self.headers.get_all("Range", [])
+        if len(ranges) > 1 or (ranges and not RANGE.fullmatch(ranges[0])):
+            self.brief(416)
+            return
+        # A signed HEAD checks permissions and metadata but does not allocate
+        # a session or start transcoding. The first GET is the real test.
+        if self.command == "HEAD" and resource == "index.m3u8":
+            try:
+                if hls_media_index(config, rating) is None:
+                    self.brief(404)
+                else:
+                    self.hls_reply(HLS_MIME[0], b"", unknown_length=True)
+            except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
+                self.brief(502)
+            return
+        reg = self.server.hls
+        s, new, status = reg.begin(claims)
+        if s is None:
+            self.brief(status)
+            return
+        failed_start = new
+        attempted = False
+        try:
+            if new:
+                # The only operation that starts a Plex transcode; section
+                # validated independently of the signed IP-Symcon request.
+                index = hls_media_index(config, rating)
+                if index is None:
+                    # No Plex session started: free reservation immediately.
+                    with reg.lock:
+                        if reg.current is s:
+                            reg.current = None
+                    failed_start = False
+                    self.brief(404)
+                    return
+                source = hls_start_path(rating, quality, index, s.session)
+                attempted = True
+                raw = plex_read(config, source, HLS_MAX_MANIFEST, HLS_MIME, s.session,
+                                {"X-Plex-Client-Profile-Name": "Generic", "X-Plex-Client-Profile-Extra": hls_profile(quality),
+                                 "X-Plex-Platform": "Chrome", "X-Plex-Device": "Hausmusik"})
+                body, resources = hls_rewrite(raw, s, source)
+                reg.publish(s, body, resources, master=True)
+                failed_start = False
+                print("Hausmusik Plex HLS: manifest ready, target=" + str(quality) + "p", flush=True)
+                self.hls_reply(HLS_MIME[0], body)
+            elif resource == "index.m3u8":
+                self.hls_reply(HLS_MIME[0], s.master)
+            else:
+                source = s.resources[resource]
+                if resource.endswith(".m3u8"):
+                    raw = plex_read(config, source, HLS_MAX_MANIFEST, HLS_MIME, s.session)
+                    body, resources = hls_rewrite(raw, s, source)
+                    reg.publish(s, body, resources)
+                    self.hls_reply(HLS_MIME[0], body)
+                else:
+                    raw = plex_read(config, source, HLS_MAX_SEGMENT, ("video/mp2t", "video/mpeg", "application/octet-stream"), s.session)
+                    # Standard MPEG-TS packet synchronization; never pass
+                    # Plex error text disguised as a media segment.
+                    if len(raw) < 188 or len(raw) % 188 or raw[0] != 0x47 or any(raw[i] != 0x47 for i in range(0, min(len(raw), 188 * 4), 188)):
+                        raise ValueError("not TS")
+                    self.hls_reply("video/mp2t", raw)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError):
+            try:
+                self.brief(502)
+            except OSError:
+                pass
+        finally:
+            if new and failed_start and not attempted:
+                with reg.lock:
+                    if reg.current is s:
+                        reg.current = None
+                failed_start = False
+            reg.release(s, failed_start)
+
+
 class BridgeServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 16
 
     def __init__(self, addr, config):
         self.config = config
+        self.hls = HlsRegistry(config)
         self.slots = threading.BoundedSemaphore(8)
         super().__init__(addr, BridgeHandler)
+
+    def service_actions(self):
+        self.hls.reap()
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):

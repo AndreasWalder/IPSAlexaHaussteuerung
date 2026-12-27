@@ -58,7 +58,7 @@ function controls(){const canPlay=!!echo&&enabled&&!pending;$('mapEcho').disable
  document.querySelectorAll('[data-command]').forEach(b=>b.disabled=!canPlay||!state.track);}
 function renderRows(rows){const host=$('rows');host.replaceChildren();if(!rows.length){host.append(el('div','empty','Keine Treffer.'));return;}
  rows.forEach((r,i)=>{const row=el('div','entry');const art=el('div','art',r.kind==='song'?'♫':r.title.slice(0,1).toUpperCase());const details=el('div','details');details.append(el('span','name',r.title));const sub=(r.artist||r.album||'')+(r.provider==='plex'&&r.kind==='song'&&!r.plexFormat?' · Nicht kompatibel':'');if(sub)details.append(el('div','note',sub));row.append(art,details);
- if(r.kind==='video'){details.append(el('div','note',r.plexFormat==='mp4'?'Am Echo Show in Hausmusik → Videos auswählen.':'Nicht direkt kompatibel.'));host.append(row);return;}
+ if(r.kind==='video'){details.append(el('div','note',(r.videoMode==='hls'?'HLS · Ziel '+r.videoQuality+'p':r.plexFormat==='mp4'&&r.videoMode!=='unsupported'?'Direkt':'Nicht kompatibel')+(r.videoWidth&&r.videoHeight?' · '+r.videoWidth+' × '+r.videoHeight:'')+(r.videoCodec?' · '+r.videoCodec:'')+(r.videoMode==='hls'||r.videoMode==='direct'?' · Am Echo Show auswählen.':'')));host.append(row);return;}
  if(r.kind!=='song'){const open=el('button','','Öffnen');open.addEventListener('click',()=>openRow(r,i));row.append(open);}
  const b=el('button','play','▶');b.setAttribute('aria-label',r.title+' abspielen');b.addEventListener('click',()=>playRow(r,i));row.append(b);
  const add=el('button','append','+');add.setAttribute('aria-label',r.title+' zur Warteschlange hinzufügen');add.addEventListener('click',()=>submitCommand('append',scoped(r.kind,rowSource(r)),r.id));row.append(add);

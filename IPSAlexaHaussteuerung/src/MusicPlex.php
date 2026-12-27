@@ -9,6 +9,7 @@ final class IAHMusicPlex
         'OwnAudioPlexEnabled'=>false,'OwnAudioPlexAllowedHost'=>'','OwnAudioPlexServer'=>'','OwnAudioPlexToken'=>'',
         'OwnAudioPlexMusicSection'=>0,'OwnAudioPlexSigningKey'=>'',
         'OwnAudioPlexVideoEnabled'=>false,'OwnAudioPlexVideoSection'=>0,
+        'OwnAudioPlexVideoTranscodeEnabled'=>false,'OwnAudioPlexVideoQuality'=>720,
     ];
     /** Independent provider switches. The legacy selector does not gate either provider. */
     public static function sources(array $p): array
@@ -41,6 +42,15 @@ final class IAHMusicPlex
     public static function videoEnabled(array $p): bool
     {
         return !empty($p['OwnAudioEnabled'])&&!empty($p['OwnAudioPlexEnabled'])&&!empty($p['OwnAudioPlexVideoEnabled'])&&(int)($p['OwnAudioPlexVideoSection']??0)>0;
+    }
+    public static function videoQuality(array $p): int
+    {
+        $quality=(int)($p['OwnAudioPlexVideoQuality']??720);
+        return in_array($quality,[480,720,1080],true)?$quality:720;
+    }
+    public static function transcodeEnabled(array $p): bool
+    {
+        return self::videoEnabled($p)&&!empty($p['OwnAudioPlexVideoTranscodeEnabled']);
     }
     /** Explicit suffixes choose just one source; otherwise try Navidrome then Plex. */
     public static function voice(array $p,string $phrase,callable $search): array
@@ -126,6 +136,31 @@ final class IAHMusicPlex
         }
         return '';
     }
+    /** Return a source type and actual size from metadata, not a claim that
+     * Plex or a particular Echo has already played this file. */
+    public static function videoDetails(array $row): array
+    {
+        $direct=null;$candidate=null;
+        foreach (array_slice($row['Media']??[],0,16) as $m) {
+            if (!is_array($m)||!is_array($m['Part']??null)||count($m['Part'])!==1||empty($m['videoCodec'])) continue;
+            $part=$m['Part'][0]??null;
+            if (!is_array($part)||in_array($part['accessible']??true,[false,0,'0'],true)||in_array($part['exists']??true,[false,0,'0'],true)) continue;
+            $d=['videoWidth'=>max(0,min(16*1024,(int)($m['width']??0))),
+                'videoHeight'=>max(0,min(16*1024,(int)($m['height']??0))),
+                'videoCodec'=>self::codec((string)$m['videoCodec']),
+                'videoAudioCodec'=>self::codec((string)($m['audioCodec']??'')),
+                'videoBitrate'=>max(0,min(1024*1024,(int)($m['bitrate']??0))),
+                'videoCandidate'=>true];
+            $candidate=$candidate??$d;
+            if (self::format(['Media'=>[$m]],true)==='mp4') {$direct=$d;break;}
+        }
+        return $direct??$candidate??['videoCandidate'=>false];
+    }
+    private static function codec(string $value): string
+    {
+        $value=strtolower($value);
+        return preg_match('/^[a-z0-9._-]{1,24}$/D',$value)?$value:'';
+    }
     /** Normalize only metadata. Unsupported songs stay visible, never become a playable queue entry. */
     public static function convert(array $container,string $kind,int $section=0): array
     {
@@ -142,7 +177,8 @@ final class IAHMusicPlex
                 'artist'=>IAHMusicCatalogue::clean($r['grandparentTitle']??$r['parentTitle']??''),'album'=>IAHMusicCatalogue::clean($r['parentTitle']??''),
                 'artistId'=>$artist===null?'':'px-'.$artist,'coverArt'=>'px-'.$id,'duration'=>intdiv(max(0,(int)($r['duration']??0)),1000),
                 'provider'=>'plex','plexFormat'=>self::format($r,$kind==='video'),
-                'created'=>isset($r['addedAt'])&&is_numeric($r['addedAt'])?gmdate('c',(int)$r['addedAt']):''];
+                'created'=>isset($r['addedAt'])&&is_numeric($r['addedAt'])?gmdate('c',(int)$r['addedAt']):'']
+                + ($kind==='video'?self::videoDetails($r):[]);
         }
         return $out;
     }
@@ -214,6 +250,8 @@ final class IAHMusicPlex
             foreach (self::sections($p) as $s) if ((int)$s['id']===$section&&$s['type']==='show') $type=4;
             $raw=self::list($p,'video',IAHMusicCatalogue::clean($query),$offset,$size+1,['type'=>$type]);
             $rows=IAHMusicCatalogue::rows(self::convert($raw,'video',$section),'video');
+            foreach ($rows as &$row) $row+=self::videoPlan($p,$row);
+            unset($row);
         } elseif (in_array($kind,['artist','album','song'],true)&&$id==='') {
             $raw=self::list($p,$kind,IAHMusicCatalogue::clean($query),$offset,$size+1,['sort'=>'titleSort']);
             $rows=IAHMusicCatalogue::rows(self::convert($raw,$kind,(int)$p['OwnAudioPlexMusicSection']),$kind);
@@ -234,6 +272,41 @@ final class IAHMusicPlex
         $sig=hash_hmac('sha256',"v2\n".$kind."\n".$raw."\n".$format."\n".$expires,$key);
         $url='https://'.$host.'/hausmusik/v2/plex/'.$kind.'/'.$raw.'/'.$expires.'/'.$sig.'.'.$format;
         return IAHOwnAudio::validUrl($url,$host)?$url:null;
+    }
+    /** Direct first, then optional HLS. 1080p is an experimental maximum
+     * for transcoding; direct playback keeps the proven 720p restriction. */
+    public static function videoPlan(array $p,array $row): array
+    {
+        $quality=self::transcodeEnabled($p)?self::videoQuality($p):720;
+        $maxWidth=[480=>854,720=>1280,1080=>1920][$quality];
+        $width=(int)($row['videoWidth']??0);$height=(int)($row['videoHeight']??0);
+        $mode='unsupported';
+        if (self::videoEnabled($p)&&($row['plexFormat']??'')==='mp4'
+            && (!$width||!$height||($width<=$maxWidth&&$height<=$quality))) $mode='direct';
+        elseif (self::transcodeEnabled($p)&&!empty($row['videoCandidate'])) $mode='hls';
+        return ['videoMode'=>$mode,'videoQuality'=>$mode==='hls'?$quality:0];
+    }
+    public static function hlsUrl(array $p,string $id,?int $now=null,?string $nonce=null): ?string
+    {
+        if (!self::transcodeEnabled($p)) return null;
+        $raw=self::id($id);$key=(string)($p['OwnAudioPlexSigningKey']??'');
+        $host=strtolower(trim((string)(($p['OwnAudioPlexAllowedHost']??'')?:($p['OwnAudioAllowedHost']??''))));
+        if ($raw===null||!preg_match('/^[a-fA-F0-9]{64}$/D',$key)) return null;
+        $nonce=$nonce??bin2hex(random_bytes(16));
+        if (!preg_match('/^[a-f0-9]{32}$/D',$nonce)) return null;
+        $quality=self::videoQuality($p);$expires=($now??time())+3*60*60;
+        $sig=hash_hmac('sha256',"hls1\n".$raw."\n".$quality."\n".$expires."\n".$nonce,$key);
+        $url='https://'.$host.'/hausmusik/v2/plex/hls/'.$raw.'/'.$quality.'/'.$expires.'/'.$nonce.'/'.$sig.'/index.m3u8';
+        return IAHOwnAudio::validUrl($url,$host)?$url:null;
+    }
+    public static function videoUrl(array $p,array $row): ?string
+    {
+        $mode=self::videoPlan($p,$row)['videoMode'];
+        return match($mode) {
+            'direct'=>self::streamUrl($p,$row['id'],'mp4','video'),
+            'hls'=>self::hlsUrl($p,$row['id']),
+            default=>null,
+        };
     }
     public static function trackUrl(array $p,array $t): ?string
     {
@@ -259,9 +332,12 @@ final class IAHMusicPlex
     {
         if (!self::videoEnabled($p)) return IAHMusicQueue::result('video_disabled','Plex-Videotest ist deaktiviert.');
         $row=self::convert(self::metadata($p,$id),'video',(int)$p['OwnAudioPlexVideoSection'])[0]??null;
-        $url=$row===null||$row['id']!==$id?null:self::streamUrl($p,$id,$row['plexFormat'],'video');
-        if ($url===null) return IAHMusicQueue::result('video_unsupported','Video nicht verfügbar oder kein kompatibles MP4.');
-        return IAHMusicQueue::result('video_launch_sent','',['type'=>'VideoApp.Launch','videoItem'=>['source'=>$url,'metadata'=>['title'=>$row['title']]]]);
+        $url=$row===null||$row['id']!==$id?null:self::videoUrl($p,$row);
+        if ($url===null) return IAHMusicQueue::result('video_unsupported','Video nicht verfügbar oder Transcodierung deaktiviert.');
+        $mode=self::videoPlan($p,$row);
+        return IAHMusicQueue::result($mode['videoMode']==='hls'?'video_hls_launch_sent':'video_launch_sent','',
+            ['type'=>'VideoApp.Launch','videoItem'=>['source'=>$url,'metadata'=>['title'=>$row['title']]]])
+            + $mode;
     }
     public static function health(array $p): array
     {
@@ -315,16 +391,32 @@ final class IAHMusicPlex
                 $put('Video-Bibliothek',$type===null?'Fehler':'OK',$type===null?'Film- oder Serienbibliotheks-ID prüfen.':'Konfigurierte Videobibliothek gefunden.');
                 if ($type!==null) {
                     $raw=self::list($p,'video','',0,100,['type'=>$type]);
-                    $sample=null;
-                    foreach (self::convert($raw,'video',$section) as $row)
-                        if ($row['plexFormat']==='mp4') {$sample=$row;break;}
-                    $url=$sample===null?null:self::streamUrl($p,$sample['id'],'mp4','video');
-                    if ($url===null) $put('Signierter Plex-Videostream','Nicht geprüft','In den ersten 100 Einträgen kein kompatibles MP4 gefunden.');
+                    $samples=[];$counts=['direct'=>0,'hls'=>0,'unsupported'=>0];
+                    foreach (self::convert($raw,'video',$section) as $row) {
+                        $mode=self::videoPlan($p,$row)['videoMode'];++$counts[$mode];
+                        if ($mode!=='unsupported'&&!isset($samples[$mode])) $samples[$mode]=$row;
+                    }
+                    $put('Videoformate (erste 100)','OK','Direkt: '.$counts['direct'].' · HLS-Kandidaten: '.$counts['hls'].' · Nicht kompatibel: '.$counts['unsupported']);
+                    $sample=$samples['direct']??null;
+                    $url=$sample===null?null:self::videoUrl($p,$sample);
+                    if ($url===null) $put('Signierter Plex-Videostream','Nicht geprüft','Kein direkt kompatibles MP4 in der Stichprobe.');
                     else {
                         $h=IAHMusicHealth::head($url,true);
                         $ok=$h['tls']&&in_array($h['http'],[200,206],true)&&$h['mime']==='video/mp4';
                         $put('Signierter Plex-Videostream',$ok?'OK':'Fehler','HEAD HTTP '.$h['http'].'; keine Wiedergabe gestartet.');
                     }
+                    if (self::transcodeEnabled($p)) {
+                        $quality=self::videoQuality($p);
+                        $put('HLS-Transcodierung','Prüfen','Ziel '.$quality.'p; Plex übernimmt H.264/AAC; eine Bridge-Sitzung gleichzeitig.');
+                        $sample=$samples['hls']??$samples['direct']??null;
+                        $url=$sample===null?null:self::hlsUrl($p,$sample['id']);
+                        if ($url===null) $put('HLS-Freigabe','Nicht geprüft','Kein geeigneter Beispieltitel in der Stichprobe.');
+                        else {
+                            $h=IAHMusicHealth::head($url,true,true);
+                            $ok=$h['tls']&&$h['http']===200&&$h['mime']==='application/vnd.apple.mpegurl';
+                            $put('HLS-Freigabe',$ok?'OK':'Fehler','HEAD HTTP '.$h['http'].'; nur Freigabe und Metadaten, kein Transcoder gestartet.');
+                        }
+                    } else $put('HLS-Transcodierung','Deaktiviert','Direktwiedergabe bleibt verfügbar.');
                 }
             } catch(Throwable $ignored) {$put('Plex Video-API','Fehler','Videobibliothek konnte nicht geprüft werden.');}
         }

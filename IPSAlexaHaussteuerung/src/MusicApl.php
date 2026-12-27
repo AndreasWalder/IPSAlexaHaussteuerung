@@ -104,8 +104,11 @@ final class IAHMusicApl
             $rkind=(string)($r['kind']??'');$rid=(string)($r['id']??'');
             if (!IAHNavidrome::validId($rid) || !in_array($rkind,['artist','album','playlist','song','video'],true)) continue;
             $nested=['artist'=>'artistAlbums','album'=>'albumSongs','playlist'=>'playlistSongs'][$rkind]??'';
-            $list[]=['title'=>IAHMusicCatalogue::clean($r['title']??''),'subtitle'=>IAHMusicCatalogue::clean($rkind==='video'&&($r['plexFormat']??'')!=='mp4'?'Nicht direkt kompatibel':($r['artist']??'')),
-                'playable'=>$rkind!=='video'||($r['plexFormat']??'')==='mp4',
+            $mode=$r['videoMode']??(($r['plexFormat']??'')==='mp4'?'direct':'unsupported');
+            $videoLabel=$mode==='hls'?'HLS · '.(int)($r['videoQuality']??720).'p (Ziel)':($mode==='direct'?'Direkt':'Nicht kompatibel');
+            if (!empty($r['videoWidth'])&&!empty($r['videoHeight'])) $videoLabel.=' · '.$r['videoWidth'].' × '.$r['videoHeight'];
+            $list[]=['title'=>IAHMusicCatalogue::clean($r['title']??''),'subtitle'=>IAHMusicCatalogue::clean($rkind==='video'?$videoLabel:($r['artist']??'')),
+                'playable'=>$rkind!=='video'||in_array($mode,['direct','hls'],true),
                 'kind'=>$rkind,'scopedKind'=>in_array($rkind,['song','artist','album','playlist'],true)?(($r['provider']??'')==='plex'?'plex_':'navidrome_').$rkind:$rkind,'id'=>$rid,'nested'=>$nested!==''?$scope($nested):'','index'=>$offset+$rowIndex,
                 'favorite'=>in_array($rid,$state['favoriteIds']??[],true),
                 'current'=>$kind==='queue'&&$offset+$rowIndex===(int)($state['position']??-1)];

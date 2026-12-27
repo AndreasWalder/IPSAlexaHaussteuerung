@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../IPSAlexaHaussteuerung/src/MusicTrait.php';
 function ck(bool $b,string $label):void {if(!$b)throw new RuntimeException($label);}
 $p=array_replace(IAHMusicSettings::DEFAULTS,['OwnAudioEnabled'=>true,'OwnAudioSource'=>'plex','OwnAudioPlexEnabled'=>true,'OwnAudioPlexMusicSection'=>5,
-    'OwnAudioPlexVideoEnabled'=>true,'OwnAudioPlexVideoSection'=>6,'OwnAudioPlexServer'=>'http://192.168.1.10:32400',
+    'OwnAudioPlexVideoEnabled'=>true,'OwnAudioPlexVideoSection'=>6,'OwnAudioPlexServer'=>'http://10.255.255.254:32400',
     'OwnAudioPlexToken'=>'fixture-secret','OwnAudioPlexSigningKey'=>str_repeat('a',64),'OwnAudioAllowedHost'=>'audio.example.org']);
 ck(IAHMusicPlex::enabled($p)&&IAHMusicPlex::videoEnabled($p)&&IAHMusicPlex::config($p),'opt in');
 ck(!IAHMusicPlex::selected(IAHMusicSettings::DEFAULTS),'default navidrome');
@@ -75,4 +75,17 @@ ck($playing['provider']==='plex','issued Plex directive source');
 ck(IAHMusicQueue::provider(IAHMusicQueue::track($mixed,1))==='navidrome','mixed queue next source derived from track');
 $page=IAHMusicApl::page(['kind'=>'video','id'=>'','offset'=>0],['rows'=>[['id'=>'px-20','kind'=>'video','title'=>'Supported','plexFormat'=>'mp4'],['id'=>'px-21','kind'=>'video','title'=>'Unsupported','plexFormat'=>'']]],['videoEnabled'=>true]);
 ck($page['ds']['music']['rows'][0]['playable']&&!$page['ds']['music']['rows'][1]['playable'],'video launch limited to compatible rows');
+$large=array_replace($video,['width'=>1440,'height'=>1440,'bitrate'=>17249]);
+$details=IAHMusicPlex::videoDetails(['Media'=>[$large]]);
+$big=['id'=>'px-18','plexFormat'=>'']+$details;
+ck($details['videoWidth']===1440&&$details['videoCandidate'],'source metadata');
+ck(IAHMusicPlex::videoPlan($p,$big)['videoMode']==='unsupported','transcode opt-in');
+$hls=array_replace($p,['OwnAudioPlexVideoTranscodeEnabled'=>true]);
+foreach ([480,720,1080] as $quality) {
+    $qcfg=array_replace($hls,['OwnAudioPlexVideoQuality'=>$quality]);
+    ck(IAHMusicPlex::videoPlan($qcfg,$big)===['videoMode'=>'hls','videoQuality'=>$quality],'quality selection');
+}
+ck(IAHMusicPlex::videoPlan($hls,['plexFormat'=>'mp4','videoWidth'=>1280,'videoHeight'=>720])['videoMode']==='direct','direct playback preserved');
+ck(IAHMusicPlex::hlsUrl($p,'px-18',1000,str_repeat('b',32))===null,'no opt-in no HLS signature');
+ck(IAHMusicPlex::hlsUrl($hls,'px-18',1000,str_repeat('b',32))==='https://audio.example.org/hausmusik/v2/plex/hls/18/720/11800/'.str_repeat('b',32).'/99600b642f833faefabb7b48e45dda1c791a4738195276321a4782327dd15531/index.m3u8','shared HLS signature');
 echo "Plex adapter, direct format, dual sources, queue, APL, signing tests passed\n";

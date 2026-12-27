@@ -110,7 +110,7 @@
         {
           "type": "ValidationTextBox",
           "name": "OwnAudioPlexServer",
-          "caption": "Lokale Plex-URL (private IPv4, z. B. http://192.168.1.10:32400)"
+          "caption": "Lokale Plex-URL (private IPv4 des Servers, Port 32400)"
         },
         {
           "type": "PasswordTextBox",
@@ -143,6 +143,34 @@
           "name": "OwnAudioPlexVideoSection",
           "caption": "ID der Plex-Film- oder Serienbibliothek",
           "minimum": 0
+        },
+        {
+          "type": "CheckBox",
+          "name": "OwnAudioPlexVideoTranscodeEnabled",
+          "caption": "Inkompatible Videos über Plex transcodieren (HLS-Pilot)"
+        },
+        {
+          "type": "Select",
+          "name": "OwnAudioPlexVideoQuality",
+          "caption": "Zielqualität (maximal)",
+          "options": [
+            {
+              "caption": "480p – geringe Last",
+              "value": 480
+            },
+            {
+              "caption": "720p – empfohlen",
+              "value": 720
+            },
+            {
+              "caption": "1080p – experimentell",
+              "value": 1080
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "HLS benötigt die neue Plex-Bridge und HAUSMUSIK_PLEX_TRANSCODE_ENABLED=1 in der ENV. Maximal eine Transcodierung gleichzeitig. Systemprüfung startet keine Wiedergabe."
         },
         {
           "type": "Button",
@@ -179,7 +207,7 @@
         },
         {
           "type": "Label",
-          "caption": "Nur direkt kompatible Dateien. Plex-Musik: MP3 oder AAC/M4A. Video-Pilot: H.264/AAC MP4 bis 720p; kompatibles Echo Show mit VideoApp. Keine Transcodierung. Siehe Setup-Anleitung."
+          "caption": "Musik: MP3 oder AAC/M4A. Video: direkt kompatible H.264/AAC MP4 bis 720p oder optional Plex-HLS-Transcodierung. Echo Show mit VideoApp erforderlich."
         }
       ]
     },
