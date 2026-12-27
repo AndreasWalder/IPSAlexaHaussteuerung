@@ -421,9 +421,10 @@ class IPSHomeDiagnostics extends IPSModule
             $state=$item['states']['status']??[];
             $display=IAHLightingCatalog::initialized($state)?(!empty($state['partial'])?'Teilweise EIN':(($state['value']??null)===true?'EIN':(($state['value']??null)===false?'AUS':(string)($state['value']??'')))):'Unbekannt';
             if(($state['quality']??'')==='command_estimate') $display.=' (unbestätigt)';
+            if(($state['quality']??'')==='value_estimate') $display.=' (Dimmwert)';
             $feedback[]=['room'=>$item['roomLabel']??$item['room'],'device'=>$item['title'],'status'=>match($f['classification']??'') {
                 'separate_ga_observed'=>'Eigene GA beobachtet','separate_ga_unobserved'=>'Eigene GA ohne Beobachtung','shared_variable'=>'Gemeinsame Variable',
-                'shared_ga'=>'Gemeinsame GA','missing'=>'Fehlt','derived_feedback'=>'Berechnet (Rückmeldungen)','command_estimate'=>'Schaltwert (unbestätigt)','unknown'=>'Berechnung unbekannt',default=>'Nur Variablenwert'
+                'shared_ga'=>'Gemeinsame GA','missing'=>'Fehlt','derived_feedback'=>'Berechnet (Rückmeldungen)','value_estimate'=>'Berechnet (lokaler Dimmwert)','command_estimate'=>'Schaltwert (unbestätigt)','unknown'=>'Berechnung unbekannt',default=>'Nur Variablenwert'
             },'ga'=>implode(', ',($f['sourceGA']??[])?:($f['statusGA']??[])),'value'=>$display,
                 'updated'=>!empty($state['updated'])?date('d.m. H:i:s',(int)$state['updated']):'—','initialized'=>!empty($f['initialized'])?'Ja':'Nein'];
         }

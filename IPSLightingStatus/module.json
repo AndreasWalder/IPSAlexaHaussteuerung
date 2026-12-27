@@ -1,0 +1,11 @@
+{
+  "id": "{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}",
+  "name": "IPSLightingStatus",
+  "type": 3,
+  "vendor": "Andreas Walder",
+  "aliases": ["Lichtstatus (Symcon / KNX Rückmeldung)"],
+  "parentRequirements": [],
+  "childRequirements": [],
+  "implemented": [],
+  "prefix": "ILS"
+}

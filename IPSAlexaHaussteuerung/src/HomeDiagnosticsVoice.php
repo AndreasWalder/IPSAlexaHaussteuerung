@@ -211,12 +211,14 @@ final class IAHHomeDiagnosticsVoice
         }
         $q=$scope['statusQuality']??[];
         if(!empty($q['command_estimate'])) $answer.=' Bei '.(int)$q['command_estimate'].' Lichtgruppen ist nur der letzte Schaltwert bekannt, keine Aktorbestätigung.';
+        if(!empty($q['value_estimate'])) $rows[]=['label'=>'Aus lokalem Dimmwert berechnet','value'=>(string)(int)$q['value_estimate']];
         if(!empty($q['derived_feedback'])) $rows[]=['label'=>'Aus Rückmeldungen berechnet','value'=>(string)(int)$q['derived_feedback']];
         if(!empty($q['command_estimate'])) $rows[]=['label'=>'Schaltwert (unbestätigt)','value'=>(string)(int)$q['command_estimate']];
         foreach(array_slice((array)($scope['statusDetails']??[]),0,8) as $detail) {
             $quality=$detail['quality']??'unknown';
             $value=($detail['value']??null)===true?'EIN':(($detail['value']??null)===false?'AUS':'Unbekannt');
             if(!empty($detail['partial']))$value='Teilweise EIN';
+            if($quality==='value_estimate') $value.=' (aus Dimmwert, keine unabhängige Rückmeldung)';
             if($quality==='command_estimate') $value.=' (letzter Schaltwert, unbestätigt)';
             $rows[]=['label'=>(string)($detail['title']??'Licht'),'value'=>$value];
             if($room&&$quality==='command_estimate') $answer.=' '.(string)($detail['title']??'Licht').': letzter Schaltwert '.(($detail['value']??null)===true?'ein':'aus').', tatsächlicher Zustand unbekannt.';

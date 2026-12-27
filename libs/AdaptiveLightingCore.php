@@ -13,7 +13,7 @@ final class IAHAdaptiveLightingCore
 
     public static function power(array $row,array $status): ?bool
     {
-        if (!IAHLightingCatalog::initialized($status)||($status['quality']??'')==='command_estimate'||!empty($status['partial'])) return null;
+        if (!IAHLightingCatalog::initialized($status)||in_array($status['quality']??'',['command_estimate','value_estimate'],true)||!empty($status['partial'])) return null;
         if(($status['quality']??'')==='derived_feedback') return is_bool($status['value']??null)?$status['value']:null;
         $value=$status['value'];
         $mapping=$row['stateMapping']??[];
@@ -72,6 +72,7 @@ final class IAHAdaptiveLightingCore
             $scene=$pool ? $pool[(int)(floor($now/($slot*60))%count($pool))] : '';
             $action='unknown'; $reason='Unvollstaendige Daten';
             if (!empty($row['rule']['groupRef'])) {$action='unknown';$reason='Lichtgruppenzuordnung ungueltig; neu pruefen';}
+            elseif (!empty($row['rule']['statusOnly'])) {$action='observe';$reason='Nur Statusgruppe; keine Automatikaktion';}
             elseif (empty($r['enabled'])) {$action='disabled';$reason='Noch nicht freigegeben';}
             elseif ($hue!==null&&(!$hue['valid']||!empty($hue['legacyMappings']))) {$reason='Hue-Stromversorgung oder vorhandene Katalogzuordnung prüfen';}
             elseif ($period==='unknown') {$reason='Ungueltige Zeitgrenzen';}
