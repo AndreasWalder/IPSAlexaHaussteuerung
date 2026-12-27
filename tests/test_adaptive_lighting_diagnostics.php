@@ -116,5 +116,21 @@ check($f[0]['kind']==='info'&&$f[0]['code']==='status_authoritative','known unre
 $snapshot[0]['states']['status']['updated']=0;
 $f=IAHHomeDiagnosticsCore::correlations([$light=>$direct],$events,$night,$snapshot);
 check($f[0]['kind']==='review','uninitialized authoritative status not silently accepted');
+// Two periods, occupancy-cycle rotation, no actions and unique sensor proposals.
+$unassigned=$rows;$unassigned[$light]['effective']['motionRef']='';$unassigned[$light]['effective']['luxRef']='';
+check(count(IAHAdaptiveLightingCore::sensorSuggestions($unassigned))===2,'same room unique sensors, suggestions only');
+$unassigned['m2']=$rows[$motion];$unassigned['m2']['ref']='m2';
+check(count(IAHAdaptiveLightingCore::sensorSuggestions($unassigned))===1,'ambiguous motion not suggested');
+$rot=$rows;$rot[$light]['effective']=array_replace($rot[$light]['effective'],['sceneRotation'=>'activation','nightScenes'=>'A,B','nightColors'=>'#112233,#445566','luxLimit'=>0]);
+$values=[1=>false,2=>false,3=>true,4=>20];
+$a=IAHAdaptiveLightingCore::evaluate($rot,$read,$night,[]);
+check($a['items'][0]['scene']==='A'&&$a['items'][0]['color']==='#112233','first session profile');
+$b=IAHAdaptiveLightingCore::evaluate($rot,$read,$night+900,$a['memory']);
+check($b['items'][0]['scene']==='A','active session holds scene');
+$values[3]=false;$c=IAHAdaptiveLightingCore::evaluate($rot,$read,$night+1200,$b['memory']);
+$values[3]=true;$d=IAHAdaptiveLightingCore::evaluate($rot,$read,$night+1205,$c['memory']);
+check($d['items'][0]['scene']==='B'&&$d['items'][0]['color']==='#445566'&&$d['deviceActions']===0,'new session rotates scene and palette, analysis only');
+check($d['items'][0]['profiles']['day']['allowed']&&$d['items'][0]['profiles']['night']['allowed'],'both day/night profiles exported');
 echo "Adaptive lighting and diagnostics tests passed.\n";
+
 

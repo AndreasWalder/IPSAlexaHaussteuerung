@@ -1,0 +1,41 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
+function ensure(bool $ok,string $m):void {if(!$ok)throw new RuntimeException($m);}
+$report=['at'=>100,'catalogId'=>2,'catalogHash'=>'hash','deviceActions'=>0];
+$c=[['instance'=>7,'active'=>true,'report'=>$report]];
+ensure(IAHUnifiedHouseDiagnostics::snapshot($c,2,'hash',120,90)['state']==='current','matching snapshot');
+ensure(IAHUnifiedHouseDiagnostics::snapshot($c,2,'other',120,90)['state']==='catalog_mismatch','old catalog blocked');
+ensure(IAHUnifiedHouseDiagnostics::snapshot($c,2,'hash',200,90)['state']==='stale','old snapshot labeled');
+ensure(IAHUnifiedHouseDiagnostics::snapshot(array_merge($c,$c),2,'hash',120,90)['state']==='ambiguous','multiple active blocked');
+$f=['kind'=>'review','code'=>'mapping','id'=>2,'ga'=>'1/6/15','note'=>'A'];
+$s=IAHUnifiedHouseDiagnostics::observe([],[$f],10,'h');
+ensure(IAHUnifiedHouseDiagnostics::changes($s)['newSinceLastExport']===[],'first export baseline');
+$s=IAHUnifiedHouseDiagnostics::exported($s);
+$g=$f;$g['id']=3;
+$s=IAHUnifiedHouseDiagnostics::observe($s,[$f,$g],20,'h');
+$s=IAHUnifiedHouseDiagnostics::observe($s,[$f],30,'h');
+$d=IAHUnifiedHouseDiagnostics::changes($s);
+ensure(count($d['newSinceLastExport'])===1&&!$d['newSinceLastExport'][0]['observedNow'],'transient review retained between exports');
+$s=IAHUnifiedHouseDiagnostics::exported($s);
+ensure(IAHUnifiedHouseDiagnostics::changes($s)['newSinceLastExport']===[],'export commits baseline');
+$conflicts=IAHUnifiedHouseDiagnostics::dptConflicts([
+ ['id'=>1,'name'=>'relative','dpt'=>'3.007','receive'=>true,'addresses'=>[['ga'=>'1/6/14','role'=>'primary'],['ga'=>'1/6/15','role'=>'mapping']]],
+ ['id'=>2,'name'=>'absolute','dpt'=>'5.001','receive'=>true,'addresses'=>[['ga'=>'1/6/15','role'=>'primary']]]
+]);
+ensure(count($conflicts)===1&&$conflicts[0]['ga']==='1/6/15'&&$conflicts[0]['role']==='mapping','DPT mapping conflict');
+$r=IAHUnifiedHouseDiagnostics::redact(['password'=>'HIDDEN','nested'=>['APIKey'=>'HIDDEN2'],'url'=>'http://example.test/secret','title'=>'Licht']);
+ensure(!str_contains(json_encode($r),'HIDDEN')&&!str_contains(json_encode($r),'example.test')&&$r['title']==='Licht','credential and endpoint redaction');
+ensure(IAHUnifiedHouseDiagnostics::recentLogs("KNX Warning: failed\nAuthorization: Bearer invisible",2)[1]==='[vertrauliche Meldung ausgeblendet]','log redaction');
+$dir=sys_get_temp_dir().DIRECTORY_SEPARATOR.'iah-log-test-'.bin2hex(random_bytes(6));
+mkdir($dir);
+try {
+    file_put_contents($dir.'/older.log',str_repeat("Warning: old log\n",120));
+    touch($dir.'/older.log',time()-60);
+    file_put_contents($dir.'/latest.log',"TimerPool | Adaptive Heizungsanalyse (AnalysisTimer):\nFatal error: Allowed memory size exhausted in AFDArchive.php\n");
+    $logs=IAHUnifiedHouseDiagnostics::systemWarnings($dir);
+    ensure(count($logs['messages'])===100,'log excerpt remains bounded');
+    ensure(str_contains(implode("\n",$logs['messages']),'Fatal error: Allowed memory size exhausted'),'latest fatal error retained despite old warnings');
+    ensure(str_contains(implode("\n",$logs['messages']),'TimerPool | Adaptive Heizungsanalyse'),'timer context retained');
+} finally {unlink($dir.'/older.log');unlink($dir.'/latest.log');rmdir($dir);}
+echo "Unified diagnostic snapshot, review history, DPT conflict and redaction tests passed.\n";
