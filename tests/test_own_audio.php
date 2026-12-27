@@ -223,6 +223,15 @@ check($r->IsAudioEventResponse(),'video response not retained as repeatable spee
 $r->SetRequest($videoTap);
 check(json_decode($r->GetText(),true)===$expectedVideo,'video wire format remains valid after SDK attaches request');
 check(in_array('Hausmusik.video response_ready',$musicLogs,true),'video response serialized successfully');
+// APL video only when opted in by module and the requesting device reports H.264.
+$aplResult['videoApl']=['token'=>'iah-hausmusik-video','doc'=>['type'=>'APL'],'ds'=>['video'=>['url'=>$videoDirective['videoItem']['source']]]];
+$aplVideoDevice=$videoDevice;$aplVideoDevice['Viewport']=['video'=>['codecs'=>['H_264_41']]];
+$aplVideoTap=new AudioTestRequest(['context'=>$aplVideoDevice,'request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['iahHausmusik','videoPlay','px-18'],'token'=>'iah-hausmusik']]);
+$r=Execute($aplVideoTap);
+check($r->GetData()['response']['directives'][0]['type']==='Alexa.Presentation.APL.RenderDocument'&&$r->GetData()['response']['shouldEndSession']===true,'embedded video ends voice session without opening microphone');
+check($r->IsAudioEventResponse()&&in_array('Hausmusik.video apl_response_ready',$musicLogs,true),'embedded signed video is not repeatable speech');
+check(Execute($videoTap)->GetData()===$expectedVideo,'missing APL video codec keeps native fallback');
+unset($aplResult['videoApl']);
 $unsupportedVideo=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['iahHausmusik','videoPlay','px-18'],'token'=>'iah-hausmusik']]);
 $before=count($aplCalls);
 check(Execute($unsupportedVideo)->directives===[]&&count($aplCalls)===$before,'video denied on unsupported device');
@@ -253,6 +262,11 @@ $aplResult=['handled'=>true,'code'=>'apl_browse','speech'=>'','apl'=>['token'=>'
 $voiceBrowse=new AudioTestRequest(['context'=>$screen,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'GetHaus','slots'=>['action'=>['value'=>'zeige playlists']]]]]);
 check(Execute($voiceBrowse) instanceof AskResponse,'voice playlists renders APL');
 $last=end($aplCalls);check($last[2]===['iahHausmusik','browse','playlist','',0]&&$last[3]==='iah-hausmusik','voice navigation scoped');
+$voiceVideos=new AudioTestRequest(['context'=>$screen,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'GetHaus','slots'=>['action'=>['value'=>'zeige Plex-Videos']]]]]);
+check(Execute($voiceVideos) instanceof AskResponse&&end($aplCalls)[2]===['iahHausmusik','videoList'],'exact video voice shortcut');
+$backDevice=$screen;$backDevice['Alexa.Presentation.APL']=['token'=>'iah-hausmusik-video'];
+$voiceBack=new AudioTestRequest(['context'=>$backDevice,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'AMAZON.NavigateBackIntent']]]);
+check(Execute($voiceBack) instanceof AskResponse&&end($aplCalls)[2]===['iahHausmusik','videoBack']&&end($aplCalls)[3]==='iah-hausmusik-video','back intent only for active video document');
 $template=file_get_contents(__DIR__.'/../IPSAlexaHaussteuerung/resources/action_entry.php');
 $begin='        // IAH_OWN_AUDIO_V1_BEGIN';$end='        // IAH_OWN_AUDIO_V1_END';
 $generated=substr($template,strpos($template,$begin),strpos($template,$end)+strlen($end)-strpos($template,$begin));

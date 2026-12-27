@@ -139,6 +139,15 @@
           "caption": "Plex-Videos auf Echo Show aktivieren (Pilot)"
         },
         {
+          "type": "CheckBox",
+          "name": "OwnAudioPlexVideoAplEnabled",
+          "caption": "Video in Hausmusik-Visu abspielen (APL-Rücksprung, Pilot)"
+        },
+        {
+          "type": "Label",
+          "caption": "Optional: eigener Videoplayer mit Zurück-Taste und APL-Rücksprung. HLS und Sprachsteuerung am Echo testen. VideoApp bleibt als Alternative verfügbar."
+        },
+        {
           "type": "NumberSpinner",
           "name": "OwnAudioPlexVideoSection",
           "caption": "ID der Plex-Film- oder Serienbibliothek",

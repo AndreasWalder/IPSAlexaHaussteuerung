@@ -95,6 +95,7 @@ trait IAHMusicTrait
         if ($e['kind']==='queue') $rows=$this->musicRows($p,$s,$e['kind'],'','',$e['offset'],$key);
         $state['favoriteIds']=IAHMusicLibrary::favoriteIds($s['library']);
         $state['videoEnabled']=IAHMusicPlex::videoEnabled($p);
+        $state['videoAplEnabled']=$state['videoEnabled']&&!empty($p['OwnAudioPlexVideoAplEnabled']);
         $state['sources']=IAHMusicPlex::sources($p);
         $state['source']=IAHMusicPlex::sourceFor($p,$e['kind'],$e['id']);
         if (isset($state['track']['coverId']))
@@ -134,12 +135,40 @@ trait IAHMusicTrait
                 return $json(IAHMusicQueue::result('apl_tile_missing','Hausmusik-Startkachel ist noch nicht veröffentlicht.'));
             if (!IAHMusicPlex::enabled($p)&&!IAHMusicPlex::videoEnabled($p))
                 return $json(IAHMusicQueue::result('apl_disabled','Hausmusik oder die Musikbibliothek ist deaktiviert.'));
-            if ($e['command']==='videoPlay') {
+            if (in_array($e['command'],['videoPlay','videoNative'],true)) {
                 $r=IAHMusicPlex::video($p,$e['id']);
                 $this->musicLogProvider($r+['provider'=>'plex']);
                 if (($r['videoMode']??'')==='hls') $this->HausmusikDiagnostic('Hausmusik.video mode=hls quality='.(int)$r['videoQuality']);
                 elseif (($r['videoMode']??'')==='direct') $this->HausmusikDiagnostic('Hausmusik.video mode=direct');
+                if (($r['directive']['type']??'')==='VideoApp.Launch') {
+                    // Preserve list offset and search for this exact device only.
+                    $this->musicLocked(static function(array &$s) use($key):array {
+                        $view=IAHMusicApl::videoView($s['views'][$key]??[]);
+                        unset($s['views'][$key]);$s['views'][$key]=$view;
+                        $s['views']=array_slice($s['views'],-24,null,true);
+                        return ['ok'=>true];
+                    });
+                    if ($e['command']==='videoPlay'&&!empty($p['OwnAudioPlexVideoAplEnabled']))
+                        $r['videoApl']=IAHMusicApl::videoPage($r['directive']);
+                }
                 return $json($r);
+            }
+            $message='';
+            $command=$e['command'];
+            $isHomeTile=$args===['GetHaus','hausmusik']||$args===['GetHaus','home','hausmusik'];
+            if (IAHMusicPlex::videoEnabled($p) && ($isHomeTile || in_array($command,['videoList','videoBack','videoEnded','videoError'],true))) {
+                $saved=$this->musicState()['views'][$key]??[];
+                if (!$isHomeTile||($saved['kind']??'')==='video') {
+                    $e=IAHMusicApl::videoView($saved);
+                    if ($command==='videoError') {
+                        $message='APL-Videowiedergabe fehlgeschlagen. VideoApp als Alternative wählen.';
+                        $this->HausmusikDiagnostic('Hausmusik.video apl_playback_failed');
+                    } elseif (in_array($command,['videoBack','videoEnded'],true)) {
+                        $this->HausmusikDiagnostic('Hausmusik.video apl_return');
+                    }
+                }
+            } elseif (in_array($command,['videoList','videoBack','videoEnded','videoError'],true)) {
+                return $json(IAHMusicQueue::result('video_disabled','Plex-Videotest ist deaktiviert.'));
             }
             if ($e['command']==='browse') {
                 if (!IAHMusicPlex::enabled($p)&&$e['kind']!=='video') $e=['command'=>'browse','kind'=>'video','id'=>'','offset'=>0];
@@ -148,7 +177,7 @@ trait IAHMusicTrait
                     $s['views']=array_slice($s['views'],-24,null,true);
                     return ['ok'=>true];
                 });
-                return $json($this->musicAplPage($p,$key,$e));
+                return $json($this->musicAplPage($p,$key,$e,$message));
             }
             if (!$p['OwnAudioQueueEnabled']) return $json(IAHMusicQueue::result('apl_queue_disabled','Musikwarteschlange zuerst aktivieren.'));
             if ($e['command']==='favorite') {
@@ -255,6 +284,7 @@ trait IAHMusicTrait
                 'navUserSet'=>$p['OwnAudioNavUser']!=='','navPasswordSet'=>$p['OwnAudioNavPassword']!=='',
                 'source'=>IAHMusicPlex::defaultSource($p),'defaultSource'=>IAHMusicPlex::defaultSource($p),'sources'=>IAHMusicPlex::sources($p),
                 'plexEnabled'=>!empty($p['OwnAudioPlexEnabled']),'plexConfigured'=>IAHMusicPlex::config($p),'plexVideoEnabled'=>IAHMusicPlex::videoEnabled($p),
+                'plexVideoAplEnabled'=>!empty($p['OwnAudioPlexVideoAplEnabled']),
                 'plexVideoTranscodeEnabled'=>IAHMusicPlex::transcodeEnabled($p),'plexVideoQuality'=>IAHMusicPlex::videoQuality($p),
                 'proxyConfigured'=>IAHNavidrome::streamUrl($p,'config-check')!==null,
                 'plexProxyConfigured'=>IAHMusicPlex::streamUrl($p,'px-1','mp3')!==null,

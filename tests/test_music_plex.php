@@ -42,6 +42,21 @@ ck(IAHMusicApl::event(['iahHausmusik','videoPlay','px-8'],'other')['command']===
 ck(IAHMusicPlex::video(array_replace($p,['OwnAudioPlexVideoEnabled'=>false]),'px-8')['code']==='video_disabled','default deny video launch');
 $page=IAHMusicApl::page(['kind'=>'video','id'=>'','offset'=>0],['rows'=>[['id'=>'px-20','kind'=>'video','title'=>'Fixture video']]],['videoEnabled'=>true]);
 ck($page['ds']['music']['rows'][0]['title']==='Fixture video'&&str_contains(json_encode($page),'videoPlay'),'native video selection');
+// APL player is opt-in; its back-stack list and explicit fallback are independently tested.
+ck(IAHMusicPlex::DEFAULTS['OwnAudioPlexVideoAplEnabled']===false,'native remains default');
+$pilotPage=IAHMusicApl::page(['kind'=>'video','id'=>'','offset'=>20,'query'=>'Urlaub'],['rows'=>[['id'=>'px-20','kind'=>'video','title'=>'Fixture','plexFormat'=>'mp4']]],['videoEnabled'=>true,'videoAplEnabled'=>true]);
+ck($pilotPage['doc']['settings']['Back']['backstackId']==='iah-plex-videos'&&$pilotPage['doc']['extensions'][0]['uri']==='aplext:backstack:10','video selection joins APL backstack');
+ck(!isset($page['doc']['extensions'])&&str_contains(json_encode($pilotPage),'videoNative'),'native default unaffected and explicit fallback event');
+$vp=IAHMusicApl::videoPage(['type'=>'VideoApp.Launch','videoItem'=>['source'=>'https://example.org/signed/index.m3u8','metadata'=>['title'=>'Fixture']]]);
+ck($vp['token']===IAHMusicApl::VIDEO_TOKEN&&$vp['ds']['video']['url']==='https://example.org/signed/index.m3u8','APL player uses only authorized signed stream');
+$encoded=json_encode($vp['doc']);
+ck(str_contains($encoded,'videoBack')&&str_contains($encoded,'videoEnded')&&str_contains($encoded,'videoError')&&str_contains($encoded,'ControlMedia'),'return, finish, failure and local controls');
+ck(!str_contains($encoded,'example.org'),'signed URL only in video datasource');
+ck(IAHMusicApl::event(['iahHausmusik','videoBack'],IAHMusicApl::VIDEO_TOKEN)['command']==='videoBack','scoped player return');
+ck(IAHMusicApl::event(['iahHausmusik','videoBack'],IAHMusicApl::TOKEN)['command']==='invalid','wrong player token rejected');
+ck(IAHMusicApl::event(['iahHausmusik','videoNative','px-8'],IAHMusicApl::TOKEN)['command']==='videoNative','explicit VideoApp remains available');
+ck(IAHMusicApl::videoView(['kind'=>'video','offset'=>40,'query'=>'Urlaub'])===['command'=>'browse','kind'=>'video','id'=>'','offset'=>40,'query'=>'Urlaub'],'remember exact page and search');
+ck(IAHMusicApl::videoView(['kind'=>'artist','offset'=>40])['offset']===0,'no music selection reused as video');
 $both=array_replace($p,['OwnAudioNavEnabled'=>true]);
 ck(IAHMusicPlex::sources($both)===['navidrome','plex'],'both sources active despite old selector');
 ck(IAHMusicPlex::sources(array_replace($both,['OwnAudioPlexEnabled'=>false]))===['navidrome'],'Plex switch independent');

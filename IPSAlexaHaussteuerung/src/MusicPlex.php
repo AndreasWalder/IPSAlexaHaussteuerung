@@ -10,6 +10,7 @@ final class IAHMusicPlex
         'OwnAudioPlexMusicSection'=>0,'OwnAudioPlexSigningKey'=>'',
         'OwnAudioPlexVideoEnabled'=>false,'OwnAudioPlexVideoSection'=>0,
         'OwnAudioPlexVideoTranscodeEnabled'=>false,'OwnAudioPlexVideoQuality'=>720,
+        'OwnAudioPlexVideoAplEnabled'=>false,
     ];
     /** Independent provider switches. The legacy selector does not gate either provider. */
     public static function sources(array $p): array

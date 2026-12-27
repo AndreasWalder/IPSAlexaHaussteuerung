@@ -5,6 +5,7 @@ declare(strict_types=1);
 final class IAHMusicApl
 {
     public const TOKEN='iah-hausmusik';
+    public const VIDEO_TOKEN='iah-hausmusik-video';
     public const PAGE_SIZE=20;
     public const TILE=['id'=>'hausmusik','title'=>'Hausmusik','subtitle'=>'Künstler · Alben · Titel',
         'icon'=>'Geraete.png','color'=>'#49C5B6','actionType'=>'route','target'=>'hausmusik'];
@@ -25,7 +26,10 @@ final class IAHMusicApl
         if ($args===['GetHaus','hausmusik'] || $args===['GetHaus','home','hausmusik'])
             return ['command'=>'browse','kind'=>'artist','id'=>'','offset'=>0];
         if (($args[0]??null)!=='iahHausmusik') return null;
+        if ($token===self::VIDEO_TOKEN && count($args)===2 && in_array($args[1],['videoBack','videoEnded','videoError'],true))
+            return ['command'=>$args[1]];
         if ($token!==self::TOKEN) return ['command'=>'invalid'];
+        if ($args===['iahHausmusik','videoList']) return ['command'=>'videoList'];
         if (in_array(count($args),[5,6],true) && ($args[1]??null)==='browse' && is_string($args[2]) && is_string($args[3])
             && (is_int($args[4]) || (is_string($args[4]) && ctype_digit($args[4])))) {
             $scopedKind=$args[2];$kind=IAHMusicPlex::baseKind($scopedKind);$id=$args[3];$offset=(int)$args[4];
@@ -39,8 +43,8 @@ final class IAHMusicApl
                 return $event;
             }
         }
-        if (count($args)===3 && ($args[1]??null)==='videoPlay' && is_string($args[2]) && IAHMusicPlex::id($args[2])!==null)
-            return ['command'=>'videoPlay','id'=>$args[2]];
+        if (count($args)===3 && in_array($args[1]??null,['videoPlay','videoNative'],true) && is_string($args[2]) && IAHMusicPlex::id($args[2])!==null)
+            return ['command'=>$args[1],'id'=>$args[2]];
         if (count($args)===4 && ($args[1]??null)==='play' && is_string($args[2]) && is_string($args[3])
             && in_array(IAHMusicPlex::baseKind($args[2]),['artist','album','song','playlist','random'],true)
             && (IAHMusicPlex::baseKind($args[2])==='random'?$args[3]==='':IAHNavidrome::validId($args[3])))
@@ -77,6 +81,49 @@ final class IAHMusicApl
                     'color'=>'#FFFFFF','padding'=>'${viewport.height < 400 ? 5 : 8}','maxLines'=>1]]];
         if ($when!=='') $b['when']=$when;
         return $b;
+    }
+
+    /** APL-only player; the signed capability is not included in events or state. */
+    public static function videoPage(array $directive): array
+    {
+        $video=$directive['videoItem'];
+        $control=static function(string $label,string $command):array {
+            $b=self::button($label,[]);
+            $b['onPress']=['type'=>'ControlMedia','componentId'=>'iahPlexVideo','command'=>$command];
+            return $b;
+        };
+        $back=self::button('Zurück zu Plex-Videos',['iahHausmusik','videoBack']);
+        // The explicit button always re-renders the remembered page, even on
+        // devices where the extension is unavailable. System Back uses the extension.
+        $back['onPress']=[
+            ['type'=>'ControlMedia','componentId'=>'iahPlexVideo','command'=>'pause'],
+            ['type'=>'SendEvent','arguments'=>['iahHausmusik','videoBack']]
+        ];
+        return ['token'=>self::VIDEO_TOKEN,'doc'=>['type'=>'APL','version'=>'1.4','theme'=>'dark',
+            'extensions'=>[['name'=>'Back','uri'=>'aplext:backstack:10']],
+            'mainTemplate'=>['parameters'=>['payload'],'items'=>[['type'=>'Container','width'=>'100%','height'=>'100%',
+                'backgroundColor'=>'#13232F','padding'=>'8dp','items'=>[
+                    ['type'=>'Container','direction'=>'row','alignItems'=>'center','items'=>[
+                        $back,['type'=>'Text','text'=>'${payload.video.title}','grow'=>1,'shrink'=>1,'maxLines'=>1,'fontSize'=>'20dp','color'=>'#FFFFFF']
+                    ]],
+                    ['type'=>'Video','id'=>'iahPlexVideo','width'=>'100%','grow'=>1,'shrink'=>1,'autoplay'=>true,
+                        'audioTrack'=>'foreground','scale'=>'best-fit','source'=>'${payload.video.url}','screenLock'=>true,
+                        'onEnd'=>['type'=>'SendEvent','arguments'=>['iahHausmusik','videoEnded']],
+                        'onTrackFail'=>['type'=>'SendEvent','arguments'=>['iahHausmusik','videoError']]],
+                    ['type'=>'Container','direction'=>'row','alignItems'=>'center','justifyContent'=>'center',
+                        'items'=>[$control('Pause','pause'),$control('Fortsetzen','play')]]
+                ]]]]],
+            'ds'=>['video'=>['title'=>IAHMusicCatalogue::clean($video['metadata']['title']??''),'url'=>$video['source']]]];
+    }
+
+    /** Restore only a scoped, previously validated video page (no device guessing). */
+    public static function videoView(array $view): array
+    {
+        if (($view['kind']??'')==='video') {
+            $event=self::event(['iahHausmusik','browse','video','',$view['offset']??0,$view['query']??''],self::TOKEN);
+            if (($event['command']??'')==='browse') return $event;
+        }
+        return ['command'=>'browse','kind'=>'video','id'=>'','offset'=>0];
     }
 
     public static function page(array $event,array $rows,array $state,string $error=''): array
@@ -130,6 +177,7 @@ final class IAHMusicApl
                 self::button('+', ['iahHausmusik','append','${data.scopedKind}','${data.id}'],'#364B5C',in_array($kind,['queue','video'],true)?'${false}':'${true}'),
                 self::button('☆',['iahHausmusik','favorite','${data.id}',1,'${data.scopedKind}'],'#364B5C','${data.kind == "song" && !data.favorite}'),
                 self::button('★',['iahHausmusik','favorite','${data.id}',0,'${data.scopedKind}'],'#087E80','${data.kind == "song" && data.favorite}'),
+                self::button('VideoApp',['iahHausmusik','videoNative','${data.id}'],'#364B5C',$kind==='video'&&!empty($state['videoAplEnabled'])?'${data.playable}':'${false}'),
                 self::button('▶',$playArgs,'#087E80','${data.playable}')
             ]]];
         // Exact 4-argument play events; separate wrappers for playable single songs.
@@ -188,10 +236,15 @@ final class IAHMusicApl
             $items[]=['type'=>'Container','direction'=>'row','items'=>$controls];
             $items[]=['type'=>'Container','when'=>$kind==='queue'?'${true}':'${viewport.height >= 400}','direction'=>'row','items'=>$modes];
         }
-        return ['token'=>self::TOKEN,'doc'=>['type'=>'APL','version'=>'1.4','theme'=>'dark','mainTemplate'=>[
+        $page=['token'=>self::TOKEN,'doc'=>['type'=>'APL','version'=>'1.4','theme'=>'dark','mainTemplate'=>[
             'parameters'=>['payload'],'items'=>[['type'=>'Container','width'=>'100%','height'=>'100%','padding'=>'12dp',
                 'backgroundColor'=>'#13232F','items'=>$items]]]],
             'ds'=>['music'=>['rows'=>$list,'message'=>$error!==''?$error:($list===[]?'Keine Einträge gefunden.':''),
                 'status'=>$status.($track?(' · '.(IAHMusicQueue::provider($track)==='plex'?'Plex':'Navidrome')):'').(!empty($state['total'])?' · Titel '.((int)$state['position']+1).' / '.(int)$state['total']:''),'track'=>IAHMusicCatalogue::clean($track['title']??''),'subtitle'=>IAHMusicCatalogue::clean(implode(' · ',array_filter([$track['artist']??'',$track['album']??'']))),'cover'=>(string)($state['cover']??''),'warning'=>(string)($state['warning']??'')]]];
+        if ($kind==='video'&&!empty($state['videoAplEnabled'])) {
+            $page['doc']['extensions']=[['name'=>'Back','uri'=>'aplext:backstack:10']];
+            $page['doc']['settings']=['Back'=>['backstackId'=>'iah-plex-videos']];
+        }
+        return $page;
     }
 }

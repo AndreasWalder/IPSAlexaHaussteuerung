@@ -1627,7 +1627,9 @@ function Execute($request = null)
                     'zeige wiedergabelisten'=>'playlist','zeige musikfavoriten'=>'favorites',
                     'zeige zuletzt gehörte musik'=>'recent','zeige musikwarteschlange'=>'queue'
                 ];
-                if (isset($iahMusicOpen[$iahMusicPhrase])) {
+                if (in_array($iahMusicPhrase,['zeige plex-videos','zeige plex videos','öffne plex-videos','öffne plex videos','zurück zu plex-videos','zurück zu plex videos','zeige videos','öffne videos'],true)) {
+                    $iahMusicVoiceArgs=['iahHausmusik','videoList'];
+                } elseif (isset($iahMusicOpen[$iahMusicPhrase])) {
                     $iahMusicVoiceArgs=['iahHausmusik','browse',$iahMusicOpen[$iahMusicPhrase],'',0];
                 } elseif (in_array($iahMusicPhrase,['musik fortsetzen','hausmusik fortsetzen','setze hausmusik fort'],true)) {
                     $iahAudioIntent='HausmusikResumeIntent';
@@ -1663,6 +1665,13 @@ function Execute($request = null)
         $iahAudioDevice=(array)($iahAudioSystem['device']??[]);
         $iahAudioDeviceId=(string)($iahAudioDevice['deviceId']??'');
         $iahAudioKey=$iahAudioDeviceId!=='' && strlen($iahAudioDeviceId)<=2048 ? hash('sha256',$iahAudioDeviceId) : '';
+        // Scope generic Back/Stop to the actual video document; no house or AudioPlayer interception.
+        $iahVideoContextToken=(string)($iahAudioContext['Alexa.Presentation.APL']['token']??'');
+        if ($iahAudioType==='IntentRequest' && $iahVideoContextToken==='iah-hausmusik-video'
+            && ($iahMusicProps['OwnAudioEnabled']??false)===true
+            && in_array($iahAudioIntent,['AMAZON.NavigateBackIntent','AMAZON.StopIntent','AMAZON.CancelIntent'],true)) {
+            $iahMusicVoiceArgs=['iahHausmusik','videoBack'];
+        }
         // Native Echo Show page: consume only our own APL events or the exact Hausmusik start tile.
         if ($iahAudioType==='Alexa.Presentation.APL.UserEvent' || is_array($iahMusicVoiceArgs)) {
             if (is_array($iahMusicVoiceArgs) && !array_key_exists('Alexa.Presentation.APL',(array)($iahAudioDevice['supportedInterfaces']??[])))
@@ -1687,14 +1696,14 @@ function Execute($request = null)
                         if (!$iahMusicVerified || !function_exists('IAH_HausmusikAplEvent'))
                             throw new RuntimeException('apl_unverified');
                         if ($iahMusicTile) $iahMusicArgs=['GetHaus','hausmusik'];
-                        if (($iahMusicArgs[0]??null)==='iahHausmusik' && ($iahMusicArgs[1]??null)==='videoPlay'
+                        if (($iahMusicArgs[0]??null)==='iahHausmusik' && in_array($iahMusicArgs[1]??null,['videoPlay','videoNative'],true)
                             && !array_key_exists('VideoApp',(array)($iahAudioDevice['supportedInterfaces']??[]))) {
                             $iahMusicLog('warn','Hausmusik.video unsupported_device');
                             return TellResponse::CreatePlainText('Dieses Echo unterstützt keine VideoApp-Wiedergabe.');
                         }
                         $iahAplStage='event_dispatch';
                         $iahAplResult=json_decode(IAH_HausmusikAplEvent($instanceId,$iahAudioKey,
-                            json_encode($iahMusicArgs,JSON_THROW_ON_ERROR), (is_array($iahMusicVoiceArgs)?'iah-hausmusik':(string)($iahAudioEvent['token']??''))),true);
+                            json_encode($iahMusicArgs,JSON_THROW_ON_ERROR), (is_array($iahMusicVoiceArgs)?(($iahMusicVoiceArgs[1]??'')==='videoBack'?'iah-hausmusik-video':'iah-hausmusik'):(string)($iahAudioEvent['token']??''))),true);
                         if (!is_array($iahAplResult)||empty($iahAplResult['handled'])) throw new RuntimeException('apl_unhandled');
                         $iahMusicLog('info','Hausmusik.apl '.(string)($iahAplResult['code']??'unknown'));
                         $iahAplStage='response_create';
@@ -1714,10 +1723,21 @@ function Execute($request = null)
                         if (($iahAplResult['directive']['type']??'')==='VideoApp.Launch') {
                             $iahAplStage='video_response';
                             // IAH_VIDEO_RESPONSE_V42: preserve the SDK object, but serialize a video-only response.
-                            $iahBuildVideoResponse=static function(array $directive): object {
+                            $iahBuildVideoResponse=static function(array $directive,?array $videoApl=null): object {
                                 if (($directive['type']??'')!=='VideoApp.Launch'
                                     || !is_string($directive['videoItem']['source']??null)) {
                                     throw new RuntimeException('invalid_video_directive');
+                                }
+                                // APL is an optional presentation of the same freshly authorized media.
+                                // Native VideoApp remains byte-for-byte unchanged.
+                                $isApl=$videoApl!==null;
+                                if ($isApl) {
+                                    if (($videoApl['token']??'')!=='iah-hausmusik-video'
+                                        || ($videoApl['doc']['type']??'')!=='APL'
+                                        || ($videoApl['ds']['video']['url']??null)!==$directive['videoItem']['source'])
+                                        throw new RuntimeException('invalid_apl_video');
+                                    $directive=['type'=>'Alexa.Presentation.APL.RenderDocument','token'=>$videoApl['token'],
+                                        'document'=>$videoApl['doc'],'datasources'=>$videoApl['ds']];
                                 }
                                 // A named SDK subclass is serializable on gateways that buffer responses.
                                 // The modern gateway skips its repeat buffer using IsAudioEventResponse();
@@ -1726,14 +1746,18 @@ function Execute($request = null)
                                     class IAHHausmusikVideoResponse extends TellResponse
                                     {
                                         private array $iahVideoDirective;
-                                        public function __construct(array $directive)
+                                        private bool $iahIsApl;
+                                        public function __construct(array $directive,bool $isApl=false)
                                         {
                                             $this->iahVideoDirective=$directive;
+                                            $this->iahIsApl=$isApl;
                                             $this->directives=[$directive];
                                         }
                                         public function GetData(): array
                                         {
-                                            return ['version'=>'1.0','response'=>['directives'=>[$this->iahVideoDirective]]];
+                                            $response=['directives'=>[$this->iahVideoDirective]];
+                                            if ($this->iahIsApl) $response['shouldEndSession']=true;
+                                            return ['version'=>'1.0','response'=>$response];
                                         }
                                         public function GetText(): string
                                         {
@@ -1751,15 +1775,25 @@ function Execute($request = null)
                                         }
                                     }
                                 }
-                                $answer=new IAHHausmusikVideoResponse($directive);
+                                $answer=new IAHHausmusikVideoResponse($directive,$isApl);
                                 $expected=['version'=>'1.0','response'=>['directives'=>[$directive]]];
+                                if ($isApl) $expected['response']['shouldEndSession']=true;
                                 if (json_decode($answer->GetText(),true,32,JSON_THROW_ON_ERROR)!==$expected
                                     || json_decode(json_encode($answer,JSON_THROW_ON_ERROR),true,32,JSON_THROW_ON_ERROR)!==$expected)
                                     throw new RuntimeException('video_response_invalid');
                                 return $answer;
                             };
-                            $iahMusicResponse=$iahBuildVideoResponse($iahAplResult['directive']);
-                            $iahMusicLog('info','Hausmusik.video response_ready');
+                            $iahAplVideo=null;
+                            $iahVideoCodecs=(array)($iahAudioContext['Viewport']['video']['codecs']??[]);
+                            if (is_array($iahAplResult['videoApl']??null)
+                                && array_key_exists('Alexa.Presentation.APL',(array)($iahAudioDevice['supportedInterfaces']??[]))
+                                && array_intersect(['H_264_41','H_264_42'],$iahVideoCodecs)!==[]) {
+                                $iahAplVideo=$iahAplResult['videoApl'];
+                            } elseif (is_array($iahAplResult['videoApl']??null)) {
+                                $iahMusicLog('info','Hausmusik.video apl_unsupported_native_fallback');
+                            }
+                            $iahMusicResponse=$iahBuildVideoResponse($iahAplResult['directive'],$iahAplVideo);
+                            $iahMusicLog('info',$iahAplVideo!==null?'Hausmusik.video apl_response_ready':'Hausmusik.video response_ready');
                             return $iahMusicResponse;
                         }
                         // Native AudioPlayer playback ends the skill session.

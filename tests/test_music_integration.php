@@ -93,6 +93,15 @@ ck($apl($other,['iahHausmusik','play','album','alb'],'other-token')['code']==='a
 ck($apl($other,['iahHausmusik','play','album','https://bad.example/x'])['code']==='apl_invalid','no injected URL');
 ck($apl($other,['iahHausmusik','control','next'])['directive']['audioItem']['metadata']['title']==='B','current echo controls own queue');
 ck(!$apl($other,['GetHaus','home'])['handled'],'home remains existing route');
+$apl($key,['iahHausmusik','browse','video','',40,'Urlaub']);
+$restored=$apl($key,['GetHaus','hausmusik'],'home-token');
+$views=json_decode($m->attrs['HausmusikState'],true)['views'];
+ck($restored['code']==='apl_browse'&&$views[$key]['kind']==='video'&&$views[$key]['offset']===40&&$views[$key]['query']==='Urlaub','native return via house tile preserves selection');
+$apl($other,['GetHaus','hausmusik'],'home-token');
+$views=json_decode($m->attrs['HausmusikState'],true)['views'];
+ck($views[$other]['kind']==='artist','other Echo never inherits video view');
+$back=$apl($key,['iahHausmusik','videoBack'],IAHMusicApl::VIDEO_TOKEN);
+ck($back['code']==='apl_browse'&&json_decode($m->attrs['HausmusikState'],true)['views'][$key]['offset']===40,'explicit player back restores saved page');
 ck(IAHMusicApl::tileStatus([IAHMusicApl::TILE,IAHMusicApl::TILE])==='conflict','duplicate tile detected');
 // A song in an album must select the correct position, not create a one-track queue.
 $r=$apl($other,['iahHausmusik','browse','albumSongs','alb',0]);
