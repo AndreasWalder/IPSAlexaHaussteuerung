@@ -59,6 +59,7 @@ class TellResponse implements JsonSerializable
     protected array $body;
     public function __construct(public string $speech) {$this->body=['response'=>['outputSpeech'=>['text'=>$speech],'shouldEndSession'=>true,'directives'=>[]]];}
     public function jsonSerialize(): mixed {return $this->body;}
+    public function SetRequest(object $request): void {$this->body=['response'=>['directives'=>$this->directives,'shouldEndSession'=>true],'sessionAttributes'=>[]];}
     public static function CreatePlainText(string $speech): self {return new self($speech);}
     public function AddDirective(array $directive): void
     {
@@ -207,6 +208,27 @@ $r=Execute($tap);
 check($r->directives===[]&&in_array($answer->directives[0]['audioItem']['stream']['token'],$rejectedTokens,true),'APL SDK failure rejects pending token');
 $rejectDirective=false;
 
+// Video must not use the audio callback serializer: actual Action result
+// is a SDK-compatible named response and contains only the VideoApp directive.
+$videoDirective=['type'=>'VideoApp.Launch','videoItem'=>[
+    'source'=>'https://audio.example.org/fixture/index.m3u8','metadata'=>['title'=>'Fixture']]];
+$videoDevice=$device;$videoDevice['System']['device']['supportedInterfaces']=['Alexa.Presentation.APL'=>[],'VideoApp'=>[]];
+$aplResult=['handled'=>true,'code'=>'video_hls_launch_sent','speech'=>'','directive'=>$videoDirective];
+$videoTap=new AudioTestRequest(['context'=>$videoDevice,'request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['iahHausmusik','videoPlay','px-18'],'token'=>'iah-hausmusik']]);
+$r=Execute($videoTap);
+$expectedVideo=['version'=>'1.0','response'=>['directives'=>[$videoDirective]]];
+check($r instanceof TellResponse&&$r->GetData()===$expectedVideo,'video response is SDK-compatible and omits session field');
+check(json_decode($r->GetText(),true)===$expectedVideo&&json_decode(json_encode($r),true)===$expectedVideo,'video wire format');
+check($r->IsAudioEventResponse(),'video response not retained as repeatable speech');
+$r->SetRequest($videoTap);
+check(json_decode($r->GetText(),true)===$expectedVideo,'video wire format remains valid after SDK attaches request');
+check(in_array('Hausmusik.video response_ready',$musicLogs,true),'video response serialized successfully');
+$unsupportedVideo=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['iahHausmusik','videoPlay','px-18'],'token'=>'iah-hausmusik']]);
+$before=count($aplCalls);
+check(Execute($unsupportedVideo)->directives===[]&&count($aplCalls)===$before,'video denied on unsupported device');
+$aplResult['directive']['videoItem']['source']=null;
+check(Execute($videoTap)->directives===[]&&in_array('Hausmusik.apl response_error stage=video_response errorType=RuntimeException',$musicLogs,true),'precise safe video response diagnostic');
+
 // Tokenless physical playback controls must reach the dispatcher with
 // a verified current device; the module checks that device's queue.
 $queueResult=['handled'=>true,'code'=>'nav_play_sent','speech'=>'','directive'=>$answer->directives[0]];
@@ -231,4 +253,9 @@ $aplResult=['handled'=>true,'code'=>'apl_browse','speech'=>'','apl'=>['token'=>'
 $voiceBrowse=new AudioTestRequest(['context'=>$screen,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'GetHaus','slots'=>['action'=>['value'=>'zeige playlists']]]]]);
 check(Execute($voiceBrowse) instanceof AskResponse,'voice playlists renders APL');
 $last=end($aplCalls);check($last[2]===['iahHausmusik','browse','playlist','',0]&&$last[3]==='iah-hausmusik','voice navigation scoped');
+$template=file_get_contents(__DIR__.'/../IPSAlexaHaussteuerung/resources/action_entry.php');
+$begin='        // IAH_OWN_AUDIO_V1_BEGIN';$end='        // IAH_OWN_AUDIO_V1_END';
+$generated=substr($template,strpos($template,$begin),strpos($template,$end)+strlen($end)-strpos($template,$begin));
+check(str_contains($generated,'IAH_VIDEO_RESPONSE_V42')&&str_contains($generated,'class IAHHausmusikVideoResponse'),'video response included in installed Action migration block');
+check(str_contains(file_get_contents(__DIR__.'/../IPSAlexaHaussteuerung/module.php'),'919504865f033588560d105f18413fd188ddb4e0f1d7d459cfa51d25d11b0820'),'known previous generated block permitted for update');
 echo "OK: $count OwnAudio checks\n";

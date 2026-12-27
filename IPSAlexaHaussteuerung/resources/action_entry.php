@@ -1674,6 +1674,7 @@ function Execute($request = null)
                         || (($iahMusicArgs[1]??null)==='home' && ($iahMusicArgs[2]??null)==='hausmusik'));
                 if ($iahMusicTile || ($iahMusicArgs[0]??null)==='iahHausmusik') {
                     $iahAplResult=[];
+                    $iahAplStage='instance_check';
                     try {
                         $iahMusicInstances=array_map('intval', IPS_GetInstanceListByModuleID(IAH_MODULE_GUID));
                         $iahMusicSelf=(int)($_IPS['SELF']??$GLOBALS['_IPS']['SELF']??0);
@@ -1687,12 +1688,16 @@ function Execute($request = null)
                             throw new RuntimeException('apl_unverified');
                         if ($iahMusicTile) $iahMusicArgs=['GetHaus','hausmusik'];
                         if (($iahMusicArgs[0]??null)==='iahHausmusik' && ($iahMusicArgs[1]??null)==='videoPlay'
-                            && !array_key_exists('VideoApp',(array)($iahAudioDevice['supportedInterfaces']??[])))
+                            && !array_key_exists('VideoApp',(array)($iahAudioDevice['supportedInterfaces']??[]))) {
+                            $iahMusicLog('warn','Hausmusik.video unsupported_device');
                             return TellResponse::CreatePlainText('Dieses Echo unterstützt keine VideoApp-Wiedergabe.');
+                        }
+                        $iahAplStage='event_dispatch';
                         $iahAplResult=json_decode(IAH_HausmusikAplEvent($instanceId,$iahAudioKey,
                             json_encode($iahMusicArgs,JSON_THROW_ON_ERROR), (is_array($iahMusicVoiceArgs)?'iah-hausmusik':(string)($iahAudioEvent['token']??''))),true);
                         if (!is_array($iahAplResult)||empty($iahAplResult['handled'])) throw new RuntimeException('apl_unhandled');
                         $iahMusicLog('info','Hausmusik.apl '.(string)($iahAplResult['code']??'unknown'));
+                        $iahAplStage='response_create';
                         if (is_array($iahAplResult['apl']??null)) {
                             $iahApl=$iahAplResult['apl'];
                             $iahMusicResponse=AskResponse::Create();
@@ -1704,19 +1709,65 @@ function Execute($request = null)
                             }
                             return $iahMusicResponse;
                         }
-                        // Native AudioPlayer playback ends the skill session. Never send an APL RenderDocument alongside it.
+                        // VideoApp requires shouldEndSession to be absent,
+                        // even after the SDK attaches the request.
+                        if (($iahAplResult['directive']['type']??'')==='VideoApp.Launch') {
+                            $iahAplStage='video_response';
+                            // IAH_VIDEO_RESPONSE_V42: preserve the SDK object, but serialize a video-only response.
+                            $iahBuildVideoResponse=static function(array $directive): object {
+                                if (($directive['type']??'')!=='VideoApp.Launch'
+                                    || !is_string($directive['videoItem']['source']??null)) {
+                                    throw new RuntimeException('invalid_video_directive');
+                                }
+                                // A named SDK subclass is serializable on gateways that buffer responses.
+                                // The modern gateway skips its repeat buffer using IsAudioEventResponse();
+                                // a signed video capability must never become the repeatable last speech.
+                                if (!class_exists('IAHHausmusikVideoResponse',false)) {
+                                    class IAHHausmusikVideoResponse extends TellResponse
+                                    {
+                                        private array $iahVideoDirective;
+                                        public function __construct(array $directive)
+                                        {
+                                            $this->iahVideoDirective=$directive;
+                                            $this->directives=[$directive];
+                                        }
+                                        public function GetData(): array
+                                        {
+                                            return ['version'=>'1.0','response'=>['directives'=>[$this->iahVideoDirective]]];
+                                        }
+                                        public function GetText(): string
+                                        {
+                                            return json_encode($this->GetData(),JSON_THROW_ON_ERROR);
+                                        }
+                                        public function jsonSerialize(): array
+                                        {
+                                            return $this->GetData();
+                                        }
+                                        public function IsAudioEventResponse(): bool
+                                        {
+                                            // Patami uses this flag to exclude non-repeatable responses
+                                            // from its last-response buffer. GetData is video-specific.
+                                            return true;
+                                        }
+                                    }
+                                }
+                                $answer=new IAHHausmusikVideoResponse($directive);
+                                $expected=['version'=>'1.0','response'=>['directives'=>[$directive]]];
+                                if (json_decode($answer->GetText(),true,32,JSON_THROW_ON_ERROR)!==$expected
+                                    || json_decode(json_encode($answer,JSON_THROW_ON_ERROR),true,32,JSON_THROW_ON_ERROR)!==$expected)
+                                    throw new RuntimeException('video_response_invalid');
+                                return $answer;
+                            };
+                            $iahMusicResponse=$iahBuildVideoResponse($iahAplResult['directive']);
+                            $iahMusicLog('info','Hausmusik.video response_ready');
+                            return $iahMusicResponse;
+                        }
+                        // Native AudioPlayer playback ends the skill session.
+                        // Keep its existing SDK response path unchanged.
                         $iahMusicResponse=TellResponse::CreatePlainText((string)($iahAplResult['speech']??''));
                         if (is_array($iahAplResult['directive']??null)) {
+                            $iahAplStage='directive_add';
                             $iahMusicResponse->AddDirective($iahAplResult['directive']);
-                            if (($iahAplResult['directive']['type']??'')==='VideoApp.Launch') {
-                                $iahVideoParent=iah_get_child_object($instanceId,'iahHelper','Alexa new devices helper');
-                                $iahVideoHelper=iah_get_child_object($iahVideoParent,'ownAudioScript','OwnAudio');
-                                if ($iahVideoHelper<=0 || !IPS_ScriptExists($iahVideoHelper)
-                                    || iah_resolve_instance_from_object($iahVideoHelper)!==$instanceId) throw new RuntimeException('video_helper_missing');
-                                require_once IPS_GetScriptFile($iahVideoHelper);
-                                $iahMusicResponse=IAHOwnAudio::silentEventResponse($iahMusicResponse,$iahAplResult['directive']);
-                                if ($iahMusicResponse===null) throw new RuntimeException('video_response_unsupported');
-                            }
                         }
                         return $iahMusicResponse;
                     } catch(Throwable $ignored) {
@@ -1724,7 +1775,7 @@ function Execute($request = null)
                         if (is_string($iahAplRejected) && $iahAplRejected!=='' && function_exists('IAH_HausmusikRejectDirective')) {
                             try { IAH_HausmusikRejectDirective($instanceId,$iahAplRejected); } catch(Throwable $ignored2) {}
                         }
-                        $iahMusicLog('warn','Hausmusik.apl response_error');
+                        $iahMusicLog('warn','Hausmusik.apl response_error stage='.$iahAplStage.' errorType='.get_class($ignored));
                         return TellResponse::CreatePlainText('Hausmusik konnte nicht geöffnet werden.');
                     }
                 }
