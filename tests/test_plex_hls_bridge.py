@@ -38,6 +38,8 @@ class FakeHls(BaseHTTPRequestHandler):
             body=b"\x47"+bytes(187);mime="video/mp2t"
         elif path.path.endswith("/stop"):
             self.server.stops.append(parse_qs(path.query)["session"][0])
+            if self.server.fail_stop:
+                self.send_error(500);return
             body=b"";mime="text/plain"
         else:
             self.send_error(404);return
@@ -46,7 +48,7 @@ class FakeHls(BaseHTTPRequestHandler):
 class HlsTests(unittest.TestCase):
     def setUp(self):
         self.plex=ThreadingHTTPServer(("127.0.0.1",0),FakeHls)
-        self.plex.requests=[];self.plex.starts=0;self.plex.stops=[];self.plex.bad=False
+        self.plex.requests=[];self.plex.starts=0;self.plex.stops=[];self.plex.bad=False;self.plex.fail_stop=False
         self.cfg=bridge.Config("127.0.0.1",self.plex.server_port,False,"fixture-token","a"*64,5,6,True,720)
         self.server=bridge.BridgeServer(("127.0.0.1",0),self.cfg)
         for s in (self.plex,self.server):threading.Thread(target=s.serve_forever,daemon=True).start()
@@ -69,14 +71,15 @@ class HlsTests(unittest.TestCase):
         self.assertEqual(self.plex.starts,0)
         self.assertIsNone(self.server.hls.current)
     def test_hls_and_slot(self):
-        p=self.path()
+        e=int(time.time())+600
+        p=self.path(expiry=e)
         status,body=self.http(p)
         self.assertEqual(status,200)
         for secret in (b"fixture-token",b"/video/",self.plex.sid.encode()):
             self.assertNotIn(secret,body)
         self.assertEqual(self.http(p),(200,body))
         self.assertEqual(self.plex.starts,1)
-        self.assertEqual(self.http(self.path(nonce="c"*32))[0],503)
+        self.assertEqual(self.http(self.path(nonce="c"*32,expiry=e))[0],503)
         child=self.child(p,body)
         status,media=self.http(child)
         self.assertEqual(status,200)
@@ -89,6 +92,59 @@ class HlsTests(unittest.TestCase):
             time.sleep(.02)
         self.assertEqual(self.plex.stops,[self.plex.sid])
         self.assertIsNone(self.server.hls.current)
+    def test_switch_newer_video_without_waiting_for_idle(self):
+        e=int(time.time())+600
+        first=self.path(expiry=e)
+        second=self.path(rating="19",nonce="c"*32,expiry=e+1)
+        status,body=self.http(first)
+        self.assertEqual(status,200)
+        old_sid=self.plex.sid
+        old_child=self.child(first,body)
+        self.assertEqual(self.http(old_child)[0],200)
+        self.assertEqual(self.http(second,"HEAD")[0],200)
+        self.assertEqual(self.plex.stops,[])
+        # A newer signed URL for a foreign section must not stop playing video.
+        self.assertEqual(self.http(self.path(rating="9",nonce="d"*32,expiry=e+2))[0],404)
+        self.assertEqual(self.plex.stops,[])
+        status,body=self.http(second)
+        self.assertEqual(status,200)
+        self.assertEqual(self.plex.stops,[old_sid])
+        self.assertEqual(self.plex.starts,2)
+        self.assertNotEqual(self.plex.sid,old_sid)
+        start_stop=[p for p in self.plex.requests if "/start.m3u8?" in p or "/stop?" in p]
+        self.assertIn("/stop?",start_stop[1])
+        self.assertIn(old_sid,start_stop[1])
+        self.assertIn("/start.m3u8?",start_stop[2])
+        self.assertEqual(self.http(first)[0],403)
+        self.assertEqual(self.http(old_child)[0],403)
+        self.assertEqual(self.http(second)[0],200)
+        self.assertEqual(self.http(self.child(second,body))[0],200)
+        self.assertEqual(self.plex.starts,2)
+        with self.server.hls.lock:
+            self.server.hls.current.last-=bridge.HLS_IDLE+1
+        self.server.hls.reap()
+        for _ in range(100):
+            if self.server.hls.current is None:break
+            time.sleep(.02)
+        self.assertIsNone(self.server.hls.current)
+        # Old links are still superseded even after the slot is idle.
+        self.assertEqual(self.http(first)[0],403)
+        self.assertEqual(self.plex.starts,2)
+    def test_switch_failed_stop_never_starts_second(self):
+        e=int(time.time())+600
+        first=self.path(expiry=e)
+        second=self.path(rating="19",nonce="c"*32,expiry=e+1)
+        self.assertEqual(self.http(first)[0],200)
+        old_sid=self.plex.sid
+        self.plex.fail_stop=True
+        self.assertEqual(self.http(second)[0],503)
+        self.assertEqual(self.plex.starts,1)
+        self.assertEqual(self.plex.stops,[old_sid])
+        self.assertEqual(self.http(first)[0],503)
+        self.plex.fail_stop=False
+        self.assertEqual(self.http(second)[0],200)
+        self.assertEqual(self.plex.starts,2)
+        self.assertEqual(self.plex.stops,[old_sid,old_sid])
     def test_foreign_manifest(self):
         self.plex.bad=True
         self.assertEqual(self.http(self.path())[0],502)
