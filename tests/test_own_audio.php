@@ -219,4 +219,16 @@ check(in_array('Hausmusik.event_received type=PlaybackController.NextCommandIssu
 $foreign=new AudioTestRequest(['context'=>array_replace($device,['AudioPlayer'=>['token'=>'foreign']]),'request'=>['type'=>'PlaybackController.NextCommandIssued']]);
 $before=count($queueCalls);
 check(Execute($foreign)===null&&count($queueCalls)===$before,'foreign token still ignored');
+$queueResult=['handled'=>true,'code'=>'nav_play_sent','speech'=>'Musik','directive'=>$answer->directives[0]];
+$voicePlaylist=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'GetHaus','slots'=>['action'=>['value'=>'Spiele Playlist Party ab']]]]]);
+check(Execute($voicePlaylist)->directives[0]['type']==='AudioPlayer.Play','voice playlist existing house intent');
+$last=end($queueCalls);check($last[3]==='HausmusikPlayIntent'&&$last[4]==='Playlist Party','playlist marker preserved');
+$voiceResume=new AudioTestRequest(['context'=>$device,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'HausmusikResumeIntent']]]);
+check(Execute($voiceResume)->directives[0]['type']==='AudioPlayer.Play','explicit resume routed');
+$last=end($queueCalls);check($last[3]==='HausmusikResumeIntent','resume intent unchanged');
+$screen=$device;$screen['System']['device']['supportedInterfaces']=['Alexa.Presentation.APL'=>[]];
+$aplResult=['handled'=>true,'code'=>'apl_browse','speech'=>'','apl'=>['token'=>'iah-hausmusik','doc'=>['type'=>'APL'],'ds'=>['music'=>[]]]];
+$voiceBrowse=new AudioTestRequest(['context'=>$screen,'request'=>['type'=>'IntentRequest','intent'=>['name'=>'GetHaus','slots'=>['action'=>['value'=>'zeige playlists']]]]]);
+check(Execute($voiceBrowse) instanceof AskResponse,'voice playlists renders APL');
+$last=end($aplCalls);check($last[2]===['iahHausmusik','browse','playlist','',0]&&$last[3]==='iah-hausmusik','voice navigation scoped');
 echo "OK: $count OwnAudio checks\n";

@@ -26,13 +26,18 @@ final class IAHMusicApl
             return ['command'=>'browse','kind'=>'artist','id'=>'','offset'=>0];
         if (($args[0]??null)!=='iahHausmusik') return null;
         if ($token!==self::TOKEN) return ['command'=>'invalid'];
-        if (count($args)===5 && ($args[1]??null)==='browse' && is_string($args[2]) && is_string($args[3])
+        if (in_array(count($args),[5,6],true) && ($args[1]??null)==='browse' && is_string($args[2]) && is_string($args[3])
             && (is_int($args[4]) || (is_string($args[4]) && ctype_digit($args[4])))) {
             $kind=$args[2];$id=$args[3];$offset=(int)$args[4];
             $nested=in_array($kind,['artistAlbums','albumSongs','playlistSongs'],true);
-            if (in_array($kind,['artist','album','playlist','artistAlbums','albumSongs','playlistSongs'],true)
-                && ($nested?IAHNavidrome::validId($id):$id==='') && $offset>=0 && $offset<=5000 && $offset%self::PAGE_SIZE===0)
-                return ['command'=>'browse','kind'=>$kind,'id'=>$id,'offset'=>$offset];
+            $query=$args[5]??'';
+            if (in_array($kind,['artist','album','song','playlist','artistAlbums','albumSongs','playlistSongs','favorites','recent','queue'],true)
+                && ($nested?IAHNavidrome::validId($id):$id==='') && $offset>=0 && $offset<=5000 && $offset%self::PAGE_SIZE===0
+                && is_string($query) && strlen($query)<=600 && (!$nested||$query==='') && ($kind!=='queue'||$query==='')) {
+                $event=['command'=>'browse','kind'=>$kind,'id'=>$id,'offset'=>$offset];
+                if ($query!=='') $event['query']=IAHMusicCatalogue::clean($query);
+                return $event;
+            }
         }
         if (count($args)===4 && ($args[1]??null)==='play' && is_string($args[2]) && is_string($args[3])
             && in_array($args[2],['artist','album','song','playlist','random'],true)
@@ -44,7 +49,19 @@ final class IAHMusicApl
             && (is_int($args[5]) || (is_string($args[5])&&ctype_digit($args[5])))
             && (int)$args[5]>=0 && (int)$args[5]<5000)
             return ['command'=>'playFrom','kind'=>$args[2],'id'=>$args[3],'songId'=>$args[4],'index'=>(int)$args[5]];
-        if (count($args)===3 && ($args[1]??null)==='control' && in_array($args[2],['pause','resume','stop','next','previous'],true))
+        if (count($args)===4 && ($args[1]??null)==='append' && in_array($args[2],['artist','album','song','playlist'],true)
+            && is_string($args[3]) && IAHNavidrome::validId($args[3]))
+            return ['command'=>'append','kind'=>$args[2],'id'=>$args[3]];
+        if (count($args)===4 && ($args[1]??null)==='favorite' && is_string($args[2]) && IAHNavidrome::validId($args[2])
+            && in_array($args[3],[0,1,'0','1'],true))
+            return ['command'=>'favorite','id'=>$args[2],'enabled'=>(bool)(int)$args[3]];
+        if (count($args)===4 && ($args[1]??null)==='jump' && (is_int($args[2])||is_string($args[2])&&ctype_digit($args[2]))
+            && (int)$args[2]>=0 && (int)$args[2]<IAHMusicCatalogue::MAX_TRACKS
+            && is_string($args[3]) && IAHNavidrome::validId($args[3]))
+            return ['command'=>'jump','position'=>(int)$args[2],'id'=>$args[3]];
+        if (count($args)===3 && ($args[1]??null)==='volume' && in_array($args[2],[-5,5,'-5','5'],true))
+            return ['command'=>'volume','delta'=>(int)$args[2]];
+        if (count($args)===3 && ($args[1]??null)==='control' && in_array($args[2],['pause','resume','stop','next','previous','restart','shuffle_on','shuffle_off','loop_on','loop_off'],true))
             return ['command'=>'control','control'=>$args[2]];
         return ['command'=>'invalid'];
     }
@@ -62,37 +79,45 @@ final class IAHMusicApl
 
     public static function page(array $event,array $rows,array $state,string $error=''): array
     {
-        $kind=$event['kind'];$id=$event['id'];$offset=$event['offset'];
+        $kind=$event['kind'];$id=$event['id'];$offset=$event['offset'];$query=$event['query']??'';
         $parentKind=['artistAlbums'=>'artist','albumSongs'=>'album','playlistSongs'=>'playlist'][$kind]??'';
         $heading=['artist'=>'Künstler','album'=>'Alben','playlist'=>'Playlists','artistAlbums'=>'Alben des Künstlers',
-            'albumSongs'=>'Titel des Albums','playlistSongs'=>'Titel der Playlist'][$kind]??'Musikbibliothek';
+            'albumSongs'=>'Titel des Albums','playlistSongs'=>'Titel der Playlist','song'=>'Titel','favorites'=>'Favoriten','recent'=>'Zuletzt gehört','queue'=>'Warteschlange'][$kind]??'Musikbibliothek';
         $buttons=[];
-        foreach (['artist'=>'Künstler','album'=>'Alben','playlist'=>'Playlists'] as $k=>$label)
+        foreach (['artist'=>'Künstler','album'=>'Alben','song'=>'Titel','playlist'=>'Playlists'] as $k=>$label)
             $buttons[]=self::button($label,['iahHausmusik','browse',$k,'',0],$k===$kind?'#087E80':'#284252');
         $buttons[]=self::button('Zufall',['iahHausmusik','play','random','']);
+        $secondary=[];
+        foreach (['favorites'=>'Favoriten','recent'=>'Zuletzt gehört','queue'=>'Warteschlange'] as $k=>$label)
+            $secondary[]=self::button($label,['iahHausmusik','browse',$k,'',0],$k===$kind?'#087E80':'#284252');
         $list=[];
         foreach (array_slice($rows['rows']??[],0,self::PAGE_SIZE) as $rowIndex=>$r) {
             $rkind=(string)($r['kind']??'');$rid=(string)($r['id']??'');
             if (!IAHNavidrome::validId($rid) || !in_array($rkind,['artist','album','playlist','song'],true)) continue;
             $nested=['artist'=>'artistAlbums','album'=>'albumSongs','playlist'=>'playlistSongs'][$rkind]??'';
             $list[]=['title'=>IAHMusicCatalogue::clean($r['title']??''),'subtitle'=>IAHMusicCatalogue::clean($r['artist']??''),
-                'kind'=>$rkind,'id'=>$rid,'nested'=>$nested,'index'=>$offset+$rowIndex];
+                'kind'=>$rkind,'id'=>$rid,'nested'=>$nested,'index'=>$offset+$rowIndex,
+                'favorite'=>in_array($rid,$state['favoriteIds']??[],true),
+                'current'=>$kind==='queue'&&$offset+$rowIndex===(int)($state['position']??-1)];
         }
-        $playArgs=in_array($kind,['albumSongs','playlistSongs'],true)
+        $playArgs=$kind==='queue'?['iahHausmusik','jump','${data.index}','${data.id}']:(in_array($kind,['albumSongs','playlistSongs'],true)
             ? ['iahHausmusik','playFrom',$parentKind,$id,'${data.id}','${data.index}']
-            : ['iahHausmusik','play','${data.kind}','${data.id}'];
+            : ['iahHausmusik','play','${data.kind}','${data.id}']);
         $track=$state['track']??[];
         $status=['idle'=>'Keine Wiedergabe','playing'=>'Wiedergabe bestätigt','sent'=>'Wiedergabe angefordert',
-            'paused'=>'Pausiert','stopped'=>'Gestoppt','finished'=>'Beendet','failed'=>'Wiedergabefehler'][$state['status']??'idle']??'Status unbekannt';
+            'paused'=>'Pausiert','ready'=>'Bereit','pausing'=>'Pause angefordert','transition'=>'Titelwechsel','stopped'=>'Gestoppt','finished'=>'Beendet','failed'=>'Wiedergabefehler'][$state['status']??'idle']??'Status unbekannt';
         $text=['type'=>'Text','text'=>'${data.title}','color'=>'#F4F7FA','fontSize'=>'${viewport.width >= 700 ? 23 : 18}',
             'maxLines'=>1,'fontWeight'=>'bold'];
-        $row=['type'=>'Frame','width'=>'100%','backgroundColor'=>'#20303D','borderRadius'=>'8dp','spacing'=>'5dp',
+        $row=['type'=>'Frame','width'=>'100%','backgroundColor'=>'${data.current ? "#245B66" : "#20303D"}','borderRadius'=>'8dp','spacing'=>'5dp',
             'item'=>['type'=>'Container','direction'=>'row','alignItems'=>'center','padding'=>'6dp','items'=>[
                 ['type'=>'TouchWrapper','grow'=>1,'shrink'=>1,'accessibilityLabel'=>'${data.title}',
                     'onPress'=>['type'=>'SendEvent','arguments'=>['iahHausmusik','${data.nested != "" ? "browse" : "play"}',
                         '${data.nested != "" ? data.nested : data.kind}','${data.id}',0]],
                     'item'=>['type'=>'Container','items'=>[$text,['type'=>'Text','text'=>'${data.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]]]],
-                self::button('Abspielen',$playArgs)
+                self::button('+', ['iahHausmusik','append','${data.kind}','${data.id}'],'#364B5C',$kind==='queue'?'${false}':'${true}'),
+                self::button('☆',['iahHausmusik','favorite','${data.id}',1],'#364B5C','${data.kind == "song" && !data.favorite}'),
+                self::button('★',['iahHausmusik','favorite','${data.id}',0],'#087E80','${data.kind == "song" && data.favorite}'),
+                self::button('▶',$playArgs)
             ]]];
         // Exact 4-argument play events; separate wrappers for playable single songs.
         $row['item']['items'][0]['when']='${data.nested != ""}';
@@ -102,29 +127,53 @@ final class IAHMusicApl
             'item'=>['type'=>'Container','items'=>[$text,['type'=>'Text','text'=>'${data.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]]]]]);
         $header=['type'=>'Container','direction'=>'row','alignItems'=>'center','items'=>[
             ['type'=>'Text','text'=>'Hausmusik','fontWeight'=>'bold','fontSize'=>'${viewport.width >= 700 ? 34 : 24}',
-                'color'=>'#50DBD0','grow'=>1], self::button('Haus',['GetHaus','home'],'#364B5C')]];
+                'color'=>'#50DBD0','grow'=>1], self::button('Haussteuerung',['GetHaus','home'],'#364B5C')]];
         $controls=[];
-        foreach (['previous'=>'Zurück','pause'=>'Pause','resume'=>'Weiter','next'=>'Nächster','stop'=>'Stopp'] as $cmd=>$label)
+        foreach (['previous'=>'Vorheriger','pause'=>'Pause','resume'=>'Fortsetzen','next'=>'Nächster','stop'=>'Stopp'] as $cmd=>$label)
             $controls[]=self::button($label,['iahHausmusik','control',$cmd],'#364B5C');
+        $modes=[
+            self::button(!empty($state['shuffle'])?'Zufall an':'Zufall aus',['iahHausmusik','control',!empty($state['shuffle'])?'shuffle_off':'shuffle_on'],!empty($state['shuffle'])?'#087E80':'#364B5C'),
+            self::button(!empty($state['loop'])?'Wiederholung an':'Wiederholung aus',['iahHausmusik','control',!empty($state['loop'])?'loop_off':'loop_on'],!empty($state['loop'])?'#087E80':'#364B5C'),
+        ];
+        if (isset($state['volume'])) {
+            $modes[]=self::button('−',['iahHausmusik','volume',-5],'#364B5C');
+            $modes[]=['type'=>'Text','text'=>(string)$state['volume'].' %','color'=>'#A9BED0','fontSize'=>'16dp','alignSelf'=>'center'];
+            $modes[]=self::button('+',['iahHausmusik','volume',5],'#364B5C');
+        }
         $nav=[];
         if ($parentKind!=='') {
             $nav[]=self::button('Übersicht',['iahHausmusik','browse',$parentKind,'',0],'#364B5C');
             $nav[]=self::button('Alle spielen',['iahHausmusik','play',$parentKind,$id]);
         }
-        if ($offset>0) $nav[]=self::button('Vorherige',['iahHausmusik','browse',$kind,$id,max(0,$offset-self::PAGE_SIZE)]);
-        if ((count($rows['rows']??[])>self::PAGE_SIZE||!empty($rows['more'])) && $offset<5000) $nav[]=self::button('Weitere',['iahHausmusik','browse',$kind,$id,$offset+self::PAGE_SIZE]);
+        if ($offset>0) $nav[]=self::button('Vorherige',['iahHausmusik','browse',$kind,$id,max(0,$offset-self::PAGE_SIZE),$query]);
+        if ((count($rows['rows']??[])>self::PAGE_SIZE||!empty($rows['more'])) && $offset<5000) $nav[]=self::button('Weitere',['iahHausmusik','browse',$kind,$id,$offset+self::PAGE_SIZE,$query]);
         $items=[$header,['type'=>'Container','direction'=>'row','items'=>$buttons],
-            ['type'=>'Text','text'=>$heading,'color'=>'#DDE9EF','fontSize'=>'22dp','fontWeight'=>'bold','paddingTop'=>'8dp'],
+            ['type'=>'Container','direction'=>'row','items'=>$secondary],
+            ['type'=>'Text','text'=>$heading.($query!==''?' · '.$query:''),'color'=>'#DDE9EF','fontSize'=>'20dp','fontWeight'=>'bold'],
+            // APL 1.4 EditText onSubmit sends the typed value; search remains scoped to the current tab.
+            ['type'=>'EditText','when'=>in_array($kind,['artist','album','song','playlist','favorites','recent'],true),
+                'width'=>'100%','height'=>'42dp','hint'=>'Suchen','text'=>$query,'fontSize'=>'18dp','maxLength'=>120,
+                'submitKeyType'=>'search','color'=>'#F4F7FA','onSubmit'=>['type'=>'SendEvent',
+                    'arguments'=>['iahHausmusik','browse',$kind,'',0,'${event.source.value}']]],
             ['type'=>'Text','when'=>'${payload.music.message != ""}','text'=>'${payload.music.message}','color'=>'#F9CA85','fontSize'=>'18dp'],
             ['type'=>'Sequence','grow'=>1,'shrink'=>1,'width'=>'100%','data'=>'${payload.music.rows}','items'=>[$row]],
             ['type'=>'Container','when'=>count($nav)>0,'direction'=>'row','items'=>$nav],
             ['type'=>'Text','text'=>'${payload.music.status}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1],
-            ['type'=>'Text','when'=>'${payload.music.track != ""}','text'=>'${payload.music.track}','color'=>'#F4F7FA','fontSize'=>'20dp','maxLines'=>1]];
-        if (!empty($state['track'])) $items[]=['type'=>'Container','direction'=>'row','items'=>$controls];
+            ['type'=>'Container','when'=>'${payload.music.track != ""}','direction'=>'row','alignItems'=>'center','items'=>[
+                ['type'=>'Image','when'=>'${payload.music.cover != ""}','source'=>'${payload.music.cover}','width'=>'52dp','height'=>'52dp','scale'=>'best-fill'],
+                ['type'=>'Container','grow'=>1,'items'=>[
+                    ['type'=>'Text','text'=>'${payload.music.track}','color'=>'#F4F7FA','fontSize'=>'20dp','maxLines'=>1],
+                    ['type'=>'Text','text'=>'${payload.music.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]
+                ]]
+            ]]];
+        if (!empty($state['track'])) {
+            $items[]=['type'=>'Container','direction'=>'row','items'=>$controls];
+            $items[]=['type'=>'Container','direction'=>'row','items'=>$modes];
+        }
         return ['token'=>self::TOKEN,'doc'=>['type'=>'APL','version'=>'1.4','theme'=>'dark','mainTemplate'=>[
             'parameters'=>['payload'],'items'=>[['type'=>'Container','width'=>'100%','height'=>'100%','padding'=>'12dp',
                 'backgroundColor'=>'#13232F','items'=>$items]]]],
             'ds'=>['music'=>['rows'=>$list,'message'=>$error!==''?$error:($list===[]?'Keine Einträge gefunden.':''),
-                'status'=>$status.(!empty($state['total'])?' · Titel '.((int)$state['position']+1).' / '.(int)$state['total']:''),'track'=>IAHMusicCatalogue::clean($track['title']??'')]]];
+                'status'=>$status.(!empty($state['total'])?' · Titel '.((int)$state['position']+1).' / '.(int)$state['total']:''),'track'=>IAHMusicCatalogue::clean($track['title']??''),'subtitle'=>IAHMusicCatalogue::clean(implode(' · ',array_filter([$track['artist']??'',$track['album']??'']))),'cover'=>(string)($state['cover']??'')]]];
     }
 }

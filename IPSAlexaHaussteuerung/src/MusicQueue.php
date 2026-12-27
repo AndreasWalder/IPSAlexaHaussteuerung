@@ -154,6 +154,53 @@ final class IAHMusicCatalogue
     }
 }
 
+/** Shared, local favorites and confirmed listening history; never writes to the NAS. */
+final class IAHMusicLibrary
+{
+    public const MAX_FAVORITES=100;
+    public const MAX_RECENT=50;
+
+    public static function list(array $library,string $kind,string $query='',int $offset=0): array
+    {
+        $rows=IAHMusicCatalogue::rows($library[$kind]??[],'song');
+        $rows=array_slice($rows,0,$kind==='favorites'?self::MAX_FAVORITES:self::MAX_RECENT);
+        if ($query!=='') {
+            $lower=static fn(string $v):string=>function_exists('mb_strtolower')?mb_strtolower($v,'UTF-8'):strtolower($v);
+            $needle=$lower(IAHMusicCatalogue::clean($query));
+            $rows=array_values(array_filter($rows,static fn($r)=>str_contains($lower($r['title'].' '.$r['artist'].' '.$r['album']),$needle)));
+        }
+        $rows=array_slice($rows,max(0,$offset),51);
+        return ['rows'=>array_slice($rows,0,50),'more'=>count($rows)>50];
+    }
+
+    public static function record(array &$library,array $track): void
+    {
+        $rows=IAHMusicCatalogue::rows([$track],'song');
+        if (!$rows) return;
+        $track=$rows[0];
+        $recent=IAHMusicCatalogue::rows($library['recent']??[],'song');
+        $recent=array_filter($recent,static fn($r)=>$r['id']!==$track['id']);
+        $library['recent']=array_slice(array_merge([$track],array_values($recent)),0,self::MAX_RECENT);
+    }
+
+    public static function favorite(array &$library,array $track,bool $enabled): bool
+    {
+        $rows=IAHMusicCatalogue::rows([$track],'song');
+        if (!$rows) return false;
+        $track=$rows[0];
+        $favorites=array_values(array_filter(IAHMusicCatalogue::rows($library['favorites']??[],'song'),
+            static fn($r)=>$r['id']!==$track['id']));
+        if ($enabled) array_unshift($favorites,$track);
+        $library['favorites']=array_slice($favorites,0,self::MAX_FAVORITES);
+        return true;
+    }
+
+    public static function favoriteIds(array $library): array
+    {
+        return array_column(array_slice(IAHMusicCatalogue::rows($library['favorites']??[],'song'),0,self::MAX_FAVORITES),'id');
+    }
+}
+
 /** Merge only absent intents into the user's existing Alexa language model. */
 final class IAHMusicModel
 {
@@ -183,7 +230,7 @@ final class IAHMusicModel
         foreach ($add as $i) {
             $name=$i['name'];
             if (isset($names[strtolower($name)])) continue;
-            if (in_array($name,['HausmusikPlayIntent','HausmusikArtistIntent'],true)) {
+            if (str_starts_with($name,'Hausmusik')) {
                 $i['samples']=array_values(array_filter($i['samples']??[],$allow));
                 if (!$i['samples']) continue;
             }
@@ -281,8 +328,35 @@ final class IAHMusicQueue
         $s['updated']=time();
         return self::result($enqueue ? 'queue_enqueued' : 'nav_play_sent', $enqueue ? '' : 'Ich starte '.$t['title'].'.',
             ['type'=>'AudioPlayer.Play','playBehavior'=>$enqueue?'ENQUEUE':'REPLACE_ALL',
-             'audioItem'=>IAHOwnAudio::audioItem($props,$stream,$t['title'],$t['artist'],(string)($t['coverId']??''))]);
+             'audioItem'=>IAHOwnAudio::audioItem($props,$stream,$t['title'],IAHMusicCatalogue::clean(implode(' · ',array_filter([$t['artist'],$t['album']]))),(string)($t['coverId']??''))]);
     }
+    /** Append without disturbing current or already enqueued tracks. */
+    public static function append(array &$s,array $tracks): array
+    {
+        $tracks=IAHMusicCatalogue::rows($tracks,'song');
+        $free=max(0,IAHMusicCatalogue::MAX_TRACKS-count($s['tracks']??[]));
+        $tracks=array_slice($tracks,0,$free);
+        if (!$tracks) return self::result('queue_append_empty',$free?'Keine Titel zum Hinzufügen gefunden.':'Die Warteschlange ist voll.');
+        if (($s['status']??'')==='finished') {
+            $s['pos']=count($s['order']); $s['token']=''; $s['nextToken']=''; $s['nextPos']=-1;
+            $s['status']='ready'; $s['offset']=0; $s['interrupted']=false;
+        }
+        foreach ($tracks as $track) {
+            $s['order'][]=count($s['tracks']);
+            $s['tracks'][]=$track;
+        }
+        $s['updated']=time();
+        return self::result('queue_appended',count($tracks).' Titel hinzugefügt.');
+    }
+
+    /** Re-check the displayed position and exact song (duplicates stay distinct). */
+    public static function jump(array &$s,array $props,int $pos,string $id): array
+    {
+        if ($pos<0 || !IAHNavidrome::validId($id) || (self::track($s,$pos)['id']??'')!==$id)
+            return self::result('queue_changed','Die Warteschlange hat sich geändert. Bitte neu auswählen.');
+        return self::play($s,$props,$pos);
+    }
+
     public static function control(array &$s,array $props,string $command): array
     {
         if (empty($s['tracks'])) return self::result('queue_empty','Keine Hausmusik-Wiedergabe vorhanden.');
@@ -290,6 +364,7 @@ final class IAHMusicQueue
         $pos=(int)$s['pos'];
         switch ($command) {
             case 'pause': case 'stop':
+                if (!self::owned((string)($s['token']??''))) return self::result('queue_idle','Keine laufende Hausmusik-Wiedergabe.');
                 $s['status']=$command==='pause'?'pausing':'stopped'; $s['interrupted']=false;
                 if ($command==='stop') $s['offset']=0;
                 $s['nextToken']=''; $s['nextPos']=-1;
@@ -366,6 +441,7 @@ final class IAHMusicQueue
     {
         return ['status'=>$s['status']??'idle','track'=>self::track($s),'position'=>(int)($s['pos']??0),
             'total'=>count($s['order']??[]),'queue'=>array_values(array_filter(array_map(static fn($i)=>$s['tracks'][$i]??null,$s['order']??[]))),
+            'source'=>is_array($s['source']??null)?array_intersect_key($s['source'],['kind'=>true,'id'=>true]):[],
             'offset'=>(int)($s['offset']??0),'updated'=>(int)($s['updated']??0),'shuffle'=>(bool)($s['shuffle']??false),'loop'=>(bool)($s['loop']??false)];
     }
 }

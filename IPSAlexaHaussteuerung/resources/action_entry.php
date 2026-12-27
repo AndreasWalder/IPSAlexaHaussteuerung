@@ -1547,7 +1547,7 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_OWN_AUDIO_V1_BEGIN
-        // IAH_OWN_AUDIO_SETTINGS_V8
+        // IAH_OWN_AUDIO_SETTINGS_V9
         // Explicit dedicated intents, plus an opt-in exact test phrase in
         // the existing HausBefehlIntent or GetHaus action slot. No generic "Test".
         $iahMusicProps=$propsEarly;
@@ -1573,6 +1573,7 @@ function Execute($request = null)
             $logEarly($level,$message);
         };
         $iahVoiceAlias='';
+        $iahMusicVoiceArgs=null;
         $iahAudioEvent = (array)(((array)$rawData)['request'] ?? []);
         $iahAudioType = (string)($iahAudioEvent['type'] ?? '');
         $iahAudioIntent = (string)(((array)($iahAudioEvent['intent'] ?? []))['name'] ?? '');
@@ -1618,7 +1619,21 @@ function Execute($request = null)
             if (count($iahVoiceValues)===1 && in_array(strtolower((string)array_key_first($iahVoiceValues)),
                 ['action','frage','question','questiontext','query','stream','artist'],true)) {
                 $utterance=(string)reset($iahVoiceValues);
-                if (preg_match('/^(?:spiele\s+)?musik\s+von\s+(.+)$/iu',$utterance,$m)) {
+                $iahMusicPhrase=trim(preg_replace('/\s+/u',' ',$utterance)??'');
+                $iahMusicPhrase=function_exists('mb_strtolower')?mb_strtolower($iahMusicPhrase,'UTF-8'):strtolower($iahMusicPhrase);
+                $iahMusicOpen=[
+                    'öffne hausmusik'=>'artist','öffne die musikauswahl'=>'artist','öffne musikauswahl'=>'artist',
+                    'zeige hausmusik'=>'artist','zeige playlists'=>'playlist','öffne playlists'=>'playlist',
+                    'zeige wiedergabelisten'=>'playlist','zeige musikfavoriten'=>'favorites',
+                    'zeige zuletzt gehörte musik'=>'recent','zeige musikwarteschlange'=>'queue'
+                ];
+                if (isset($iahMusicOpen[$iahMusicPhrase])) {
+                    $iahMusicVoiceArgs=['iahHausmusik','browse',$iahMusicOpen[$iahMusicPhrase],'',0];
+                } elseif (in_array($iahMusicPhrase,['musik fortsetzen','hausmusik fortsetzen','setze hausmusik fort'],true)) {
+                    $iahAudioIntent='HausmusikResumeIntent';
+                } elseif (preg_match('/^(?:spiele|starte)\s+(playlist|wiedergabeliste)\s+(.+?)$/iu',$utterance,$m)) {
+                    $iahAudioIntent='HausmusikPlayIntent';$iahVoiceAlias=$m[1].' '.trim(preg_replace('/\s+ab$/iu','',$m[2])??$m[2]);
+                } elseif (preg_match('/^(?:spiele\s+)?musik\s+von\s+(.+)$/iu',$utterance,$m)) {
                     $iahAudioIntent='HausmusikArtistIntent'; $iahVoiceAlias=trim($m[1]);
                     $iahMusicLog('info','Hausmusik.diagnostic voice_artist');
                 } elseif (preg_match('/^spiele\s+(.+?)\s+ab$/iu',$utterance,$m)) {
@@ -1627,14 +1642,32 @@ function Execute($request = null)
                 }
             }
         }
+        // Optional explicit navigation intents. Existing house-intent samples are not modified.
+        if ($iahAudioType==='IntentRequest') {
+            if ($iahAudioIntent==='HausmusikBrowseIntent') $iahMusicVoiceArgs=['iahHausmusik','browse','artist','',0];
+            elseif ($iahAudioIntent==='HausmusikPlaylistsIntent') $iahMusicVoiceArgs=['iahHausmusik','browse','playlist','',0];
+            elseif ($iahAudioIntent==='HausmusikPlaylistIntent') {
+                $slot=(array)($iahAudioEvent['intent']['slots']['playlist']??[]);
+                $name=$slot['value']??((array)($slot['slotValue']??[]))['value']??'';
+                if (!is_string($name)||trim($name)==='') return TellResponse::CreatePlainText('Keine Wiedergabeliste genannt.');
+                $iahAudioIntent='HausmusikPlayIntent'; $iahVoiceAlias='Playlist '.trim($name);
+            } elseif ($iahAudioIntent==='HausmusikSearchIntent') {
+                $slot=(array)($iahAudioEvent['intent']['slots']['query']??[]);
+                $name=$slot['value']??((array)($slot['slotValue']??[]))['value']??'';
+                if (!is_string($name)||trim($name)==='') return TellResponse::CreatePlainText('Kein Suchbegriff genannt.');
+                $iahMusicVoiceArgs=['iahHausmusik','browse','song','',0,trim($name)];
+            }
+        }
         $iahAudioContext=(array)(((array)$rawData)['context']??[]);
         $iahAudioSystem=(array)($iahAudioContext['System']??[]);
         $iahAudioDevice=(array)($iahAudioSystem['device']??[]);
         $iahAudioDeviceId=(string)($iahAudioDevice['deviceId']??'');
         $iahAudioKey=$iahAudioDeviceId!=='' && strlen($iahAudioDeviceId)<=2048 ? hash('sha256',$iahAudioDeviceId) : '';
         // Native Echo Show page: consume only our own APL events or the exact Hausmusik start tile.
-        if ($iahAudioType==='Alexa.Presentation.APL.UserEvent') {
-            $iahMusicArgs=$iahAudioEvent['arguments']??[];
+        if ($iahAudioType==='Alexa.Presentation.APL.UserEvent' || is_array($iahMusicVoiceArgs)) {
+            if (is_array($iahMusicVoiceArgs) && !array_key_exists('Alexa.Presentation.APL',(array)($iahAudioDevice['supportedInterfaces']??[])))
+                return TellResponse::CreatePlainText('Die Musikübersicht benötigt ein Echo mit Display.');
+            $iahMusicArgs=$iahMusicVoiceArgs??($iahAudioEvent['arguments']??[]);
             if (is_array($iahMusicArgs) && array_is_list($iahMusicArgs)) {
                 $iahMusicTile=($iahMusicArgs[0]??null)==='GetHaus'
                     && (($iahMusicArgs[1]??null)==='hausmusik'
@@ -1654,7 +1687,7 @@ function Execute($request = null)
                             throw new RuntimeException('apl_unverified');
                         if ($iahMusicTile) $iahMusicArgs=['GetHaus','hausmusik'];
                         $iahAplResult=json_decode(IAH_HausmusikAplEvent($instanceId,$iahAudioKey,
-                            json_encode($iahMusicArgs,JSON_THROW_ON_ERROR), (string)($iahAudioEvent['token']??'')),true);
+                            json_encode($iahMusicArgs,JSON_THROW_ON_ERROR), (is_array($iahMusicVoiceArgs)?'iah-hausmusik':(string)($iahAudioEvent['token']??''))),true);
                         if (!is_array($iahAplResult)||empty($iahAplResult['handled'])) throw new RuntimeException('apl_unhandled');
                         $iahMusicLog('info','Hausmusik.apl '.(string)($iahAplResult['code']??'unknown'));
                         if (is_array($iahAplResult['apl']??null)) {
@@ -1687,7 +1720,7 @@ function Execute($request = null)
         $iahAudioToken=(string)($iahAudioEvent['token']??$iahAudioPlayer['token']??'');
         $iahAudioOffset=max(0,(int)($iahAudioEvent['offsetInMilliseconds']??$iahAudioPlayer['offsetInMilliseconds']??0));
         $iahAudioCallback=str_starts_with($iahAudioType,'AudioPlayer.') || str_starts_with($iahAudioType,'PlaybackController.');
-        $iahAudioExplicit=in_array($iahAudioIntent,['HausmusikTestIntent','HausmusikPlayIntent','HausmusikArtistIntent','HausmusikStopIntent','HausmusikUiIntent'],true);
+        $iahAudioExplicit=in_array($iahAudioIntent,['HausmusikTestIntent','HausmusikPlayIntent','HausmusikArtistIntent','HausmusikStopIntent','HausmusikUiIntent','HausmusikResumeIntent'],true);
         $iahAudioControl=in_array($iahAudioIntent,['AMAZON.PauseIntent','AMAZON.ResumeIntent','AMAZON.NextIntent',
             'AMAZON.PreviousIntent','AMAZON.StopIntent','AMAZON.CancelIntent','AMAZON.ShuffleOnIntent','AMAZON.ShuffleOffIntent',
             'AMAZON.StartOverIntent','AMAZON.RepeatIntent','AMAZON.LoopOnIntent','AMAZON.LoopOffIntent'],true)

@@ -1526,7 +1526,7 @@ class IPSAlexaHaussteuerung extends IPSModule
             $length = $oldTo + strlen($end) - $oldFrom;
             $oldBlock = substr($current, $oldFrom, $length);
             if ($oldBlock === $block) return;
-            // Upgrade only the known Build 23–31 generated blocks. Preserve
+            // Upgrade only the known Build 23–33 generated blocks. Preserve
             // any user-edited block and all surrounding Action code.
             if (!in_array(hash('sha256', str_replace("\r\n", "\n", $oldBlock)), [
                 'a41f7e91a42fee485d92afba71168d4704b6c45ef865b0402c21cfd17f6a29e1',
@@ -1536,6 +1536,7 @@ class IPSAlexaHaussteuerung extends IPSModule
                 '8d1ba4904441a9d5e5ed97cfb20337cfd58b5dd3bb63ac67d971f79697718247',
                 '76ae6764683498fa08a175ee29fd1782575b67374ab2ce3c6c6dffe475f1882d',
                 'dae63529461053f85ee7708ae14ac0818191f0a29470b5320ad1cc5c6eac8130',
+                'c4574b575858b61bd74a029a3b4056754dbd5f770b155bab715117bb4cd06975',
             ], true)) {
                 IPS_LogMessage('Alexa', 'Hausmusik: bestehender Action-Block wurde individuell geändert; Update übersprungen.');
                 return;

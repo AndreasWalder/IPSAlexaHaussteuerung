@@ -30,6 +30,10 @@ class FakeMusic {
         'getArtists'=>['artists'=>['index'=>[['artist'=>[['id'=>'bon','name'=>'Bon Jovi']]]]]],
         'getArtist'=>['artist'=>['id'=>'bon','name'=>'Bon Jovi','album'=>[['id'=>'alb','title'=>'Album']]]],
         'getAlbum'=>['album'=>['song'=>[['id'=>'a','title'=>'A'],['id'=>'b','title'=>'B']]]],
+        'getSong'=>['song'=>['id'=>$a['id'],'title'=>strtoupper($a['id'])]],
+        'getPlaylists'=>['playlists'=>['playlist'=>[['id'=>'pls','name'=>'Party']]]],
+        'getPlaylist'=>['playlist'=>['entry'=>[['id'=>'c','title'=>'C'],['id'=>'b','title'=>'B']]]],
+        'search3'=>['searchResult3'=>['song'=>[['id'=>'a','title'=>'A']]]],
         default=>throw new RuntimeException('unsupported')
     };}
 }
@@ -61,7 +65,7 @@ ck(!str_contains($m->attrs['HausmusikState'],'https://')&&!str_contains($m->attr
 $apl=fn($k,$args,$t=IAHMusicApl::TOKEN)=>json_decode($m->HausmusikAplEvent($k,json_encode($args),$t),true);
 $r=$apl($key,['GetHaus','hausmusik'],'home-token');
 ck($r['code']==='apl_browse'&&$r['apl']['ds']['music']['rows'][0]['title']==='Bon Jovi','APL initial artist list');
-ck($r['apl']['doc']['type']==='APL'&&!str_contains(json_encode($r),'https://'),'native APL without stream URL');
+ck($r['apl']['doc']['type']==='APL'&&!str_contains(json_encode($r),'audio.example.org'),'native APL without stream URL');
 $r=$apl($key,['iahHausmusik','browse','artistAlbums','bon',0]);
 ck($r['apl']['ds']['music']['rows'][0]['id']==='alb','artist drilldown');
 $r=$apl($key,['iahHausmusik','browse','albumSongs','alb',0]);
@@ -93,6 +97,42 @@ $r=$apl($other,['iahHausmusik','playFrom','album','alb','b',1]);
 ck($r['directive']['audioItem']['metadata']['title']==='B','play from later album track');
 ck($apl($other,['iahHausmusik','control','previous'])['directive']['audioItem']['metadata']['title']==='A','previous remains in album');
 ck($apl($other,['iahHausmusik','playFrom','album','alb','unknown',1])['code']==='apl_no_tracks','missing song not silently substituted');
+// New UI controls preserve current device, queue and the existing house navigation.
+$recent=json_decode($m->HausmusikBrowse('recent','','',0),true);
+ck($recent['ok']&&count($recent['rows'])>0,'only confirmed playback creates history');
+$r=$apl($other,['iahHausmusik','browse','playlist','',0]);
+ck($r['apl']['ds']['music']['rows'][0]['title']==='Party','playlist tab');
+$r=$apl($other,['iahHausmusik','browse','song','',0,'A']);
+ck($r['apl']['ds']['music']['rows'][0]['id']==='a','scoped APL search');
+ck($apl($other,['iahHausmusik','browse','song','',0,str_repeat('x',601)])['code']==='apl_invalid','bounded APL search');
+$r=$apl($other,['iahHausmusik','favorite','a',1]);
+ck(isset($r['apl'])&&!isset($r['directive'])&&$r['code']==='favorite_saved','favorite stays in APL');
+$f=json_decode($m->HausmusikBrowse('favorites','','',0),true);
+ck($f['rows'][0]['id']==='a','local favorite shown in both visualizations');
+$r=$apl($other,['iahHausmusik','control','loop_on']);
+ck(isset($r['apl'])&&!isset($r['directive']),'repeat toggle stays in APL');
+$r=$apl($other,['iahHausmusik','append','song','c']);
+ck($r['code']==='queue_appended'&&isset($r['apl'])&&!isset($r['directive']),'append has no playback directive');
+$r=$apl($other,['iahHausmusik','browse','queue','',0]);
+ck(count($r['apl']['ds']['music']['rows'])===3&&$r['apl']['ds']['music']['rows'][2]['id']==='c','queue visible and appended');
+ck($apl($other,['iahHausmusik','jump',2,'a'])['code']==='queue_changed','stale queue selection rejected');
+$r=$apl($other,['iahHausmusik','jump',2,'c']);
+ck($r['directive']['audioItem']['metadata']['title']==='C','jump exact queue selection');
+ck($ui(11,'favorite_off','song','a')['ok'],'remove local favorite through Symcon');
+ck(json_decode($m->HausmusikBrowse('favorites','','',0),true)['rows']===[],'favorite removed');
+ck($ui(11,'append','song','c')['ok'],'append on explicitly mapped UI device');
+ck(!$ui(12,'append','song','c')['ok'],'unknown Echo mapping not guessed');
+ck($ui(11,'playFrom','playlist:pls:1','b')['ok'],'tile starts playlist at selected index');
+$r=$dispatch($key,'IntentRequest','HausmusikUiIntent');
+ck($r['directive']['audioItem']['metadata']['title']==='B','tile playlist position preserved');
+$shot=json_decode($m->HausmusikSnapshot(11),true);
+ck($shot['state']['total']===2&&$shot['state']['position']===1,'tile queue intact');
+ck($ui(11,'jump','0','c')['ok'],'targeted tile queue jump');
+$r=$dispatch($key,'IntentRequest','HausmusikUiIntent');
+ck($r['directive']['audioItem']['metadata']['title']==='C','tile queue jump exact');
+ck($ui(11,'home')['ok']&&end($sent)===[11,'starte haussteuerung'],'explicit Echo home command');
+ck($dispatch($key,'IntentRequest','HausmusikResumeIntent')['directive']['type']==='AudioPlayer.Play','explicit resume works on same echo');
+ck($dispatch(hash('sha256','unknown'),'IntentRequest','HausmusikResumeIntent')['code']==='queue_empty','resume never guesses target');
 $m->launch=[['id'=>'licht','title'=>'Licht','custom'=>'original']];$m->draft=null;
 ck(str_contains($m->HausmusikStageAplTile(),'in EDIT angelegt'),'stage APL tile');
 ck(count($m->launch)===1&&count($m->draft)===2&&$m->draft[0]===$m->launch[0],'preserve PROD and existing tile data');

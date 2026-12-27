@@ -47,6 +47,59 @@
     ]
   },
   {
+    "name": "HausmusikBrowseIntent",
+    "slots": [],
+    "samples": [
+      "öffne hausmusik",
+      "öffne die musikauswahl",
+      "zeige hausmusik"
+    ]
+  },
+  {
+    "name": "HausmusikPlaylistsIntent",
+    "slots": [],
+    "samples": [
+      "zeige playlists",
+      "zeige wiedergabelisten",
+      "öffne playlists"
+    ]
+  },
+  {
+    "name": "HausmusikPlaylistIntent",
+    "slots": [
+      {
+        "name": "playlist",
+        "type": "AMAZON.SearchQuery"
+      }
+    ],
+    "samples": [
+      "starte playlist {playlist}",
+      "spiele playlist {playlist}"
+    ]
+  },
+  {
+    "name": "HausmusikResumeIntent",
+    "slots": [],
+    "samples": [
+      "hausmusik fortsetzen",
+      "musik fortsetzen",
+      "setze hausmusik fort"
+    ]
+  },
+  {
+    "name": "HausmusikSearchIntent",
+    "slots": [
+      {
+        "name": "query",
+        "type": "AMAZON.SearchQuery"
+      }
+    ],
+    "samples": [
+      "suche musik {query}",
+      "suche titel {query}"
+    ]
+  },
+  {
     "name": "AMAZON.PauseIntent",
     "samples": []
   },

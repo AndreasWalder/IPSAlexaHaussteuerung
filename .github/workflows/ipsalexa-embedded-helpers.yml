@@ -2,7 +2,7 @@ name: Alexa embedded PHP helper guards
 
 on:
   push:
-    branches: [main, "codex/hausmusik-artwork-checks"]
+    branches: [main, "codex/hausmusik-artwork-checks", "codex/hausmusik-manager-checks"]
     paths:
       - 'IPSAlexaHaussteuerung/src/WeatherForecastTrait.php'
       - 'IPSAlexaHaussteuerung/src/VoiceRuleEditorTrait.php'
@@ -66,3 +66,4 @@ jobs:
           php tests/test_music_queue.php
           php tests/test_navidrome_audio.php
           php tests/test_music_artwork.php
+          node tests/test_music_visu.js
