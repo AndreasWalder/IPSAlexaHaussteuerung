@@ -160,6 +160,7 @@ HLS_PREFIX = "/video/:/transcode/universal/"
 HLS_MAX_MANIFEST = 512 * 1024
 HLS_MAX_SEGMENT = 16 * 1024 * 1024
 HLS_IDLE = 120
+HLS_SWITCH_WAIT = 8
 HLS_RESOURCE_LIMIT = 8192
 
 
@@ -288,6 +289,7 @@ class HlsSession:
     users: int = 0
     starting: bool = True
     stopping: bool = False
+    uncertain: bool = False
     master: bytes = b""
     resources: dict = field(default_factory=dict)
 
@@ -361,62 +363,146 @@ def hls_rewrite(raw, session, source):
 
 
 class HlsRegistry:
-    """One active Plex transcode for the NAS, including setup and cleanup.
-    No unbounded queue. An unsuccessful stop keeps the slot reserved."""
+    """One active Plex transcode. A newer, verified video selection replaces
+    the old session only after Plex confirms its stop. Old signed roots cannot
+    take the slot back; child requests can never trigger a replacement."""
     def __init__(self, config):
         self.config = config
         self.lock = threading.Lock()
+        self.changed = threading.Condition(self.lock)
         self.current = None
+        self.latest_expiry = 0
+        self.latest_sig = ""
+        self.last_failure = {}
 
-    def begin(self, claims):
-        rating, quality, expiry, nonce, sig, resource = claims
+    def requires_metadata(self, claims):
         with self.lock:
-            s = self.current
-            if s is None:
+            return claims[-1] == "index.m3u8" and (
+                self.current is None or self.current.sig != claims[-2])
+
+    def failure(self, stage):
+        # Only fixed stage names, no URLs, tokens, titles, IDs or exceptions.
+        with self.lock:
+            now = time.monotonic()
+            if now - self.last_failure.get(stage, -60) >= 10:
+                self.last_failure[stage] = now
+                print("Hausmusik Plex HLS: " + stage, flush=True)
+
+    def _allocate(self, claims):
+        rating, quality, expiry, nonce, sig, resource = claims
+        sid = hmac.new(self.config.key.encode(), ("session\n" + sig).encode(), hashlib.sha256).hexdigest()[:32]
+        s = HlsSession(rating, quality, expiry, sig, str(uuid.UUID(hex=sid)), time.monotonic(), users=1)
+        self.current = s
+        self.latest_expiry = expiry
+        self.latest_sig = sig
+        return s, True, 200
+
+    def begin(self, claims, verified=False):
+        rating, quality, expiry, nonce, sig, resource = claims
+        deadline = time.monotonic() + HLS_SWITCH_WAIT
+        with self.changed:
+            while True:
+                s = self.current
+                if s is not None and s.sig == sig:
+                    if s.uncertain or s.stopping:
+                        return None, False, 503
+                    if s.starting:
+                        # Some players request the same new root twice.
+                        if resource != "index.m3u8":
+                            return None, False, 403
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            return None, False, 503
+                        self.changed.wait(remaining)
+                        continue
+                    if resource != "index.m3u8" and resource not in s.resources:
+                        return None, False, 403
+                    s.users += 1
+                    s.last = time.monotonic()
+                    return s, False, 200
+
                 if resource != "index.m3u8":
+                    # Old media/playlist requests must never select a video.
                     return None, False, 403
-                sid = hmac.new(self.config.key.encode(), ("session\n" + sig).encode(), hashlib.sha256).hexdigest()[:32]
-                s = HlsSession(rating, quality, expiry, sig, str(uuid.UUID(hex=sid)), time.monotonic(), users=1)
-                self.current = s
-                return s, True, 200
-            if s.sig != sig or s.stopping or s.starting:
+                if expiry < self.latest_expiry:
+                    return None, False, 403
+                if expiry == self.latest_expiry and sig != self.latest_sig:
+                    # Expiry is signed to second precision. Equal seconds
+                    # cannot establish which distinct selection is newer.
+                    return None, False, 503
+                if not verified:
+                    # Another thread may have reaped or switched the session
+                    # between metadata selection and acquisition.
+                    return None, False, 503
+                if s is None:
+                    return self._allocate(claims)
+                if expiry <= s.expires:
+                    return None, False, 403
+                if s.starting or s.stopping:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return None, False, 503
+                    self.changed.wait(remaining)
+                    continue
+                # A verified, strictly newer root is an explicit switch.
+                # Reserve the slot before leaving the lock; no additional
+                # requests to the old Plex session are accepted after this.
+                s.stopping = True
+                break
+
+        print("Hausmusik Plex HLS: switching video, stopping previous session", flush=True)
+        stopped = hls_stop(self.config, s.session)
+        with self.changed:
+            if not stopped:
+                s.stopping = False
+                s.uncertain = True
+                s.last = time.monotonic()
+                self.changed.notify_all()
+                print("Hausmusik Plex HLS: previous stop failed, new session not started", flush=True)
                 return None, False, 503
-            if resource != "index.m3u8" and resource not in s.resources:
-                return None, False, 403
-            s.users += 1
-            s.last = time.monotonic()
-            return s, False, 200
+            print("Hausmusik Plex HLS: previous session stopped", flush=True)
+            # Old in-flight requests can finish but cannot acquire the slot
+            # or create a new transcode. Plex confirmed its own session stop.
+            result = self._allocate(claims)
+            self.changed.notify_all()
+            return result
 
     def publish(self, s, body, resources, master=False):
-        with self.lock:
+        with self.changed:
             if len(set(s.resources) | set(resources)) > HLS_RESOURCE_LIMIT:
                 raise ValueError("too many resources")
             s.resources.update(resources)
             if master:
                 s.master = body
                 s.starting = False
+                self.changed.notify_all()
 
     def release(self, s, failed_start=False):
-        with self.lock:
+        with self.changed:
             s.users -= 1
             s.last = time.monotonic()
-            if failed_start:
+            if failed_start and self.current is s:
                 s.starting = False
                 s.stopping = True
                 self._stop_async(s)
+            self.changed.notify_all()
 
     def _stop_async(self, s):
         # Caller holds lock. Stop runs outside the server accept loop.
         def stop():
             ok = hls_stop(self.config, s.session)
-            with self.lock:
+            with self.changed:
                 if self.current is s:
                     if ok:
                         self.current = None
+                        print("Hausmusik Plex HLS: session released", flush=True)
                     else:
                         s.stopping = False
-                        s.starting = True  # don't serve an uncertain session
+                        s.starting = False
+                        s.uncertain = True  # don't serve an uncertain session
                         s.last = time.monotonic()
+                        print("Hausmusik Plex HLS: stop failed, slot retained", flush=True)
+                    self.changed.notify_all()
         threading.Thread(target=stop, daemon=True).start()
 
     def reap(self):
@@ -569,27 +655,33 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 self.brief(502)
             return
         reg = self.server.hls
-        s, new, status = reg.begin(claims)
+        # Validate the selected video before stopping a previous session.
+        # HEAD and child requests never change the active video.
+        index = None
+        if reg.requires_metadata(claims):
+            try:
+                index = hls_media_index(config, rating)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
+                reg.failure("metadata lookup failed")
+                self.brief(502)
+                return
+            if index is None:
+                reg.failure("video not authorized or unavailable")
+                self.brief(404)
+                return
+        s, new, status = reg.begin(claims, verified=index is not None)
         if s is None:
+            if resource == "index.m3u8":
+                reg.failure("root rejected HTTP " + str(status))
             self.brief(status)
             return
         failed_start = new
-        attempted = False
+        stage = "master" if resource == "index.m3u8" else ("media playlist" if resource.endswith(".m3u8") else "segment")
         try:
             if new:
                 # The only operation that starts a Plex transcode; section
-                # validated independently of the signed IP-Symcon request.
-                index = hls_media_index(config, rating)
-                if index is None:
-                    # No Plex session started: free reservation immediately.
-                    with reg.lock:
-                        if reg.current is s:
-                            reg.current = None
-                    failed_start = False
-                    self.brief(404)
-                    return
+                # was validated before the slot was allocated or switched.
                 source = hls_start_path(rating, quality, index, s.session)
-                attempted = True
                 raw = plex_read(config, source, HLS_MAX_MANIFEST, HLS_MIME, s.session,
                                 {"X-Plex-Client-Profile-Name": "Generic", "X-Plex-Client-Profile-Extra": hls_profile(quality),
                                  "X-Plex-Platform": "Chrome", "X-Plex-Device": "Hausmusik"})
@@ -617,16 +709,12 @@ class BridgeHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError):
+            reg.failure(stage + " failed HTTP 502")
             try:
                 self.brief(502)
             except OSError:
                 pass
         finally:
-            if new and failed_start and not attempted:
-                with reg.lock:
-                    if reg.current is s:
-                        reg.current = None
-                failed_start = False
             reg.release(s, failed_start)
 
 
