@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../IPSAlexaHaussteuerung/src/MusicTrait.php';
 function ck(bool $b,string $label):void {if(!$b)throw new RuntimeException($label);}
-$p=array_replace(IAHMusicSettings::DEFAULTS,['OwnAudioEnabled'=>true,'OwnAudioSource'=>'plex','OwnAudioPlexMusicSection'=>5,
+$p=array_replace(IAHMusicSettings::DEFAULTS,['OwnAudioEnabled'=>true,'OwnAudioSource'=>'plex','OwnAudioPlexEnabled'=>true,'OwnAudioPlexMusicSection'=>5,
     'OwnAudioPlexVideoEnabled'=>true,'OwnAudioPlexVideoSection'=>6,'OwnAudioPlexServer'=>'http://192.168.1.10:32400',
     'OwnAudioPlexToken'=>'fixture-secret','OwnAudioPlexSigningKey'=>str_repeat('a',64),'OwnAudioAllowedHost'=>'audio.example.org']);
 ck(IAHMusicPlex::enabled($p)&&IAHMusicPlex::videoEnabled($p)&&IAHMusicPlex::config($p),'opt in');
@@ -42,4 +42,29 @@ ck(IAHMusicApl::event(['iahHausmusik','videoPlay','px-8'],'other')['command']===
 ck(IAHMusicPlex::video(array_replace($p,['OwnAudioPlexVideoEnabled'=>false]),'px-8')['code']==='video_disabled','default deny video launch');
 $page=IAHMusicApl::page(['kind'=>'video','id'=>'','offset'=>0],['rows'=>[['id'=>'px-20','kind'=>'video','title'=>'Fixture video']]],['videoEnabled'=>true]);
 ck($page['ds']['music']['rows'][0]['title']==='Fixture video'&&str_contains(json_encode($page),'videoPlay'),'native video selection');
-echo "Plex adapter, direct format, queue, APL, signing tests passed\n";
+$both=array_replace($p,['OwnAudioNavEnabled'=>true]);
+ck(IAHMusicPlex::sources($both)===['navidrome','plex'],'both sources active despite old selector');
+ck(IAHMusicPlex::sources(array_replace($both,['OwnAudioPlexEnabled'=>false]))===['navidrome'],'Plex switch independent');
+ck(IAHMusicPlex::sources(array_replace($both,['OwnAudioNavEnabled'=>false]))===['plex'],'Navidrome switch independent');
+ck(!IAHMusicPlex::enabled(array_replace($both,['OwnAudioEnabled'=>false])),'master switch');
+ck(IAHMusicPlex::sourceFor($both,'navidrome_artist','px-8')==='navidrome','explicit source beats legacy ID guessing');
+ck(IAHMusicPlex::sourceFor($both,'plex_artist','')==='plex','Plex browsing');
+ck(IAHMusicPlex::sourceFor($both,'song','px-8')==='plex','legacy Plex ID routing');
+$called=[];
+$search=static function($scoped,$phrase)use(&$called,$rows) {
+    $called[]=[$scoped['musicProvider'],$phrase];
+    return $scoped['musicProvider']==='plex'?IAHMusicCatalogue::playable(IAHMusicCatalogue::rows($rows,'song')):[];
+};
+ck(count(IAHMusicPlex::voice($both,'Fixture Artist',$search))===2&&$called===[['navidrome','Fixture Artist'],['plex','Fixture Artist']],'voice fallback in order');
+$called=[];
+ck(count(IAHMusicPlex::voice($both,'Fixture Artist auf Plex',$search))===2&&$called===[['plex','Fixture Artist']],'explicit voice provider');
+$called=[];
+ck(IAHMusicPlex::voice(array_replace($both,['OwnAudioPlexEnabled'=>false]),'Fixture Artist auf Plex',$search)===[]&&$called===[],'disabled explicit provider fails closed');
+ck(IAHMusicPlex::trackUrl(array_replace($both,['OwnAudioPlexEnabled'=>false]),$queue[0])===null,'disabled Plex cannot issue new stream');
+ck(IAHMusicPlex::trackUrl(array_replace($both,['OwnAudioNavEnabled'=>false]),['id'=>'abc'])===null,'disabled Navidrome cannot issue new stream');
+ck(str_starts_with(IAHMusicPlex::streamUrl(array_replace($both,['OwnAudioPlexAllowedHost'=>'plex.example.org']),'px-8','mp3'),'https://plex.example.org/'),'separate Plex host');
+ck(IAHMusicApl::event(['iahHausmusik','browse','plex_artist','',0],IAHMusicApl::TOKEN)['kind']==='plex_artist','APL source browsing');
+ck(IAHMusicApl::event(['iahHausmusik','playFrom','plex_album','px-12','px-8',0],IAHMusicApl::TOKEN)['kind']==='plex_album','APL source playFrom');
+$page=IAHMusicApl::page(['kind'=>'plex_artist','id'=>'','offset'=>0],['rows'=>[['id'=>'px-8','kind'=>'artist','title'=>'Fixture Artist','provider'=>'plex']]],['sources'=>['navidrome','plex'],'source'=>'plex']);
+ck($page['ds']['music']['rows'][0]['nested']==='plex_artistAlbums'&&str_contains(json_encode($page),'navidrome_artist'),'both APL buttons and scoped drilldown');
+echo "Plex adapter, direct format, dual sources, queue, APL, signing tests passed\n";

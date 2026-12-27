@@ -5,18 +5,56 @@ declare(strict_types=1);
 final class IAHMusicPlex
 {
     public const DEFAULTS=[
-        'OwnAudioSource'=>'navidrome','OwnAudioPlexServer'=>'','OwnAudioPlexToken'=>'',
+        'OwnAudioSource'=>'navidrome', // obsolete selection, retained for settings compatibility
+        'OwnAudioPlexEnabled'=>false,'OwnAudioPlexAllowedHost'=>'','OwnAudioPlexServer'=>'','OwnAudioPlexToken'=>'',
         'OwnAudioPlexMusicSection'=>0,'OwnAudioPlexSigningKey'=>'',
         'OwnAudioPlexVideoEnabled'=>false,'OwnAudioPlexVideoSection'=>0,
     ];
-    public static function selected(array $p): bool { return ($p['OwnAudioSource']??'navidrome')==='plex'; }
-    public static function enabled(array $p): bool
+    /** Independent provider switches. The legacy selector does not gate either provider. */
+    public static function sources(array $p): array
     {
-        return !empty($p['OwnAudioEnabled']) && (self::selected($p)?(int)($p['OwnAudioPlexMusicSection']??0)>0&&!empty($p['OwnAudioQueueEnabled']):!empty($p['OwnAudioNavEnabled']));
+        if (empty($p['OwnAudioEnabled'])) return [];
+        $out=[];
+        if (!empty($p['OwnAudioNavEnabled'])) $out[]='navidrome';
+        if (!empty($p['OwnAudioPlexEnabled']) && !empty($p['OwnAudioQueueEnabled'])) $out[]='plex';
+        return $out;
+    }
+    public static function enabled(array $p): bool { return self::sources($p)!==[]; }
+    public static function defaultSource(array $p): string {return self::sources($p)[0]??'';}
+    public static function selected(array $p): bool { return ($p['musicProvider']??self::defaultSource($p))==='plex'; }
+    public static function baseKind(string $kind): string
+    {
+        return preg_replace('/^(?:plex|navidrome)_/D','',$kind)??$kind;
+    }
+    public static function sourceFor(array $p,string $kind='',string $id=''): string
+    {
+        if (str_starts_with($kind,'plex_')||$kind==='video') return 'plex';
+        if (str_starts_with($kind,'navidrome_')) return 'navidrome';
+        if ($id!=='') return self::id($id)!==null?'plex':'navidrome';
+        return self::defaultSource($p);
+    }
+    public static function scope(array $p,string $source): array
+    {
+        if (!in_array($source,self::sources($p),true)) throw new RuntimeException('music_source_disabled');
+        return array_replace($p,['musicProvider'=>$source]);
     }
     public static function videoEnabled(array $p): bool
     {
-        return !empty($p['OwnAudioEnabled'])&&!empty($p['OwnAudioPlexVideoEnabled'])&&(int)($p['OwnAudioPlexVideoSection']??0)>0;
+        return !empty($p['OwnAudioEnabled'])&&!empty($p['OwnAudioPlexEnabled'])&&!empty($p['OwnAudioPlexVideoEnabled'])&&(int)($p['OwnAudioPlexVideoSection']??0)>0;
+    }
+    /** Explicit suffixes choose just one source; otherwise try Navidrome then Plex. */
+    public static function voice(array $p,string $phrase,callable $search): array
+    {
+        $sources=self::sources($p);
+        if (preg_match('/\s+(?:auf|aus|über)\s+(plex|navidrome)$/iu',trim($phrase),$m)) {
+            $source=strtolower($m[1]);$phrase=trim(substr(trim($phrase),0,-strlen($m[0])));
+            $sources=in_array($source,$sources,true)?[$source]:[];
+        }
+        foreach ($sources as $source) {
+            try {$tracks=$search(self::scope($p,$source),$phrase);if ($tracks) return $tracks;}
+            catch(Throwable $ignored) {}
+        }
+        return [];
     }
     public static function id(string $id): ?string
     {
@@ -189,7 +227,7 @@ final class IAHMusicPlex
     }
     public static function streamUrl(array $p,string $id,string $format,string $kind='audio',?int $now=null): ?string
     {
-        $raw=self::id($id);$key=(string)($p['OwnAudioPlexSigningKey']??'');$host=strtolower(trim((string)($p['OwnAudioAllowedHost']??'')));
+        $raw=self::id($id);$key=(string)($p['OwnAudioPlexSigningKey']??'');$host=strtolower(trim((string)(($p['OwnAudioPlexAllowedHost']??'')?:($p['OwnAudioAllowedHost']??''))));
         if ($raw===null||!preg_match('/^[a-fA-F0-9]{64}$/D',$key)
             || !($kind==='audio'&&in_array($format,['mp3','m4a'],true)||$kind==='video'&&$format==='mp4')) return null;
         $expires=($now??time())+($kind==='video'?3*60*60:30*60);
@@ -199,8 +237,8 @@ final class IAHMusicPlex
     }
     public static function trackUrl(array $p,array $t): ?string
     {
-        if (($t['provider']??'')!=='plex') return IAHNavidrome::streamUrl($p,$t['id']);
-        if (!self::config($p)||(int)($p['OwnAudioPlexMusicSection']??0)<=0) return null;
+        if (($t['provider']??'')!=='plex') return ($p['OwnAudioNavEnabled']??true)?IAHNavidrome::streamUrl($p,$t['id']):null;
+        if (empty($p['OwnAudioPlexEnabled'])||!self::config($p)||(int)($p['OwnAudioPlexMusicSection']??0)<=0) return null;
         return self::streamUrl($p,$t['id'],(string)($t['plexFormat']??''));
     }
     public static function artProps(array $p): array
@@ -211,7 +249,8 @@ final class IAHMusicPlex
     }
     public static function cover(array $p,string $id,int $size=180): ?array
     {
-        if (!self::config($p)||self::id($id)===null) return !empty($p['OwnAudioNavEnabled'])?IAHNavidrome::cover($p,$id,$size):null;
+        if (self::id($id)===null) return !empty($p['OwnAudioNavEnabled'])?IAHNavidrome::cover($p,$id,$size):null;
+        if (empty($p['OwnAudioPlexEnabled'])||!self::config($p)) return null;
         $r=self::metadata($p,$id);$section=(int)($p['OwnAudioPlexMusicSection']??0);
         if (!self::convert($r,'song',$section)&&!self::convert($r,'artist',$section)&&!self::convert($r,'album',$section)) return null;
         return IAHNavidrome::rasterCover(self::fetch($p,'/library/metadata/'.self::id($id).'/thumb',[],0,1,true),768*1024);

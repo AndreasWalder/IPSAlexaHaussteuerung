@@ -168,16 +168,20 @@ class IPSHausmusik extends IPSModule
         $h=$d['systemHealth']??[];$inv=$h['inventory']??null;
         $date=static fn($ts):string=>(int)$ts>0?date('d.m.Y H:i:s',(int)$ts):'–';
         $status=(int)($h['checkedAt']??0)>0?'Letzte Systemprüfung: '.$date($h['checkedAt']).'. Ergebnisse sind Momentaufnahme.':'Noch keine Systemprüfung durchgeführt.';
-        $counts=[];
-        if (is_array($inv)) {
-            foreach (['artist'=>'Künstler','album'=>'Alben','song'=>'Titel'] as $k=>$label) {
+        $counts=[];$new=[];
+        $reports=$h['reports']??[];
+        if (!$reports&&is_array($inv)) $reports=['navidrome'=>['inventory'=>$inv]];
+        foreach ($reports as $source=>$report) {
+            $inv=$report['inventory']??null;if (!is_array($inv)) continue;
+            $label=$source==='plex'?'Plex':'Navidrome';$parts=[];
+            foreach (['artist'=>'Künstler','album'=>'Alben','song'=>'Titel'] as $k=>$caption) {
                 $c=$inv['counts'][$k]??[];
-                $counts[]=$label.': '.(!empty($c['complete'])?'':'mind. ').(int)($c['count']??0);
+                $parts[]=$caption.': '.(!empty($c['complete'])?'':'mind. ').(int)($c['count']??0);
             }
-            $counts[]='Neue Titel (30 Tage): '.(!empty($inv['newComplete'])?'':'mind. ').(int)($inv['newCount']??0);
+            $parts[]='Neue Titel (30 Tage): '.(!empty($inv['newComplete'])?'':'mind. ').(int)($inv['newCount']??0);
+            $counts[]=$label.': '.implode(', ',$parts);
+            foreach ($inv['newSongs']??[] as $r) {$r['source']=$label;$r['added']=$date($r['addedAt']??0);$new[]=$r;}
         }
-        $new=[];
-        foreach ($inv['newSongs']??[] as $r) {$r['added']=$date($r['addedAt']??0);$new[]=$r;}
         $names=[];$devices=[];
         $labels=['playing'=>'Spielt jetzt','uncertain'=>'Nicht bestätigt','interrupted'=>'Unterbrochen','paused'=>'Pausiert','sent'=>'Start angefordert',
             'transition'=>'Titelwechsel','failed'=>'Fehler','stopped'=>'Gestoppt','finished'=>'Beendet','ready'=>'Bereit','idle'=>'Keine Hausmusik','pausing'=>'Pause angefordert'];
@@ -230,7 +234,7 @@ class IPSHausmusik extends IPSModule
     public function MusicTestConnection(): void
     {
         try {$d=json_decode(IAH_HausmusikTestConnection($this->source()),true);} catch(Throwable $ignored) {$d=[];}
-        $this->UpdateFormField('MusicTestStatus','caption',$d['message']??'Verbindungstest fehlgeschlagen.');
+        $this->UpdateFormField('NavTestStatus','caption',$d['message']??'Verbindungstest fehlgeschlagen.');
         $this->RefreshMusicDiagnostics();
     }
     public function MusicTestEcho(): void

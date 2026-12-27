@@ -31,7 +31,7 @@
     },
     {
       "type": "ExpansionPanel",
-      "caption": "Musikbibliothek & Synology",
+      "caption": "Hausmusik – Allgemein",
       "expanded": true,
       "items": [
         {
@@ -40,24 +40,21 @@
           "caption": "Hausmusik aktivieren"
         },
         {
-          "type": "Select",
-          "name": "OwnAudioSource",
-          "caption": "Musikquelle",
-          "options": [
-            {
-              "caption": "Navidrome (bisherige Einstellung)",
-              "value": "navidrome"
-            },
-            {
-              "caption": "Plex (Direct Play)",
-              "value": "plex"
-            }
-          ]
-        },
+          "type": "CheckBox",
+          "name": "OwnAudioQueueEnabled",
+          "caption": "Musikwarteschlange und Musik-Visu aktivieren"
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "caption": "Navidrome – Musikbibliothek & Synology",
+      "expanded": true,
+      "items": [
         {
           "type": "CheckBox",
           "name": "OwnAudioNavEnabled",
-          "caption": "Navidrome-Musikbibliothek aktivieren"
+          "caption": "Navidrome aktiv"
         },
         {
           "type": "ValidationTextBox",
@@ -77,34 +74,39 @@
         {
           "type": "ValidationTextBox",
           "name": "OwnAudioAllowedHost",
-          "caption": "HTTPS-Hostname des Synology-Musikproxys (ohne https://)"
+          "caption": "HTTPS-Hostname des Navidrome-Musikproxys (ohne https://)"
         },
         {
           "type": "PasswordTextBox",
           "name": "OwnAudioNavSigningKey",
-          "caption": "Signaturschlüssel des Musikproxys"
-        },
-        {
-          "type": "CheckBox",
-          "name": "OwnAudioQueueEnabled",
-          "caption": "Musikwarteschlange und Musik-Visu aktivieren"
+          "caption": "Signaturschlüssel des Navidrome-Musikproxys"
         },
         {
           "type": "Button",
-          "caption": "Musikquellen-Verbindung testen",
+          "caption": "Navidrome-Verbindung testen",
           "onClick": "IAHMUSIC_MusicTestConnection($id);"
         },
         {
           "type": "Label",
-          "caption": "Navidrome bleibt unverändert. Plex benötigt einen separaten Musikproxy."
+          "name": "NavTestStatus",
+          "caption": "Zuerst Einstellungen übernehmen."
         }
       ]
     },
     {
       "type": "ExpansionPanel",
-      "caption": "Plex – Musik & Video (optional)",
-      "expanded": false,
+      "caption": "Plex – Musikbibliothek & Synology",
+      "expanded": true,
       "items": [
+        {
+          "type": "CheckBox",
+          "name": "OwnAudioPlexEnabled",
+          "caption": "Plex aktiv"
+        },
+        {
+          "type": "Label",
+          "caption": "Plex kann zusätzlich zu Navidrome aktiviert werden. Eigener Proxy und Signaturschlüssel erforderlich."
+        },
         {
           "type": "ValidationTextBox",
           "name": "OwnAudioPlexServer",
@@ -120,6 +122,11 @@
           "name": "OwnAudioPlexMusicSection",
           "caption": "ID der Plex-Musikbibliothek",
           "minimum": 0
+        },
+        {
+          "type": "ValidationTextBox",
+          "name": "OwnAudioPlexAllowedHost",
+          "caption": "HTTPS-Hostname des Plex-Musikproxys (leer = Navidrome-Hostname)"
         },
         {
           "type": "PasswordTextBox",
@@ -468,6 +475,11 @@
           "delete": false,
           "loadValuesFromConfiguration": false,
           "columns": [
+            {
+              "name": "source",
+              "caption": "Quelle",
+              "width": "110px"
+            },
             {
               "name": "added",
               "caption": "Erfasst",

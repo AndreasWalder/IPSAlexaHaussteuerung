@@ -16,13 +16,16 @@ class E {
 for(const m of html.matchAll(/\bid="([^"]+)"/g))ids[m[1]]=new E();
 for(const m of html.matchAll(/\bdata-tab="([^"]+)"/g)){const e=new E('button');e.dataset.tab=m[1];tabs.push(e);}
 for(const m of html.matchAll(/<button[^>]*data-command="([^"]+)"[^>]*>/g)){const id=m[0].match(/id="([^"]+)"/)?.[1];const e=id?ids[id]:new E('button');e.dataset.command=m[1];commands.push(e);}
-const requests=[];let playing=false;const favorites=new Set();const songs=[{id:'s',kind:'song',title:'Eigener Testtitel',artist:'Testkünstler',duration:200},{id:'s2',kind:'song',title:'Zweiter Titel'}];
+const requests=[];let playing=false,dual=false;const favorites=new Set();const songs=[{id:'s',kind:'song',title:'Eigener Testtitel',artist:'Testkünstler',duration:200},{id:'s2',kind:'song',title:'Zweiter Titel'}];
 const context={document:{getElementById:id=>ids[id],createElement:n=>new E(n),querySelectorAll:s=>s==='[data-tab]'?tabs:s==='[data-command]'?commands:plays,hidden:false},
  window:{},Option:function(text,value){this.textContent=text;this.value=value;},setInterval(){},requestAction(ident,raw){assert.equal(ident,'Music');requests.push(JSON.parse(raw));},
  console,Math,Date};
 vm.runInNewContext(script,context);
 function next(){const m=requests.shift();assert(m,'expected UI request');let data;
- if(m.op==='snapshot') data={ok:true,devices:[{id:11,name:'Wohnzimmer'},{id:12,name:'Küche'}],defaultEcho:12,preferredEcho:11,deviceStatus:[{id:11,name:'Wohnzimmer',available:true,status:'playing',displayStatus:'playing',title:'Eigener Testtitel'},{id:12,name:'Küche',available:true,status:'unmapped'},{id:0,name:'Alexa ohne Echo-Zuordnung 1',available:null,status:'playing',displayStatus:'playing',title:'Anderer Titel'}],enabled:true,libraryEnabled:true,volume:35,waiting:false,state:playing?{status:'playing',track:{id:'s',title:'Eigener Testtitel',artist:'Testkünstler',duration:200},queue:songs,favoriteIds:[...favorites],total:2,position:0}:{status:'idle',queue:[]}};
+ if(m.op==='snapshot') data={ok:true,...(dual?{sources:['navidrome','plex'],source:'navidrome'}:{}),devices:[{id:11,name:'Wohnzimmer'},{id:12,name:'Küche'}],defaultEcho:12,preferredEcho:11,deviceStatus:[{id:11,name:'Wohnzimmer',available:true,status:'playing',displayStatus:'playing',title:'Eigener Testtitel'},{id:12,name:'Küche',available:true,status:'unmapped'},{id:0,name:'Alexa ohne Echo-Zuordnung 1',available:null,status:'playing',displayStatus:'playing',title:'Anderer Titel'}],enabled:true,libraryEnabled:true,volume:35,waiting:false,state:playing?{status:'playing',track:{id:'s',title:'Eigener Testtitel',artist:'Testkünstler',duration:200},queue:songs,favoriteIds:[...favorites],total:2,position:0}:{status:'idle',queue:[]}};
+ else if(m.op==='browse'&&m.kind==='plex_artist')data={ok:true,rows:[{id:'px-9',kind:'artist',provider:'plex',title:'Plex Testkünstler'}],favoriteIds:[],more:false};
+ else if(m.op==='browse'&&m.kind==='plex_artistAlbums')data={ok:true,rows:[{id:'px-10',kind:'album',provider:'plex',title:'Plex Testalbum'}],favoriteIds:[],more:false};
+ else if(m.op==='browse'&&m.kind==='navidrome_artist')data={ok:true,rows:[{id:'a',kind:'artist',title:'Testkünstler'}],favoriteIds:[],more:false};
  else if(m.op==='browse')data={ok:true,rows:m.kind==='artist'?[{id:'a',kind:'artist',title:'Testkünstler'}]:m.kind==='playlist'?[{id:'list',kind:'playlist',title:'Testliste'}]:m.kind==='playlistSongs'||m.kind==='song'?songs:m.kind==='favorites'?songs.filter(s=>favorites.has(s.id)):m.kind==='recent'?songs:[{id:'alb',kind:'album',title:'Testalbum'}],favoriteIds:[...favorites],more:false};
  else if(m.op==='command'){if(m.command==='favorite_on')favorites.add(m.id);if(m.command==='favorite_off')favorites.delete(m.id);playing=true;data={ok:true,message:'Echo-Befehl angenommen.'};}
  else data={ok:true};
@@ -50,4 +53,11 @@ tabs.find(t=>t.dataset.tab==='favorites').click();drain();
 assert.equal(ids.rows.children[0].children[1].children[0].textContent,'Zweiter Titel');
 ids.queue.children[1].children.find(x=>x.className==='jump').click();sent=next();assert.equal(sent.command,'jump');assert.equal(sent.kind,'1');assert.equal(sent.id,'s2');drain();
 ids.homeEcho.click();sent=next();assert.equal(sent.command,'home');assert.equal(sent.echo,11);drain();
-console.log('OK: tile JavaScript navigation, artist, playlist context, append, favorites, queue jump, Home, pause and volume');
+dual=true;ids.homeEcho.click();drain();
+assert.equal(ids.sourceTabs.hidden,false);
+ids.plexSource.click();sent=next();assert.equal(sent.kind,'plex_artist');drain();
+assert.equal(ids.rows.children[0].children[1].children[0].textContent,'Plex Testkünstler');
+ids.rows.children[0].children[2].click();sent=next();assert.equal(sent.kind,'plex_artistAlbums');assert.equal(sent.id,'px-9');drain();
+ids.playAll.click();sent=next();assert.equal(sent.kind,'plex_artist');assert.equal(sent.id,'px-9');drain();
+ids.navSource.click();sent=next();assert.equal(sent.kind,'navidrome_artist');drain();
+console.log('OK: parallel sources, tile JavaScript navigation, artist, playlist context, append, favorites, queue jump, Home, pause and volume');
