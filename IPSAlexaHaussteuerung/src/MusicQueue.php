@@ -293,7 +293,8 @@ final class IAHMusicQueue
         $tracks = array_slice(IAHMusicCatalogue::rows($tracks,'song'),0,IAHMusicCatalogue::MAX_TRACKS);
         return ['tracks'=>$tracks,'order'=>$tracks ? range(0,count($tracks)-1) : [],'pos'=>0,
             'token'=>'','nextToken'=>'','nextPos'=>-1,'offset'=>0,'status'=>'ready','shuffle'=>false,
-            'loop'=>false,'interrupted'=>false,'echo'=>$echo,'updated'=>time()];
+            'loop'=>false,'interrupted'=>false,'echo'=>$echo,'updated'=>time(),
+            'requestedAt'=>0,'startedAt'=>0,'lastEventAt'=>0,'lastEvent'=>'','transitionAt'=>0];
     }
     public static function result(string $code, string $speech = '', ?array $directive = null): array
     {
@@ -324,6 +325,7 @@ final class IAHMusicQueue
         } else {
             $s['pos']=$pos; $s['token']=$token; $s['offset']=$offset;
             $s['nextToken']=''; $s['nextPos']=-1; $s['status']='sent'; $s['interrupted']=false;
+            $s['requestedAt']=time(); $s['startedAt']=0; $s['transitionAt']=0; unset($s['autoNext']);
         }
         $s['updated']=time();
         return self::result($enqueue ? 'queue_enqueued' : 'nav_play_sent', $enqueue ? '' : 'Ich starte '.$t['title'].'.',
@@ -401,6 +403,7 @@ final class IAHMusicQueue
                 $s['pos']=$s['nextPos']; $s['token']=$token; $s['nextToken']=''; $s['nextPos']=-1;
             }
             $s['status']='playing'; $s['interrupted']=false; $s['offset']=max(0,$offset); $s['updated']=time();
+            $s['startedAt']=time(); $s['transitionAt']=0;
             return self::result('queue_playing');
         }
         if ($next && $type==='AudioPlayer.PlaybackFailed') {
@@ -429,7 +432,7 @@ final class IAHMusicQueue
             return self::play($s,$props,$n,0,true);
         }
         if ($type==='AudioPlayer.PlaybackFinished') {
-            if ($s['nextToken']!=='') { $s['status']='transition'; $s['updated']=time(); return self::result('queue_transition'); }
+            if ($s['nextToken']!=='') { $s['status']='transition'; $s['updated']=time(); $s['transitionAt']=time(); return self::result('queue_transition'); }
             $n=self::next($s);
             if ($n!==null) return self::play($s,$props,$n);
             $s['status']='finished'; $s['offset']=0; $s['updated']=time(); return self::result('queue_finished');
@@ -437,11 +440,42 @@ final class IAHMusicQueue
         return self::result('queue_ignored');
     }
 
+    /** Display only: stale/missed callbacks must not falsely show continuous playback.
+     *  Never change the queue or stop an Echo solely on a timer estimate. */
+    public static function display(array $s,?int $now=null): array
+    {
+        $now=$now??time();$status=(string)($s['status']??'idle');$display=$status;$warning='';
+        $t=self::track($s);$duration=(int)($t['duration']??0);
+        $started=(int)($s['startedAt']??0);$offset=max(0,(int)($s['offset']??0));
+        $last=(int)($s['lastEventAt']??0);
+        $request=(int)($s['requestedAt']??$s['updated']??0);
+        $transition=(int)($s['transitionAt']??$s['updated']??0);
+        if ($status==='sent' && $request>0 && $now-$request>45) {
+            $display='uncertain';$warning='PlaybackStarted fehlt seit über 45 Sekunden.';
+        } elseif ($status==='transition' && $transition>0 && $now-$transition>45) {
+            $display='uncertain';$warning='Bestätigung für automatischen Titelwechsel fehlt.';
+        } elseif ($status==='playing' && $started>0 && $duration>0
+                && $now-$started>max(0,$duration-(int)floor($offset/1000))+120) {
+            $display='uncertain';$warning='Keine Rückmeldung nach erwartetem Titelende.';
+        } elseif ($status==='playing' && $started===0) {
+            $display='uncertain';$warning='Letzter gespeicherter Titel; neue Alexa-Rückmeldung abwarten.';
+        } elseif ($status==='paused' && !empty($s['interrupted'])) {
+            $display='interrupted';$warning='Alexa hat die Musik unterbrochen; Fortsetzung noch nicht bestätigt.';
+        } elseif ($status==='failed') {
+            $warning='Alexa hat die Wiedergabe als fehlgeschlagen gemeldet.';
+        }
+        $estimate=$display==='playing'&&$started>0&&$duration>0
+            ? min($duration*1000,$offset+max(0,$now-$started)*1000):null;
+        return ['displayStatus'=>$display,'warning'=>$warning,'lastEventAt'=>$last,
+            'lastEvent'=>(string)($s['lastEvent']??''),'estimatedOffset'=>$estimate];
+    }
+
     public static function publicState(array $s): array
     {
         return ['status'=>$s['status']??'idle','track'=>self::track($s),'position'=>(int)($s['pos']??0),
             'total'=>count($s['order']??[]),'queue'=>array_values(array_filter(array_map(static fn($i)=>$s['tracks'][$i]??null,$s['order']??[]))),
             'source'=>is_array($s['source']??null)?array_intersect_key($s['source'],['kind'=>true,'id'=>true]):[],
-            'offset'=>(int)($s['offset']??0),'updated'=>(int)($s['updated']??0),'shuffle'=>(bool)($s['shuffle']??false),'loop'=>(bool)($s['loop']??false)];
+            'offset'=>(int)($s['offset']??0),'updated'=>(int)($s['updated']??0),'shuffle'=>(bool)($s['shuffle']??false),'loop'=>(bool)($s['loop']??false)]
+            +self::display($s);
     }
 }

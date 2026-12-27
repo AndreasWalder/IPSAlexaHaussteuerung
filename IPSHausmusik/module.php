@@ -163,9 +163,52 @@ class IPSHausmusik extends IPSModule
             .' | Echo-Zuordnungen: '.(int)($d['mappedEchoes']??0);
     }
 
+    private function systemFields(array $d): array
+    {
+        $h=$d['systemHealth']??[];$inv=$h['inventory']??null;
+        $date=static fn($ts):string=>(int)$ts>0?date('d.m.Y H:i:s',(int)$ts):'–';
+        $status=(int)($h['checkedAt']??0)>0?'Letzte Systemprüfung: '.$date($h['checkedAt']).'. Ergebnisse sind Momentaufnahme.':'Noch keine Systemprüfung durchgeführt.';
+        $counts=[];
+        if (is_array($inv)) {
+            foreach (['artist'=>'Künstler','album'=>'Alben','song'=>'Titel'] as $k=>$label) {
+                $c=$inv['counts'][$k]??[];
+                $counts[]=$label.': '.(!empty($c['complete'])?'':'mind. ').(int)($c['count']??0);
+            }
+            $counts[]='Neue Titel (30 Tage): '.(!empty($inv['newComplete'])?'':'mind. ').(int)($inv['newCount']??0);
+        }
+        $new=[];
+        foreach ($inv['newSongs']??[] as $r) {$r['added']=$date($r['addedAt']??0);$new[]=$r;}
+        $names=[];$devices=[];
+        $labels=['playing'=>'Spielt jetzt','uncertain'=>'Nicht bestätigt','interrupted'=>'Unterbrochen','paused'=>'Pausiert','sent'=>'Start angefordert',
+            'transition'=>'Titelwechsel','failed'=>'Fehler','stopped'=>'Gestoppt','finished'=>'Beendet','ready'=>'Bereit','idle'=>'Keine Hausmusik','pausing'=>'Pause angefordert'];
+        foreach ($d['deviceStatus']??[] as $r) {
+            if (($r['id']??0)>0) $names[(int)$r['id']]=$r['name'];
+            $s=$r['displayStatus']??'idle';
+            $r['statusText']=($r['status']??'')==='unmapped'?'Nicht zugeordnet':($labels[$s]??'Unbekannt');
+            if (($r['available']??null)===false) $r['statusText']='Echo offline · '.$r['statusText'];
+            $r['last']=$date($r['lastEventAt']??0);$devices[]=$r;
+        }
+        $events=[];
+        foreach (array_reverse($d['transitions']??[]) as $r) {
+            $r['atText']=$date($r['at']??0);$r['echoText']=$names[(int)($r['echo']??0)]??'Nicht zugeordnet';$events[]=$r;
+        }
+        return ['MusicSystemStatus'=>['caption'=>$status],'MusicHealthRows'=>['values'=>$h['checks']??[]],
+            'MusicInventoryStatus'=>['caption'=>$counts?implode(' | ',$counts):'Bibliotheksbestand noch nicht erfasst.'],
+            'MusicNewRows'=>['values'=>$new],'MusicDeviceRows'=>['values'=>$devices],'MusicTransitionRows'=>['values'=>$events]];
+    }
+
+    public function RunMusicSystemCheck(): void
+    {
+        try {$r=json_decode(IAH_HausmusikSystemCheck($this->source()),true);}catch(Throwable $ignored){$r=[];}
+        $this->RefreshMusicDiagnostics();
+        if (empty($r['ok'])) $this->UpdateFormField('MusicSystemStatus','caption',$r['message']??'Systemprüfung nicht verfügbar.');
+    }
+
     public function RefreshMusicDiagnostics(): void
     {
         $d=$this->diagnostics();
+        foreach ($this->systemFields($d) as $name=>$fields) foreach ($fields as $key=>$value)
+            $this->UpdateFormField($name,$key,$key==='values'?json_encode($value,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE):$value);
         $this->UpdateFormField('MusicMigrationStatus','caption',$this->migrationText());
         $this->UpdateFormField('MusicDiagStatus','caption',$this->diagText($d));
         $this->UpdateFormField('MusicDiagRows','values',json_encode(array_reverse($d['logs']??[]),JSON_UNESCAPED_UNICODE));
@@ -237,6 +280,7 @@ class IPSHausmusik extends IPSModule
                 'ready'=>'Alexa-Startkachel in PROD vorhanden.', 'conflict'=>'Kachelschlüssel hausmusik ist anders belegt.',
                 default=>'Alexa-Startkachel fehlt in PROD. Über die Schaltfläche in EDIT anlegen.'}],
             'MusicImportButton'=>['enabled'=>$this->source()>0 && IAHMusicSettings::owner($this->source())===0 && !$this->ReadPropertyBoolean('MusicSettingsOwn')]];
+        $values+=$this->systemFields($d);
         $fill=static function(array &$elements) use(&$fill,$values): void {
             foreach ($elements as &$e) {
                 if (isset($values[$e['name']??''])) $e=array_replace($e,$values[$e['name']]);

@@ -71,8 +71,8 @@ final class IAHMusicApl
         $b=['type'=>'TouchWrapper','spacing'=>'6dp','accessibilityLabel'=>$label,
             'onPress'=>['type'=>'SendEvent','arguments'=>$args],
             'item'=>['type'=>'Frame','backgroundColor'=>$color,'borderRadius'=>'8dp',
-                'item'=>['type'=>'Text','text'=>$label,'fontSize'=>'${viewport.width >= 700 ? 20 : 16}',
-                    'color'=>'#FFFFFF','padding'=>'10dp','maxLines'=>1]]];
+                'item'=>['type'=>'Text','text'=>$label,'fontSize'=>'${viewport.width >= 700 ? 20 : 14}',
+                    'color'=>'#FFFFFF','padding'=>'${viewport.height < 400 ? 5 : 8}','maxLines'=>1]]];
         if ($when!=='') $b['when']=$when;
         return $b;
     }
@@ -104,8 +104,8 @@ final class IAHMusicApl
             ? ['iahHausmusik','playFrom',$parentKind,$id,'${data.id}','${data.index}']
             : ['iahHausmusik','play','${data.kind}','${data.id}']);
         $track=$state['track']??[];
-        $status=['idle'=>'Keine Wiedergabe','playing'=>'Wiedergabe bestätigt','sent'=>'Wiedergabe angefordert',
-            'paused'=>'Pausiert','ready'=>'Bereit','pausing'=>'Pause angefordert','transition'=>'Titelwechsel','stopped'=>'Gestoppt','finished'=>'Beendet','failed'=>'Wiedergabefehler'][$state['status']??'idle']??'Status unbekannt';
+        $status=['idle'=>'Keine Wiedergabe','playing'=>'Spielt jetzt','uncertain'=>'Status nicht bestätigt','interrupted'=>'Von Alexa unterbrochen','sent'=>'Wiedergabe angefordert',
+            'paused'=>'Pausiert','ready'=>'Bereit','pausing'=>'Pause angefordert','transition'=>'Titelwechsel','stopped'=>'Gestoppt','finished'=>'Beendet','failed'=>'Wiedergabefehler'][$state['displayStatus']??$state['status']??'idle']??'Status unbekannt';
         $text=['type'=>'Text','text'=>'${data.title}','color'=>'#F4F7FA','fontSize'=>'${viewport.width >= 700 ? 23 : 18}',
             'maxLines'=>1,'fontWeight'=>'bold'];
         $row=['type'=>'Frame','width'=>'100%','backgroundColor'=>'${data.current ? "#245B66" : "#20303D"}','borderRadius'=>'8dp','spacing'=>'5dp',
@@ -147,33 +147,35 @@ final class IAHMusicApl
         }
         if ($offset>0) $nav[]=self::button('Vorherige',['iahHausmusik','browse',$kind,$id,max(0,$offset-self::PAGE_SIZE),$query]);
         if ((count($rows['rows']??[])>self::PAGE_SIZE||!empty($rows['more'])) && $offset<5000) $nav[]=self::button('Weitere',['iahHausmusik','browse',$kind,$id,$offset+self::PAGE_SIZE,$query]);
-        $items=[$header,['type'=>'Container','direction'=>'row','items'=>$buttons],
+        $nowPlaying=['type'=>'Frame','when'=>'${payload.music.track != ""}','backgroundColor'=>'#203D48','borderRadius'=>'8dp',
+            'width'=>'100%','item'=>['type'=>'Container','direction'=>'row','alignItems'=>'center','padding'=>'6dp','items'=>[
+                ['type'=>'Image','when'=>'${payload.music.cover != ""}','source'=>'${payload.music.cover}','width'=>'${viewport.height < 400 ? 40 : 60}','height'=>'${viewport.height < 400 ? 40 : 60}','scale'=>'best-fill'],
+                ['type'=>'Container','grow'=>1,'items'=>[
+                    ['type'=>'Text','text'=>'${payload.music.status}','color'=>'#50DBD0','fontSize'=>'15dp','maxLines'=>1],
+                    ['type'=>'Text','text'=>'${payload.music.track}','color'=>'#F4F7FA','fontSize'=>'${viewport.width >= 700 ? 25 : 19}','fontWeight'=>'bold','maxLines'=>1],
+                    ['type'=>'Text','text'=>'${payload.music.subtitle}','color'=>'#BFD0DB','fontSize'=>'15dp','maxLines'=>1],
+                    ['type'=>'Text','when'=>'${payload.music.warning != ""}','text'=>'${payload.music.warning}','color'=>'#F9CA85','fontSize'=>'14dp','maxLines'=>1]
+                ]],
+                self::button('Aktualisieren',['iahHausmusik','browse',$kind,$id,$offset,$query],'#364B5C')
+            ]]];
+        $items=[$header,$nowPlaying,['type'=>'Container','direction'=>'row','items'=>$buttons],
             ['type'=>'Container','direction'=>'row','items'=>$secondary],
-            ['type'=>'Text','text'=>$heading.($query!==''?' · '.$query:''),'color'=>'#DDE9EF','fontSize'=>'20dp','fontWeight'=>'bold'],
-            // APL 1.4 EditText onSubmit sends the typed value; search remains scoped to the current tab.
+            ['type'=>'Text','text'=>$heading.($query!==''?' · '.$query:''),'color'=>'#DDE9EF','fontSize'=>'18dp','fontWeight'=>'bold'],
             ['type'=>'EditText','when'=>in_array($kind,['artist','album','song','playlist','favorites','recent'],true),
-                'width'=>'100%','height'=>'42dp','hint'=>'Suchen','text'=>$query,'fontSize'=>'18dp','maxLength'=>120,
+                'width'=>'100%','height'=>'${viewport.height < 400 ? 32 : 42}','hint'=>'Suchen','text'=>$query,'fontSize'=>'18dp','maxLength'=>120,
                 'submitKeyType'=>'search','color'=>'#F4F7FA','onSubmit'=>['type'=>'SendEvent',
                     'arguments'=>['iahHausmusik','browse',$kind,'',0,'${event.source.value}']]],
             ['type'=>'Text','when'=>'${payload.music.message != ""}','text'=>'${payload.music.message}','color'=>'#F9CA85','fontSize'=>'18dp'],
             ['type'=>'Sequence','grow'=>1,'shrink'=>1,'width'=>'100%','data'=>'${payload.music.rows}','items'=>[$row]],
-            ['type'=>'Container','when'=>count($nav)>0,'direction'=>'row','items'=>$nav],
-            ['type'=>'Text','text'=>'${payload.music.status}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1],
-            ['type'=>'Container','when'=>'${payload.music.track != ""}','direction'=>'row','alignItems'=>'center','items'=>[
-                ['type'=>'Image','when'=>'${payload.music.cover != ""}','source'=>'${payload.music.cover}','width'=>'52dp','height'=>'52dp','scale'=>'best-fill'],
-                ['type'=>'Container','grow'=>1,'items'=>[
-                    ['type'=>'Text','text'=>'${payload.music.track}','color'=>'#F4F7FA','fontSize'=>'20dp','maxLines'=>1],
-                    ['type'=>'Text','text'=>'${payload.music.subtitle}','color'=>'#A9BED0','fontSize'=>'16dp','maxLines'=>1]
-                ]]
-            ]]];
+            ['type'=>'Container','when'=>count($nav)>0,'direction'=>'row','items'=>$nav]];
         if (!empty($state['track'])) {
             $items[]=['type'=>'Container','direction'=>'row','items'=>$controls];
-            $items[]=['type'=>'Container','direction'=>'row','items'=>$modes];
+            $items[]=['type'=>'Container','when'=>$kind==='queue'?'${true}':'${viewport.height >= 400}','direction'=>'row','items'=>$modes];
         }
         return ['token'=>self::TOKEN,'doc'=>['type'=>'APL','version'=>'1.4','theme'=>'dark','mainTemplate'=>[
             'parameters'=>['payload'],'items'=>[['type'=>'Container','width'=>'100%','height'=>'100%','padding'=>'12dp',
                 'backgroundColor'=>'#13232F','items'=>$items]]]],
             'ds'=>['music'=>['rows'=>$list,'message'=>$error!==''?$error:($list===[]?'Keine Einträge gefunden.':''),
-                'status'=>$status.(!empty($state['total'])?' · Titel '.((int)$state['position']+1).' / '.(int)$state['total']:''),'track'=>IAHMusicCatalogue::clean($track['title']??''),'subtitle'=>IAHMusicCatalogue::clean(implode(' · ',array_filter([$track['artist']??'',$track['album']??'']))),'cover'=>(string)($state['cover']??'')]]];
+                'status'=>$status.(!empty($state['total'])?' · Titel '.((int)$state['position']+1).' / '.(int)$state['total']:''),'track'=>IAHMusicCatalogue::clean($track['title']??''),'subtitle'=>IAHMusicCatalogue::clean(implode(' · ',array_filter([$track['artist']??'',$track['album']??'']))),'cover'=>(string)($state['cover']??''),'warning'=>(string)($state['warning']??'')]]];
     }
 }

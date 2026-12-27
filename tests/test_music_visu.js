@@ -22,7 +22,7 @@ const context={document:{getElementById:id=>ids[id],createElement:n=>new E(n),qu
  console,Math,Date};
 vm.runInNewContext(script,context);
 function next(){const m=requests.shift();assert(m,'expected UI request');let data;
- if(m.op==='snapshot') data={ok:true,devices:[{id:11,name:'Wohnzimmer'},{id:12,name:'Küche'}],defaultEcho:11,enabled:true,libraryEnabled:true,volume:35,waiting:false,state:playing?{status:'playing',track:{id:'s',title:'Eigener Testtitel',artist:'Testkünstler',duration:200},queue:songs,favoriteIds:[...favorites],total:2,position:0}:{status:'idle',queue:[]}};
+ if(m.op==='snapshot') data={ok:true,devices:[{id:11,name:'Wohnzimmer'},{id:12,name:'Küche'}],defaultEcho:12,preferredEcho:11,deviceStatus:[{id:11,name:'Wohnzimmer',available:true,status:'playing',displayStatus:'playing',title:'Eigener Testtitel'},{id:12,name:'Küche',available:true,status:'unmapped'},{id:0,name:'Alexa ohne Echo-Zuordnung 1',available:null,status:'playing',displayStatus:'playing',title:'Anderer Titel'}],enabled:true,libraryEnabled:true,volume:35,waiting:false,state:playing?{status:'playing',track:{id:'s',title:'Eigener Testtitel',artist:'Testkünstler',duration:200},queue:songs,favoriteIds:[...favorites],total:2,position:0}:{status:'idle',queue:[]}};
  else if(m.op==='browse')data={ok:true,rows:m.kind==='artist'?[{id:'a',kind:'artist',title:'Testkünstler'}]:m.kind==='playlist'?[{id:'list',kind:'playlist',title:'Testliste'}]:m.kind==='playlistSongs'||m.kind==='song'?songs:m.kind==='favorites'?songs.filter(s=>favorites.has(s.id)):m.kind==='recent'?songs:[{id:'alb',kind:'album',title:'Testalbum'}],favoriteIds:[...favorites],more:false};
  else if(m.op==='command'){if(m.command==='favorite_on')favorites.add(m.id);if(m.command==='favorite_off')favorites.delete(m.id);playing=true;data={ok:true,message:'Echo-Befehl angenommen.'};}
  else data={ok:true};
@@ -31,6 +31,9 @@ function next(){const m=requests.shift();assert(m,'expected UI request');let dat
 function drain(){let i=0;while(requests.length){if(++i>30)throw Error('message cycle');next();}}
 drain();
 assert.equal(ids.echo.value,'11');
+assert.equal(ids.allEchoes.children.length,3);
+assert.equal(ids.allEchoes.children[2].children[0].children[1].textContent,'Anderer Titel');
+assert.equal(ids.allEchoes.children[2].children.length,1);
 assert.equal(ids.rows.children[0].children[1].children[0].textContent,'Testkünstler');
 ids.rows.children[0].children[2].click();drain();
 assert.equal(ids.heading.textContent,'Testkünstler');assert.equal(ids.playAll.hidden,false);

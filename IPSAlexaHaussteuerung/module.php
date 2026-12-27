@@ -81,6 +81,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->RegisterPropertyBoolean('OwnAudioQueueEnabled', true);
         $this->RegisterAttributeString('HausmusikState', '{}');
         $this->RegisterAttributeString('HausmusikDiagnosticLog', '[]');
+        $this->RegisterAttributeString('HausmusikHealth', '{}');
         $this->RegisterPropertyString('OwnAudioAllowedHost', '');
         $this->RegisterPropertyString('OwnAudioTestAlias', 'test');
         $this->RegisterPropertyString('OwnAudioStreams', '[]');

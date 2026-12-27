@@ -320,6 +320,188 @@
   "actions": [
     {
       "type": "ExpansionPanel",
+      "caption": "Hausmusik – Systemdiagnose",
+      "expanded": true,
+      "items": [
+        {
+          "type": "Button",
+          "caption": "Systemprüfung starten",
+          "onClick": "IAHMUSIC_RunMusicSystemCheck($id);"
+        },
+        {
+          "type": "Label",
+          "name": "MusicSystemStatus",
+          "caption": "Noch keine Prüfung. Die Prüfung liest nur und kann einige Sekunden dauern."
+        },
+        {
+          "type": "List",
+          "name": "MusicHealthRows",
+          "caption": "Sicherheit, Verbindung und Zertifikat",
+          "rowCount": 10,
+          "add": false,
+          "delete": false,
+          "loadValuesFromConfiguration": false,
+          "columns": [
+            {
+              "name": "check",
+              "caption": "Prüfung",
+              "width": "220px",
+              "save": false
+            },
+            {
+              "name": "status",
+              "caption": "Status",
+              "width": "130px",
+              "save": false
+            },
+            {
+              "name": "detail",
+              "caption": "Ergebnis",
+              "width": "auto",
+              "save": false
+            }
+          ],
+          "values": []
+        },
+        {
+          "type": "Label",
+          "name": "MusicInventoryStatus",
+          "caption": "Bibliotheksbestand: noch nicht geprüft."
+        },
+        {
+          "type": "List",
+          "name": "MusicNewRows",
+          "caption": "Neue Titel der letzten 30 Tage (Navidrome-Datum, maximal 30 angezeigt)",
+          "rowCount": 8,
+          "add": false,
+          "delete": false,
+          "loadValuesFromConfiguration": false,
+          "columns": [
+            {
+              "name": "added",
+              "caption": "Erfasst",
+              "width": "150px",
+              "save": false
+            },
+            {
+              "name": "title",
+              "caption": "Titel",
+              "width": "auto",
+              "save": false
+            },
+            {
+              "name": "artist",
+              "caption": "Künstler",
+              "width": "220px",
+              "save": false
+            },
+            {
+              "name": "album",
+              "caption": "Album",
+              "width": "220px",
+              "save": false
+            }
+          ],
+          "values": []
+        },
+        {
+          "type": "List",
+          "name": "MusicDeviceRows",
+          "caption": "Letzter bestätigter Hausmusik-Status pro Echo",
+          "rowCount": 8,
+          "add": false,
+          "delete": false,
+          "loadValuesFromConfiguration": false,
+          "columns": [
+            {
+              "name": "name",
+              "caption": "Echo",
+              "width": "220px",
+              "save": false
+            },
+            {
+              "name": "statusText",
+              "caption": "Wiedergabe",
+              "width": "190px",
+              "save": false
+            },
+            {
+              "name": "title",
+              "caption": "Titel",
+              "width": "auto",
+              "save": false
+            },
+            {
+              "name": "artist",
+              "caption": "Künstler",
+              "width": "160px",
+              "save": false
+            },
+            {
+              "name": "last",
+              "caption": "Letzte Rückmeldung",
+              "width": "160px",
+              "save": false
+            },
+            {
+              "name": "warning",
+              "caption": "Hinweis",
+              "width": "auto",
+              "save": false
+            }
+          ],
+          "values": []
+        },
+        {
+          "type": "List",
+          "name": "MusicTransitionRows",
+          "caption": "Automatische Titelwechsel und Wiedergabefehler (letzte 80 Ereignisse)",
+          "rowCount": 10,
+          "add": false,
+          "delete": false,
+          "loadValuesFromConfiguration": false,
+          "columns": [
+            {
+              "name": "atText",
+              "caption": "Zeit",
+              "width": "160px",
+              "save": false
+            },
+            {
+              "name": "echoText",
+              "caption": "Echo",
+              "width": "120px",
+              "save": false
+            },
+            {
+              "name": "title",
+              "caption": "Titel",
+              "width": "auto",
+              "save": false
+            },
+            {
+              "name": "event",
+              "caption": "Ereignis",
+              "width": "200px",
+              "save": false
+            },
+            {
+              "name": "result",
+              "caption": "Ergebnis",
+              "width": "160px",
+              "save": false
+            }
+          ],
+          "values": []
+        },
+        {
+          "type": "Label",
+          "caption": "Nicht zugeordnete Echos lassen sich nicht sicher benennen. Eine erstmals über die Symcon-Kachel gestartete Wiedergabe stellt die Zuordnung her. Fehlende Rückmeldungen werden als ungeklärt angezeigt."
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
       "caption": "Hausmusik-Diagnose",
       "expanded": true,
       "items": [

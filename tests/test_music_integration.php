@@ -16,7 +16,7 @@ class FakeMusic {
     use IAHMusicTrait;
     const ECHO_REMOTE_DEVICE_MODULE='{496AB8B5-396A-40E4-AF41-32F4C48AC90D}';
     public int $InstanceID=1;
-    public array $attrs=['HausmusikState'=>'{}'];
+    public array $attrs=['HausmusikState'=>'{}','HausmusikDiagnosticLog'=>'[]','HausmusikHealth'=>'{}'];
     public array $launch=[IAHMusicApl::TILE]; public ?array $draft=null;
     public function ReadPropertyBoolean(string $n):bool{return true;}
     public function ReadPropertyString(string $n):string{return ['BaseUrl'=>'https://icons.example.org','LaunchCatalog'=>json_encode($this->launch),'OwnAudioAllowedHost'=>'audio.example.org','OwnAudioNavSigningKey'=>str_repeat('a',64),'OwnAudioTestInvocation'=>'haussteuerung','OwnAudioStreams'=>'[]'][$n]??'dummy';}
@@ -50,6 +50,14 @@ ck($dispatch($other,'AudioPlayer.PlaybackStarted','',$token)['code']==='queue_ev
 ck($dispatch($key,'AudioPlayer.PlaybackStarted','',$token)['code']==='queue_playing','correct device callback');
 $shot=json_decode($m->HausmusikSnapshot(11),true);
 ck($shot['state']['status']==='playing'&&$shot['state']['total']===2,'UI sees confirmed queue');
+ck($shot['state']['displayStatus']==='playing'&&$shot['state']['lastEventAt']>0,'fresh playback event visible');
+ck($shot['preferredEcho']===11&&$shot['deviceStatus'][0]['title']==='A'&&$shot['deviceStatus'][1]['status']==='unmapped','all configured Echo status without guessed mapping');
+$r=$dispatch($key,'AudioPlayer.PlaybackNearlyFinished','',$token);
+$autoToken=$r['directive']['audioItem']['stream']['token'];
+ck($r['code']==='queue_enqueued','automatic next enqueued');
+ck($dispatch($key,'AudioPlayer.PlaybackFailed','',$autoToken)['code']==='queue_next_failed','automatic failure recorded');
+$events=json_decode($m->attrs['HausmusikState'],true)['transitions'];
+ck(end($events)['result']==='queue_next_failed'&&!str_contains(json_encode($events),$autoToken),'transition failure has no token');
 ck(!$ui(12,'next')['ok'],'no control on unmapped device');
 ck($ui(11,'next')['ok'],'next request accepted');
 ck($dispatch($other,'IntentRequest','HausmusikUiIntent')['code']==='queue_wrong_echo','mapped request rejects wrong echo');
@@ -76,6 +84,11 @@ ck(count($sent)===2,'native APL does not send Echo Remote command');
 $aplToken=$r['directive']['audioItem']['stream']['token'];
 ck($dispatch($key,'AudioPlayer.PlaybackStarted','',$aplToken)['code']==='queue_stale','APL callback cannot alter another device');
 ck($dispatch($other,'AudioPlayer.PlaybackStarted','',$aplToken)['code']==='queue_playing','APL callback binds current device');
+$reopen=$apl($other,['GetHaus','hausmusik'],'home-token');
+ck($reopen['apl']['ds']['music']['track']==='A'&&str_contains($reopen['apl']['ds']['music']['status'],'Spielt jetzt'),'reopened APL sees exact current device');
+$otherShot=json_decode($m->HausmusikSnapshot(11),true);
+$unmapped=array_values(array_filter($otherShot['deviceStatus'],static fn($x)=>$x['id']===0));
+ck(count($unmapped)===1&&$unmapped[0]['title']==='A'&&!$unmapped[0]['mapped'],'unmapped sessions visible but not guessed');
 ck($apl($other,['iahHausmusik','play','album','alb'],'other-token')['code']==='apl_invalid','wrong APL token rejected');
 ck($apl($other,['iahHausmusik','play','album','https://bad.example/x'])['code']==='apl_invalid','no injected URL');
 ck($apl($other,['iahHausmusik','control','next'])['directive']['audioItem']['metadata']['title']==='B','current echo controls own queue');
