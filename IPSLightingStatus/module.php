@@ -67,13 +67,12 @@ class IPSLightingStatus extends IPSModule
                             $next[$ref]['ok']=true;$writes++;
                         } else $next[$ref]=$sent;
                         $item['knx']=!empty($next[$ref]['ok'])&&($next[$ref]['value']??null)===$value?'Status gesendet':'Wartet / Wiederholung begrenzt';
-                    } else $item['knx']=$target['ga']===''?'Nur lokal':'KNX deaktiviert';
-                    // Direct local cache update, not an action; the active-event guard ran above.
-                    $old=IAHLightingCatalog::value($target['id']);
-                    if(!IAHLightingCatalog::initialized($old)||($old['value']??null)!==$value) {
-                        SetValueBoolean($target['id'],$value);$local++;
-                    }
-                    $item['result']='OK';
+                    } else $item['knx']=$target['ga']===''?'Nur lokal':'Vorschau – KNX deaktiviert';
+                    // Never write a KNX instance's read-only status variable directly, even after publication.
+                    // Only the owning KNX module updates its cache via the explicit status action.
+                    if(IAHLightingStatusPublisher::updateLocal($target,$value))$local++;
+                    $item['actual']=IAHLightingCatalog::value($target['id']);
+                    $item['result']=$target['ga']!==''&&!$publish?'Vorschau (keine Änderung der KNX-Variable)':'OK';
                 } catch(Throwable $e) {
                     if(!isset($next[$ref])&&isset($last[$ref]))$next[$ref]=$last[$ref];
                     $item['result']=$e->getMessage();
@@ -100,7 +99,7 @@ class IPSLightingStatus extends IPSModule
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false];
         return IAHLightingCatalog::json(['elements'=>[
             ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Keine Schaltadressen, keine adaptive Steuerung.'],
-            ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus aktualisieren (lokal)'],
+            ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus berechnen / lokale Ausgaben aktualisieren'],
             ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Explizit konfigurierte KNX-Status-GA senden (ETS-Zuordnung vorher prüfen)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30]
         ],'actions'=>[
