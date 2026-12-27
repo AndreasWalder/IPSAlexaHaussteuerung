@@ -36,4 +36,29 @@ ensure(!IAHLightingStatusPublisher::shouldSend($target,true,[],90,false),'disabl
 ensure(IAHLightingStatusPublisher::shouldSend($target,true,[],90,true),'initial explicit publication');
 ensure(!IAHLightingStatusPublisher::shouldSend($target,true,['id'=>3,'ga'=>'1/4/32','value'=>true,'at'=>40,'ok'=>true],90,true),'unchanged no repeat');
 ensure(!IAHLightingStatusPublisher::shouldSend($target,true,['id'=>3,'ga'=>'1/4/32','value'=>true,'at'=>80,'ok'=>false],90,true),'failed send throttled');
+$writeCalls=[];
+$values=[3=>false,6=>false];
+$metadata[3]['VariableUpdated']=0;
+$metadata[6]['VariableUpdated']=0;
+function GetValue(int $id): bool {return $GLOBALS['values'][$id];}
+function SetValueBoolean(int $id,bool $value): bool {
+    $GLOBALS['writeCalls'][]=$id;
+    if($id===3||!empty($GLOBALS['rejectWrite'])) {
+        trigger_error('Variable is marked as read-only and cannot be changed',E_USER_WARNING);
+        return false;
+    }
+    $GLOBALS['values'][$id]=$value;
+    $GLOBALS['metadata'][$id]['VariableUpdated']=1;
+    return true;
+}
+ensure(!IAHLightingStatusPublisher::updateLocal($target,true),'KNX preview must not write read-only variable');
+ensure(!IAHLightingStatusPublisher::updateLocal($target,false),'KNX cache never written directly even after send');
+ensure($writeCalls===[],'no SetValue calls for KNX');
+$localTarget=['id'=>6,'ga'=>'','instance'=>0];
+ensure(IAHLightingStatusPublisher::updateLocal($localTarget,true),'local status updated');
+ensure(!IAHLightingStatusPublisher::updateLocal($localTarget,true),'unchanged local status not updated');
+ensure($writeCalls===[6],'only local boolean written');
+$rejectWrite=true;
+reject(fn()=>IAHLightingStatusPublisher::updateLocal($localTarget,false),'read-only local status diagnosed');
+ensure($values[6]===true,'failed write does not update local value');
 echo "Lighting status publisher guard tests passed.\n";

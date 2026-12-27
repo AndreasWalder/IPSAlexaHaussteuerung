@@ -47,6 +47,26 @@ final class IAHLightingStatusPublisher
         return is_bool($state['value']??null)?$state['value']:null;
     }
 
+    /** KNX status variables belong to their module and must never be written with SetValue.
+     * A disabled bus publisher is a read-only preview for these targets.
+     */
+    public static function updateLocal(array $target,bool $value): bool
+    {
+        if(($target['ga']??null)!==''||($target['instance']??null)!==0)return false;
+        $id=(int)$target['id'];
+        $old=IAHLightingCatalog::value($id);
+        if(IAHLightingCatalog::initialized($old)&&($old['value']??null)===$value)return false;
+        // A standalone output may also be read-only or locked on the live system.
+        // Convert the write warning into a visible per-target diagnostic, not a repeating PHP warning.
+        set_error_handler(static function(int $severity,string $message): bool {
+            throw new RuntimeException('Lokale Statusausgabe nicht beschreibbar: '.$message);
+        },E_WARNING|E_USER_WARNING);
+        try {
+            if(!SetValueBoolean($id,$value))throw new RuntimeException('Lokale Statusausgabe konnte nicht geschrieben werden.');
+        } finally {restore_error_handler();}
+        return true;
+    }
+
     public static function shouldSend(array $target,bool $value,array $last,int $now,bool $enabled): bool
     {
         if(!$enabled||$target['ga']==='')return false;
