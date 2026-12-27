@@ -99,6 +99,79 @@ final class IAHLightingCatalog
         return $target;
     }
 
+    public const STATUS_FIELDS=['statusMode'=>'direct','statusSources'=>''];
+
+    /** Source IDs are device-local. A missing/invalid configuration must not silently fall back. */
+    public static function statusSourceIds(array $rule): array
+    {
+        $mode=(string)($rule['statusMode']??'direct');
+        $raw=trim((string)($rule['statusSources']??''));
+        if($mode==='direct') {
+            if($raw!=='') throw new RuntimeException('Statusquellen ohne Statusmodus.');
+            return [];
+        }
+        if(!in_array($mode,['all_on','last_command','brightness'],true)||strlen($raw)>250||!preg_match('/^[1-9][0-9]*(?:\s*,\s*[1-9][0-9]*)*$/D',$raw))
+            throw new RuntimeException('Ungültiger Statusmodus oder Quellenliste.');
+        $ids=array_map('intval',explode(',',$raw));
+        if(in_array(0,$ids,true)||count($ids)!==count(array_unique($ids))||count($ids)>16||($mode==='brightness'&&count($ids)!==1)||($mode==='all_on'&&count($ids)<2))
+            throw new RuntimeException('Unpassende oder doppelte Statusquellen.');
+        return $ids;
+    }
+
+    /** Validate configuration without touching device actions. */
+    public static function validateStatusRule(array $row,array $rule): void
+    {
+        $ids=self::statusSourceIds($rule);
+        if(!$ids) return;
+        if(!empty($rule['hueConsumers'])) throw new RuntimeException('KNX-gespeiste Hue nutzt die eigene Stromversorgungstopologie.');
+        $mode=$rule['statusMode'];
+        $command=(int)($row['ids']['command']??0);
+        if($mode==='last_command'&&!in_array($command,$ids,true))
+            throw new RuntimeException('Der eigene Schaltbefehl muss in der Quellenliste enthalten sein.');
+        if($mode!=='last_command'&&in_array($command,$ids,true))
+            throw new RuntimeException('Schaltbefehl ist keine separate Rückmeldung.');
+        foreach($ids as $id) {
+            if(!IPS_VariableExists($id)) throw new RuntimeException('Statusquelle nicht vorhanden: #'.$id);
+            $type=(int)(IPS_GetVariable($id)['VariableType']??-1);
+            if($mode==='brightness'?!in_array($type,[1,2],true):$type!==0)
+                throw new RuntimeException('Unpassender Variablentyp für Statusquelle #'.$id);
+        }
+    }
+
+    /** Only cached Symcon values: no reads of KNX/Hue hardware and no device writes. */
+    public static function status(array $row, callable $read): array
+    {
+        $rule=$row['rule']??[];
+        $mode=(string)($rule['statusMode']??'direct');
+        $unknown=['available'=>false,'quality'=>'unknown','mode'=>$mode,'reason'=>'Statusquellen nicht vollständig initialisiert'];
+        try {$ids=self::statusSourceIds($rule);} catch(Throwable $e) {return array_replace($unknown,['reason'=>$e->getMessage()]);}
+        if(!$ids) return $read((int)($row['ids']['status']??0));
+        $command=(int)($row['ids']['command']??0);
+        if(($mode==='last_command')!==in_array($command,$ids,true))
+            return array_replace($unknown,['reason'=>'Schaltquelle und Statusmodus passen nicht','sourceIds'=>$ids]);
+        $values=[];
+        foreach($ids as $id) {
+            $v=$read($id);
+            if(!self::initialized($v)||empty($v['updated'])) return $unknown+['sourceIds'=>$ids];
+            $value=$v['value']??null;
+            if($mode==='brightness' ? (!is_int($value)&&!is_float($value)||$value<0||$value>100) : !is_bool($value))
+                return array_replace($unknown,['reason'=>'Statusquellentyp passt nicht','sourceIds'=>$ids]);
+            $values[]=$v;
+        }
+        $times=array_column($values,'updated');
+        $base=['available'=>true,'mode'=>$mode,'sourceIds'=>$ids,'updated'=>min($times)];
+        if($mode==='last_command') {
+            $latest=max($times);$selected=[];
+            foreach($values as $v) if((int)$v['updated']===$latest) $selected[]=$v['value'];
+            if(count(array_unique($selected,SORT_REGULAR))!==1) return array_replace($unknown,['reason'=>'Widersprüchliche gleichzeitige Schaltwerte','sourceIds'=>$ids]);
+            return array_replace($base,['value'=>$selected[0],'updated'=>$latest,'quality'=>'command_estimate','reason'=>'Letzter lokaler Schaltwert; keine Aktorbestätigung']);
+        }
+        if($mode==='brightness') return $base+['value'=>$values[0]['value']>0,'quality'=>'derived_feedback','reason'=>'Aus prozentualer Rückmeldevariable abgeleitet'];
+        $on=count(array_filter(array_column($values,'value'),static fn($v)=>$v===true));
+        return $base+['value'=>$on===count($ids),'quality'=>'derived_feedback','partial'=>$on>0&&$on<count($ids),
+            'onCount'=>$on,'sourceCount'=>count($ids),'reason'=>'Alle Teilrückmeldungen müssen EIN sein'];
+    }
+
     public static function initialized(array $value): bool
     {
         return ($value['available']??false) && (!array_key_exists('updated',$value)||(int)$value['updated']>0);
@@ -161,3 +234,4 @@ final class IAHLightingCatalog
         return json_encode($data,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
     }
 }
+
