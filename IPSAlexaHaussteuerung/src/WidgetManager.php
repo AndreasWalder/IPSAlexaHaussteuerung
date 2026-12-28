@@ -45,6 +45,15 @@ final class IAHWidgetManager
         return $result;
     }
 
+    /** Central HouseMode is authoritative even when unknown; never fall back to a
+     * pilot controller or legacy variable while a central instance exists. */
+    public static function effectiveMode(array $config,array $rules,bool $allow,?array $central,mixed $legacy,string $dayJson,string $nightJson): array
+    {
+        if($central===null)return self::mode($config,$rules,$allow,$legacy,$dayJson,$nightJson);
+        $actual=!empty($central['known'])&&in_array($central['mode']??null,['day','night'],true)?$central['mode']:null;
+        return self::mode($config,$rules,$allow,$actual,'"day"','"night"');
+    }
+
     /** Only a fresh controller snapshot matching this exact PROD catalog is consumed. */
     public static function controllerReport(mixed $raw,int $catalogId,string $hash,int $now): array
     {

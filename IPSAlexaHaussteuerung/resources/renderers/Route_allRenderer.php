@@ -205,6 +205,7 @@ try {
     $route          = (string)($payload['route'] ?? '');
     $S              = (array)($payload['S'] ?? []);
     $V              = (array)($payload['V'] ?? []);
+    $CFG            = is_array($payload['CFG'] ?? null) ? $payload['CFG'] : [];
 
     // ---- Collections robust normalisieren (String->JSON->Array) ----
     $norm = static function($v) {
@@ -266,6 +267,17 @@ try {
         $externalPages = iah_build_external_page_catalog($ROOMS, $pageMappings, $launchCatalog);
     }
 
+    // Compatible with old/customised Action scripts: bare, configured external
+    // routes must reach the same external handler as explicit externalKey.
+    $externalRouteKey = strtolower(trim($route));
+    if ($externalRouteKey !== '' && !in_array($externalRouteKey, array_merge(
+        $knownStaticRoutes, ['main','main_home','einstellungen','test','kacheltest']
+    ), true) && !isset($rendererDomainMap[$externalRouteKey])
+        && is_array($externalPages[$externalRouteKey] ?? null)) {
+        $route = 'external';
+        $payload['externalKey'] = $externalRouteKey;
+    }
+
     $args1v         = $payload['args1v'] ?? null;
     $args2v         = $payload['args2v'] ?? null;
     $args3v         = $payload['args3v'] ?? null;
@@ -288,7 +300,6 @@ try {
     $token          = (string)($payload['token'] ?? '');
     $room_raw       = (string)($payload['room_raw'] ?? '');
     $szene          = (string)($payload['szene'] ?? '');
-    $CFG            = is_array($payload['CFG'] ?? null) ? $payload['CFG'] : [];
     $CFG['diagnosticsInstanceId'] = (int)($V['InstanceID'] ?? 0);
 
     $mkCid = static function(): string { return substr(hash('crc32b', microtime(true) . mt_rand()), 0, 8); };
@@ -1043,8 +1054,9 @@ try {
     }
 
     // Unbekannte Route
-    IPS_LogMessage('Alexa', 'ROUTE_ALL['.$cid.'] unknown route: '.$route);
-    echo json_encode(['ok'=>false,'err'=>'unknown route: '.$route], $JSON);
+    $safeRoute = preg_match('/^[a-z0-9_-]{1,64}$/D', $route) ? $route : 'unknown';
+    IPS_LogMessage('Alexa', 'ROUTE_ALL['.$cid.'] unknown route: '.$safeRoute);
+    echo json_encode(['ok'=>false,'err'=>'unknown route: '.$safeRoute], $JSON);
 } catch (Throwable $e) {
     IPS_LogMessage('Alexa', 'ROUTE_ALL error type='.get_class($e));
     echo json_encode(['ok'=>false,'err'=>'internal renderer error'], $JSON);

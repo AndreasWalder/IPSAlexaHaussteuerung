@@ -63,6 +63,10 @@ $mode=IAHWidgetManager::mode($modeConfig,$modeRules,true,true,'true','false');
 widgetCheck($mode['status']==='day'&&$mode['action0']&&$mode['action1']&&$mode['hash0']!==$mode['hash1'],'both independent mode commands');
 widgetCheck(!IAHWidgetManager::mode($modeConfig,$modeRules,false,true,'true','false')['action1'],'global block applies to mode');
 widgetCheck(!isset(IAHWidgetManager::slots()['WidgetRule_lights_MODE_0']),'mode limited to blinds package');
+widgetCheck(IAHWidgetManager::effectiveMode($modeConfig,$modeRules,true,['known'=>true,'mode'=>'night'],true,'true','false')['status']==='night','central mode wins');
+widgetCheck(IAHWidgetManager::effectiveMode($modeConfig,$modeRules,true,['known'=>false,'mode'=>'unknown'],true,'true','false')['status']==='unknown','unknown central does not fall back');
+widgetCheck(IAHWidgetManager::effectiveMode($modeConfig,$modeRules,true,null,true,'true','false')['status']==='day','legacy read only without central');
+
 $now=time();
 $controller=['schema'=>1,'mode'=>'analysis_only','at'=>$now,'catalogId'=>12,'catalogHash'=>'prod','houseMode'=>'night',
     'items'=>[['floor'=>'EG','ids'=>['positionFeedback'=>201],'position'=>33,'reviewed'=>true,'issues'=>[]],
@@ -118,6 +122,11 @@ function IPS_SemaphoreLeave(string $name): bool { return true; }
 function IPS_LogMessage(string $name,string $message): void {}
 function IPS_VariableExists(int $id): bool { return isset($GLOBALS['widgetValues'][$id]); }
 function GetValue(int $id): mixed { return $GLOBALS['widgetValues'][$id]??null; }
+function IPS_GetInstanceListByModuleID(string $id): array{return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):[];}
+function IPS_GetConfiguration(int $id): string{return json_encode($GLOBALS['widgetCentralConfig']??[]);}
+function IPS_GetObjectIDByIdent(string $ident,int $id){return $id===744&&$ident==='Report'?745:false;}
+function IPS_GetVariable(int $id): array{return ['VariableType'=>0,'VariableUpdated'=>time(),'VariableChanged'=>time()];}
+
 function IPS_RunScriptEx(int $id,array $args): bool {
     $GLOBALS['widgetScriptCalls'][]=[$id,$args];
     return true;
@@ -184,6 +193,18 @@ $ctx=['catalog'=>$catalog,'rules'=>$modeRules];
 widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='day','snapshot reads actual live day value');
 $GLOBALS['widgetValues'][333]=false;
 widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='night','snapshot observes changed actual mode');
+$GLOBALS['widgetValues'][333]=true; // old status is day
+$GLOBALS['widgetCentralInstances']=[744];
+$GLOBALS['widgetCentralConfig']=['Active'=>true,'NightVariableID'=>746,'DayVariableID'=>747];
+$GLOBALS['widgetValues'][746]=true;$GLOBALS['widgetValues'][747]=false;
+$GLOBALS['widgetValues'][745]=json_encode(['known'=>true,'mode'=>'night','ids'=>[746,747],'at'=>time()]);
+widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='night','widget reads exact live central mode');
+$GLOBALS['widgetValues'][745]=json_encode(['known'=>true,'mode'=>'day','ids'=>[746,747],'at'=>time()]);
+widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='unknown','widget rejects inconsistent central report');
+$GLOBALS['widgetValues'][745]=json_encode(['known'=>true,'mode'=>'night','ids'=>[746,747],'at'=>time()-31]);
+widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='unknown','widget rejects stale central report rather than legacy day');
+$GLOBALS['widgetCentralInstances']=[];
+
 $GLOBALS['widgetScriptCalls']=[];
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','refresh'],'mode-refresh'));
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',1,$mode['hash1']],'mode-pending'));

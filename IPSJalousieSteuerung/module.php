@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../libs/JalousieRuntime.php';
+require_once __DIR__.'/../libs/HouseMode.php';
 
 class IPSJalousieSteuerung extends IPSModule
 {
@@ -75,11 +76,24 @@ class IPSJalousieSteuerung extends IPSModule
 
     private function context(): array
     {
-        $dayId=$this->ReadPropertyInteger('DayStatusID');$nightId=$this->ReadPropertyInteger('NightStatusID');
-        $day=IAHJalousieRuntime::read($dayId);$night=IAHJalousieRuntime::read($nightId);
+        // One authority: a present central instance, including an unknown/invalid state,
+        // always wins. The old explicitly selected pair is read-only compatibility
+        // for installations without IPSHouseMode, never a fallback for invalid central data.
+        $central=IAHHouseMode::current();
+        if($central!==null){
+            $mode=!empty($central['known'])&&in_array($central['mode']??null,['day','night'],true)?$central['mode']:'unknown';
+            $dayId=(int)($central['dayId']??0);$nightId=(int)($central['nightId']??0);
+            $day=$central['day']??[];$night=$central['night']??[];
+            $source='central_knx';$reason=(string)($central['reason']??'');$instance=(int)($central['instance']??0);
+        }else{
+            $dayId=$this->ReadPropertyInteger('DayStatusID');$nightId=$this->ReadPropertyInteger('NightStatusID');
+            $day=IAHJalousieRuntime::read($dayId);$night=IAHJalousieRuntime::read($nightId);
+            $mode=$dayId>0&&$nightId>0&&$dayId!==$nightId?IAHJalousieCore::mode($day['value']??null,$night['value']??null):'unknown';
+            $source='legacy_readonly';$reason=$mode==='unknown'?'Keine gültige Tag/Nacht-Rückmeldung':'Explizite Alt-Zuordnung ohne zentrale Instanz';$instance=0;
+        }
         $c=['control'=>$this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('ControlEnabled'),
             'ownership'=>$this->ReadPropertyBoolean('OwnershipConfirmed'),'auto'=>$this->ReadPropertyBoolean('SolarAnalysis'),
-            'mode'=>$dayId>0&&$nightId>0&&$dayId!==$nightId?IAHJalousieCore::mode($day['value']??null,$night['value']??null):'unknown',
+            'mode'=>$mode,'modeSource'=>$source,'modeReason'=>$reason,'modeInstance'=>$instance,
             'dayId'=>$dayId,'nightId'=>$nightId,'day'=>$day,'night'=>$night];
         foreach(['WindID'=>'windId','GustID'=>'gustId','SolarID'=>'solarId','SunAzimuthID'=>'sunAzimuthId','SunElevationID'=>'sunElevationId','WeatherAge'=>'weatherAge','SolarAge'=>'solarAge'] as $prop=>$key)$c[$key]=$this->ReadPropertyInteger($prop);
         foreach(['WindMax'=>'windMax','GustMax'=>'gustMax','SolarOn'=>'solarOn','SolarOff'=>'solarOff','TemperatureOn'=>'temperatureOn','SunAngle'=>'sunAngle','MinElevation'=>'minElevation'] as $prop=>$key)$c[$key]=$this->ReadPropertyFloat($prop);
@@ -286,7 +300,7 @@ class IPSJalousieSteuerung extends IPSModule
             }
             $report['counts']['review']=count($report['findings']);
             $report+=['schema'=>1,'mode'=>$c['control']?'manual':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,
-                'deviceActions'=>(int)$this->GetBuffer('DeviceActions'),'houseMode'=>$c['mode'],'houseModeInputs'=>['dayId'=>$c['dayId'],'nightId'=>$c['nightId'],'day'=>$c['day'],'night'=>$c['night']],
+                'deviceActions'=>(int)$this->GetBuffer('DeviceActions'),'houseMode'=>$c['mode'],'houseModeInputs'=>['source'=>$c['modeSource'],'reason'=>$c['modeReason'],'instance'=>$c['modeInstance'],'known'=>$c['mode']!=='unknown','dayId'=>$c['dayId'],'nightId'=>$c['nightId'],'day'=>$c['day'],'night'=>$c['night']],
                 'pending'=>count(json_decode($this->GetBuffer('Queue'),true)?:[]),'recentCommands'=>json_decode($this->GetBuffer('Results'),true)?:[],
                 'solarMode'=>'proposal_only','imported'=>count($rows),'legacyShadeCount'=>$discovery['legacyShadeCount']];
             $this->SetValue('HouseMode',match($c['mode']){'day'=>'Tag','night'=>'Nacht',default=>'Unbekannt / widersprüchlich'});
@@ -327,9 +341,10 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'SelectVariable','name'=>'LegacyShadeVariableID','caption'=>'Alte Beschattungsvariable (optional)'],
             ['type'=>'ExpansionPanel','caption'=>'Hausmodus – zentrale Instanz (nur lesen)','items'=>[
-                ['type'=>'SelectVariable','name'=>'DayStatusID','caption'=>'Tag=1 / Nacht=0'],
-                ['type'=>'SelectVariable','name'=>'NightStatusID','caption'=>'Nacht=1 / Tag=0'],
-                ['type'=>'Label','caption'=>'Beide Rückmeldungen müssen gegensätzlich sein. Keine Nacht- oder Tag-Aktion aus diesem Modul.']]],
+                ['type'=>'Label','caption'=>'IPSHouseMode wird automatisch verwendet. Bei unbekannter, deaktivierter oder mehrfach vorhandener zentraler Instanz bleibt der Hausmodus unbekannt. Keine eigene Tag/Nacht-Schaltung.'],
+                ['type'=>'Label','caption'=>'Letzte Diagnose: '.($report['houseMode']??'unknown').' – '.($report['houseModeInputs']['reason']??'Noch nicht beobachtet')],
+                ['type'=>'SelectVariable','name'=>'DayStatusID','caption'=>'Nur ohne IPSHouseMode: Tag=1 / Nacht=0'],
+                ['type'=>'SelectVariable','name'=>'NightStatusID','caption'=>'Nur ohne IPSHouseMode: Nacht=1 / Tag=0']]],
             ['type'=>'ExpansionPanel','caption'=>'Wind / Sonnenschutz – Grenzwerte selbst festlegen','items'=>array_merge(
                 array_map(static fn($n,$c)=>['type'=>'SelectVariable','name'=>$n,'caption'=>$c],['WindID','GustID','SolarID','SunAzimuthID','SunElevationID'],['Wind (km/h)','Böen (km/h)','Sonneneinstrahlung','Sonnenazimut (°)','Sonnenhöhe (°)']),
                 array_map(static fn($n,$c)=>['type'=>'NumberSpinner','name'=>$n,'caption'=>$c,'digits'=>1],['WindMax','GustMax','SolarOn','SolarOff','TemperatureOn','SunAngle','MinElevation'],['Windgrenze','Böengrenze','Sonne EIN (Einheit der Quelle)','Sonne AUS','Raumtemperatur EIN °C','Fassadenwinkel ±°','Min. Sonnenhöhe °']),

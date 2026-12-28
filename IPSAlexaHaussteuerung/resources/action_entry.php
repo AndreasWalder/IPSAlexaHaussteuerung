@@ -4981,6 +4981,20 @@ function Execute($request = null)
 
         // IAH_APL_TILE_ROUTE_V7_END
 
+        // IAH_EXTERNAL_ROUTE_V1_BEGIN
+        // APL tiles and voice priority can set a bare external page key after
+        // the earlier legacy selection. Resolve it only after all overrides.
+        $iahRouteKey = strtolower(trim((string)($__route ?? '')));
+        if ($iahRouteKey !== '' && !in_array($iahRouteKey, [
+            'main','main_home','main_launch','heizung','jalousie','licht','lueftung',
+            'geraete','bewaesserung','bundesliga','settings','einstellungen','test','kacheltest','external'
+        ], true) && !isset($rendererDomainMap[$iahRouteKey])
+            && is_array($externalPages[$iahRouteKey] ?? null)) {
+            $selected = $iahRouteKey;
+            $__route = 'external';
+        }
+        // IAH_EXTERNAL_ROUTE_V1_END
+
         // --------- Lazy rooms nur wenn benötigt ---------
         $needsRooms = in_array($__route ?? '', ['main_launch','heizung','jalousie','licht','lueftung','geraete','bewaesserung'], true)
             || (is_string($__route ?? null) && isset($rendererDomainMap[$__route]));
@@ -5071,14 +5085,48 @@ function Execute($request = null)
                 'externalPages'   => $externalPages,
             ];
 
-            $res = json_decode(IPS_RunScriptWaitEx($S['ROUTE_ALL'], ['payload'=>json_encode($payload, $JSON)]), true);
-
+            // IAH_EXTERNAL_RENDER_RESULT_V1_BEGIN
+            $iahRenderFailure = '';
+            $res = null;
+            try {
+                $iahRenderOutput = IPS_RunScriptWaitEx($S['ROUTE_ALL'], ['payload'=>json_encode($payload, $JSON)]);
+                if (!is_string($iahRenderOutput) || trim($iahRenderOutput) === '') {
+                    $iahRenderFailure = 'empty_or_nonstring_result';
+                } else {
+                    $res = json_decode($iahRenderOutput, true);
+                    if (!is_array($res)) $iahRenderFailure = 'invalid_json_result';
+                }
+            } catch (Throwable $e) {
+                $iahRenderFailure = 'renderer_script_exception';
+            }
             if (!is_array($res) || empty($res['ok'])) {
+                // Log only a controlled reason, never raw renderer output, URLs or credentials.
+                if ($iahRenderFailure === '') {
+                    $iahRenderError = is_string($res['err'] ?? null) ? $res['err'] : '';
+                    $iahRenderFailure = match ($iahRenderError) {
+                        'missing external config' => 'missing_external_config',
+                        'missing page mapping' => 'missing_page_mapping',
+                        'invalid payload' => 'invalid_payload',
+                        'render_main failed' => 'render_main_failed',
+                        'internal renderer error' => 'internal_renderer_error',
+                        default => str_starts_with($iahRenderError, 'unknown route: ')
+                            ? 'unknown_route' : 'renderer_not_ok'
+                    };
+                }
+                $iahSafeRoute = static fn(string $key): string =>
+                    preg_match('/^[a-z0-9_-]{1,64}$/D', $key) ? $key : 'unknown';
+                $iahExternalKey = $__route === 'external' ? (string)($selected ?? '') : '';
+                IPS_LogMessage('Alexa', 'Render.error '.json_encode([
+                    'route'=>$iahSafeRoute((string)$__route),
+                    'externalKey'=>$iahExternalKey === '' ? '' : $iahSafeRoute($iahExternalKey),
+                    'reason'=>$iahRenderFailure
+                ], $JSON));
                 // IAH_LAST_ALEXA_RENDER_ERROR_BEGIN
                 if (isset($iahLastOutcome)) $iahLastOutcome((string)$__route, 'Fehler beim Rendern.', 'Fehler');
                 // IAH_LAST_ALEXA_RENDER_ERROR_END
                 return TellResponse::CreatePlainText('Fehler beim Rendern.');
             }
+            // IAH_EXTERNAL_RENDER_RESULT_V1_END
             // Nur ERFOLGREICHE Bildschirm-Navigation als aktuellen Gerätekontext speichern.
             $iahVoiceRouter([
                 'op'=>'complete','deviceId'=>$iahVoiceDeviceId,'route'=>(string)$__route,

@@ -55,7 +55,7 @@ $vals=[101=>0,102=>0,201=>0,202=>false,203=>0,204=>0,701=>3.0,702=>4.0,703=>fals
 $updated=array_fill_keys(array_keys($vals),$now-1);
 function IPS_VariableProfileExists($n){return true;}
 function IPS_GetKernelStartTime(){return $GLOBALS['boot'];}
-function IPS_GetInstanceListByModuleID($id){return $id===IAHJalousieCore::MODULE?[800]:[];}
+function IPS_GetInstanceListByModuleID($id){return $id===IAHJalousieCore::MODULE?[800]:($id===IAHHouseMode::MODULE?($GLOBALS['centralInstances']??[]):[]);}
 function IPS_ScriptExists($id){return in_array($id,[500,501,502],true);}
 function IPS_GetScriptContent($id){return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],502=>$GLOBALS['shade']};}
 function IPS_VariableExists($id){return array_key_exists($id,$GLOBALS['vals']);}
@@ -64,9 +64,10 @@ function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(
 function IPS_GetParent($id){return $id<1000?$id+1000:0;}
 function IPS_InstanceExists($id){return $id>=1000;}
 function IPS_GetInstance($id){return ['ModuleInfo'=>['ModuleID'=>$id===1202?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
-function IPS_GetConfiguration($id){return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
+function IPS_GetConfiguration($id){if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
 function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
 function GetValue($id){return $GLOBALS['vals'][$id];}
+function IPS_GetObjectIDByIdent($ident,$id){return $id===900&&$ident==='Report'?910:false;}
 function IPS_SetProperty($id,$key,$value){$GLOBALS['module']->props[$key]=$value;}
 function IPS_GetProperty($id,$key){return $GLOBALS['module']->props[$key];}
 function IPS_ApplyChanges($id){$GLOBALS['module']->ApplyChanges();}
@@ -114,5 +115,25 @@ $module->props['ControlEnabled']=false;$module->ApplyChanges();$module->Tick();
 runtimeCheck(count($calls)===1&&json_decode($module->GetReport(),true)['mode']==='analysis_only','new analysis stays passive');
 $vals[706]=true;$module->Tick();
 runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','conflicting external mode');
+// Simulate actual Build 47 central instance, with intentionally contradictory old pair.
+$vals[706]=false; // legacy is day
+$centralInstances=[900];$centralCfg=['Active'=>true,'NightVariableID'=>708,'DayVariableID'=>707];
+$vals[707]=false;$vals[708]=true;$updated[707]=$updated[708]=time();
+$vals[910]=json_encode(['mode'=>'night','known'=>true,'ids'=>[708,707],'at'=>time()]);
+$module->Tick();$centralReport=json_decode($module->GetReport(),true);
+runtimeCheck($centralReport['houseMode']==='night'&&$centralReport['houseModeInputs']['source']==='central_knx'&&$centralReport['houseModeInputs']['instance']===900,'central night overrides old day');
+$vals[910]=json_encode(['mode'=>'day','known'=>true,'ids'=>[708,707],'at'=>time()]);
+$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','central report conflict never falls back to legacy');
+$vals[910]=json_encode(['mode'=>'night','known'=>true,'ids'=>[708,707],'at'=>time()-31]);
+$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','stale central report blocks mode');
+$centralCfg['Active']=false;$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','disabled central instance blocks legacy fallback');
+$centralCfg['Active']=true;$centralInstances=[900,901];$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','two central instances unknown');
+$centralInstances=[];$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='day','explicit readonly legacy pair only without central module');
+runtimeCheck(count($calls)===1,'all central mode observation is free of writes');
 runtimeCheck(is_array(json_decode($module->GetConfigurationForm(),true)),'form JSON');
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";

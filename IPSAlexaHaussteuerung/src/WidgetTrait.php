@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WidgetManager.php';
 require_once __DIR__.'/WidgetDataStore.php';
+require_once __DIR__.'/../../libs/HouseMode.php';
 
 trait IAHWidgetTrait
 {
@@ -84,11 +85,12 @@ trait IAHWidgetTrait
             }
             if($kind==='blinds') {
                 $panel[]=['type'=>'SelectInstance','name'=>'WidgetBlindControllerID','caption'=>'IPSJalousieSteuerung (0 = bisherige Katalog-Rückmeldung)'];
-                $panel[]=['type'=>'Label','caption'=>'Bei ausgewählter Jalousiesteuerung werden deren separate KNX-Positionsrückmeldungen und zentraler Hausmodus gelesen. Ist der Bericht nicht aktuell, wird kein alter Ersatzwert angezeigt. Aktionen bleiben bestätigte PROD-Regeln.'];
-                $modeItems[]=['type'=>'SelectVariable','name'=>'WidgetModeStatusId','caption'=>'Tatsächlicher Tag-/Nacht-Status (vorhandene Variable)'];
+                $panel[]=['type'=>'Label','caption'=>'Bei ausgewählter Jalousiesteuerung werden deren separate KNX-Positionsrückmeldungen gelesen. Ist der Bericht nicht aktuell, wird keine alte Ersatzposition angezeigt. Hausmodus kommt direkt von IPSHouseMode. Aktionen bleiben bestätigte PROD-Regeln.'];
+                $modeItems[]=['type'=>'Label','caption'=>'Die zentrale IPSHouseMode-Instanz liefert den Status automatisch, auch wenn sie unbekannt meldet. Für die Tag-/Nacht-Tasten bestätigte PROD-Regeln wählen, die die zentrale Instanz anfordern. Die folgenden Alt-Werte gelten nur ohne IPSHouseMode.'];
+                $modeItems[]=['type'=>'SelectVariable','name'=>'WidgetModeStatusId','caption'=>'Nur ohne IPSHouseMode: tatsächlicher Tag-/Nacht-Status'];
                 $modeItems[]=['type'=>'Label','caption'=>'Werte passend zur Variable angeben: true/false (Boolean), 1/0 (Integer) oder „Tag“/„Nacht“ als JSON-Strings mit Anführungszeichen. Nicht aus der Uhrzeit oder dem letzten Befehl ableiten.'];
-                $modeItems[]=['type'=>'ValidationTextBox','name'=>'WidgetModeDayValue','caption'=>'Statuswert Tag (JSON)'];
-                $modeItems[]=['type'=>'ValidationTextBox','name'=>'WidgetModeNightValue','caption'=>'Statuswert Nacht (JSON)'];
+                $modeItems[]=['type'=>'ValidationTextBox','name'=>'WidgetModeDayValue','caption'=>'Alt-Zuordnung: Statuswert Tag (JSON)'];
+                $modeItems[]=['type'=>'ValidationTextBox','name'=>'WidgetModeNightValue','caption'=>'Alt-Zuordnung: Statuswert Nacht (JSON)'];
                 $panel[]=['type'=>'ExpansionPanel','caption'=>'Hausmodus – bestehende Sprachbefehle Tag / Nacht','expanded'=>false,'items'=>$modeItems];
             }
             $items[]=['type'=>'ExpansionPanel','caption'=>$label,'items'=>$panel,'expanded'=>false];
@@ -151,8 +153,19 @@ trait IAHWidgetTrait
         $controller=$this->ReadPropertyInteger('WidgetBlindControllerID')>0;
         $ids=array_merge(array_keys($statusIds['lights']??[]),$controller?[]:array_keys($statusIds['blinds']??[]));
         if($this->widgetEnabled('blinds')) {
-            $modeId=$controller?$this->widgetBlindReportId():$this->ReadPropertyInteger('WidgetModeStatusId');
-            if($modeId>0)$ids[]=$modeId;
+            if($controller&&($reportId=$this->widgetBlindReportId())>0)$ids[]=$reportId;
+            $central=IAHHouseMode::current();
+            if($central!==null){
+                foreach(['dayId','nightId'] as $role)if((int)($central[$role]??0)>0)$ids[]=(int)$central[$role];
+                // The raw pair can change before the central stability check has completed.
+                // Observe the two central output variables in addition to the pair.
+                if((int)($central['instance']??0)>0){
+                    foreach(['Mode','Known'] as $ident){
+                        $id=@IPS_GetObjectIDByIdent($ident,(int)$central['instance']);
+                        if($id)$ids[]=(int)$id;
+                    }
+                }
+            }elseif(!$controller&&($modeId=$this->ReadPropertyInteger('WidgetModeStatusId'))>0)$ids[]=$modeId;
         }
         $ids=array_values(array_unique($ids));
         $ids=array_values(array_filter($ids,static fn($id)=>IPS_VariableExists((int)$id)));
@@ -223,13 +236,14 @@ trait IAHWidgetTrait
         $data=$base+['rows'=>IAHWidgetManager::rows($kind,$ids,$config,$rules,$commandsAllowed,$read),
             'status'=>is_array($ctx['catalog']??null)?'':'RoomsCatalog PROD nicht lesbar'];
         if($kind==='blinds') {
+            $central=IAHHouseMode::current();
             if($this->ReadPropertyInteger('WidgetBlindControllerID')>0){
                 $report=IAHWidgetManager::controllerReport($read($this->widgetBlindReportId()),(int)($ctx['catalogId']??0),(string)($ctx['catalogHash']??''),time());
                 foreach($data['rows'] as &$row)$row['status']=IAHWidgetManager::controllerSummary($report,$row['id']);
                 unset($row);
-                $data['mode']=IAHWidgetManager::mode($config,$rules,$commandsAllowed,$report['houseMode']??null,'"day"','"night"');
+                $data['mode']=IAHWidgetManager::effectiveMode($config,$rules,$commandsAllowed,$central,$report['houseMode']??null,'"day"','"night"');
             }else{
-                $data['mode']=IAHWidgetManager::mode($config,$rules,$commandsAllowed,$read($this->ReadPropertyInteger('WidgetModeStatusId')),
+                $data['mode']=IAHWidgetManager::effectiveMode($config,$rules,$commandsAllowed,$central,$central===null?$read($this->ReadPropertyInteger('WidgetModeStatusId')):null,
                     $this->ReadPropertyString('WidgetModeDayValue'),$this->ReadPropertyString('WidgetModeNightValue'));
             }
         }

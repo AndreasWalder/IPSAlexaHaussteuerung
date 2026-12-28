@@ -1,15 +1,19 @@
 name: Alexa widget pilot
 on:
   push:
-    branches: [main, 'codex/alexa-widgets-build46']
+    branches: [main, 'codex/alexa-widgets-build46', 'codex/jalousiesteuerung-pilot']
     paths:
       - 'IPSAlexaHaussteuerung/**'
+      - 'libs/HouseMode.php'
+      - 'IPSHouseMode/**'
       - 'integrations/alexa-widgets/**'
       - 'tests/test_alexa_widgets.php'
       - '.github/workflows/alexa-widgets.yml'
   pull_request:
     paths:
       - 'IPSAlexaHaussteuerung/**'
+      - 'libs/HouseMode.php'
+      - 'IPSHouseMode/**'
       - 'integrations/alexa-widgets/**'
       - 'tests/test_alexa_widgets.php'
       - '.github/workflows/alexa-widgets.yml'

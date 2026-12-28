@@ -9,7 +9,7 @@ Eigenständige IP-Symcon-Instanz in der Bibliothek IPSAlexaHaussteuerung, Präfi
 3. „Vorhandene Jalousien importieren (lesend)“ betätigen. Der Import liest die statischen initialen Zuordnungen alter Aktionsskripte, ohne sie auszuführen. Er ergänzt neue Zuordnungen, überschreibt bestehende nicht; maximal fünf Mappingsicherungen.
 4. Bei Bedarf alte Beschattungsvariable auswählen. Wird sie nicht automatisch eindeutig erkannt, erfolgt kein Übernehmen der historischen Szene. Die historische Gruppe wird aus den expliziten 888/0-Aufrufen ermittelt und nicht auf das ganze Haus vergrößert. Die Schließszene nutzt dieselbe importierte Mitgliedschaft; bei abweichenden realen Gruppen zuerst prüfen.
 5. Im Formular Position Ist/Soll, Lamelle Ist/Soll, Schritt/Stop, Etage, Sollwerte und Tür-/Sperrrückmeldungen prüfen. Prozentwerte stammen aus alten Skripten; -1 bedeutet unbekannt, nicht 0 %. Reguläre Beschattung lässt Geräte ohne explizites Preset unberührt. Es werden nur separate direkte geprüfte KNX-Gruppen geschrieben, keine Legacy-Aktionsskripte.
-6. Zwei komplementäre Rückmeldungen der zentralen Tag/Nacht-Instanz auswählen. Tag=1/Nacht=0 plus Nacht=1/Tag=0. Gleich/fehlend ergibt unbekannt. Das Modul ändert diese Werte niemals.
+6. Die zentrale **IPSHouseMode** aus Build 47 wird ohne zusätzliche Zuordnung automatisch erkannt. Es gilt ihre bestätigte, stabile und aktuelle Rückmeldung. Widerspruch, Deaktivierung, mehrere Instanzen und veralteter Bericht ergeben unbekannt; kein Rückfall auf Alt-Werte. Nur wenn überhaupt keine IPSHouseMode-Instanz existiert, kann die bisherige explizite Rückmeldepaar-Zuordnung lesend eingesetzt werden. Das Modul ändert Tag/Nacht niemals.
 
 ## Hausdiagnose (passiv)
 

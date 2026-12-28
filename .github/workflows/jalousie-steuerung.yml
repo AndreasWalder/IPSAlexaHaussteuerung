@@ -5,6 +5,8 @@ on:
       - 'IPSJalousieSteuerung/**'
       - 'IPSHomeDiagnostics/**'
       - 'libs/Jalousie*.php'
+      - 'libs/HouseMode.php'
+      - 'IPSHouseMode/**'
       - 'libs/UnifiedHouseDiagnostics.php'
       - 'tests/test_jalousie_*.php'
       - '.github/workflows/jalousie-steuerung.yml'
@@ -13,6 +15,8 @@ on:
       - 'IPSJalousieSteuerung/**'
       - 'IPSHomeDiagnostics/**'
       - 'libs/Jalousie*.php'
+      - 'libs/HouseMode.php'
+      - 'IPSHouseMode/**'
       - 'libs/UnifiedHouseDiagnostics.php'
       - 'tests/test_jalousie_*.php'
       - '.github/workflows/jalousie-steuerung.yml'
@@ -21,6 +25,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
       - run: |
           php -v
           php -l IPSJalousieSteuerung/module.php

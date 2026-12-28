@@ -1469,6 +1469,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->patchActionScriptLastAlexaInteraction((int)$id);
         $this->patchActionScriptLaunchLiveConfig((int)$id);
         $this->patchActionScriptAplTileRoute((int)$id);
+        $this->patchActionScriptExternalRoute((int)$id);
         $this->patchActionScriptAiStatusPage((int)$id);
         $this->patchActionScriptCooking((int)$id);
         $this->patchActionScriptOwnAudio((int)$id);
@@ -1688,6 +1689,72 @@ class IPSAlexaHaussteuerung extends IPSModule
      * script. The V7 tile router passes status/icon metadata to this closure;
      * replacing the entire script would destroy local customisations.
      */
+    /**
+     * Resolve late external-route overrides and log safe render failure causes.
+     * Upgrade only verified anchors in the locally customised Action script.
+     */
+    private function patchActionScriptExternalRoute(int $scriptId): void
+    {
+        $current = $this->getScriptContent($scriptId);
+        $template = @file_get_contents(__DIR__ . '/resources/action_entry.php');
+        if (!is_string($current) || $current === '' || !is_string($template)) return;
+        $next = $current;
+        try {
+            $extract = static function(string $source, string $marker, string $indent): string {
+                $begin = $indent . '// ' . $marker . '_BEGIN';
+                $end = $indent . '// ' . $marker . '_END';
+                if (substr_count($source, $begin) !== 1 || substr_count($source, $end) !== 1)
+                    throw new RuntimeException('Marker nicht eindeutig: ' . $marker);
+                $from = strpos($source, $begin);
+                $to = strpos($source, $end, $from + strlen($begin));
+                if ($to === false) throw new RuntimeException('Marker-Reihenfolge ungültig.');
+                return substr($source, $from, $to + strlen($end) - $from);
+            };
+            $routeMarker = 'IAH_EXTERNAL_ROUTE_V1';
+            $resultMarker = 'IAH_EXTERNAL_RENDER_RESULT_V1';
+            $routeBlock = $extract($template, $routeMarker, '        ');
+            $resultBlock = $extract($template, $resultMarker, '            ');
+            if (str_contains($next, $routeMarker)) {
+                $extract($next, $routeMarker, '        ');
+            } else {
+                $anchor = '        // --------- Lazy rooms nur wenn benötigt ---------';
+                if (substr_count($next, $anchor) !== 1)
+                    throw new RuntimeException('Routenanker nicht eindeutig.');
+                $next = str_replace($anchor, $routeBlock . "\n\n" . $anchor, $next);
+            }
+            if (str_contains($next, $resultMarker)) {
+                $extract($next, $resultMarker, '            ');
+            } else {
+                $legacy = <<<'PHP'
+            $res = json_decode(IPS_RunScriptWaitEx($S['ROUTE_ALL'], ['payload'=>json_encode($payload, $JSON)]), true);
+
+            if (!is_array($res) || empty($res['ok'])) {
+                // IAH_LAST_ALEXA_RENDER_ERROR_BEGIN
+                if (isset($iahLastOutcome)) $iahLastOutcome((string)$__route, 'Fehler beim Rendern.', 'Fehler');
+                // IAH_LAST_ALEXA_RENDER_ERROR_END
+                return TellResponse::CreatePlainText('Fehler beim Rendern.');
+            }
+PHP;
+                $pattern = '~' . str_replace("\n", '\\r?\\n', preg_quote($legacy, '~')) . '~';
+                if (preg_match_all($pattern, $next) !== 1)
+                    throw new RuntimeException('Render-Ergebnis-Block nicht eindeutig.');
+                $next = preg_replace_callback($pattern, static fn(): string => $resultBlock, $next, 1);
+            }
+            if ($next === $current) return;
+            token_get_all($next, TOKEN_PARSE);
+            $backupId = $this->createNavigationCatalogBackup($scriptId, 'ExternalRouteV1', $current);
+            IPS_SetScriptContent($scriptId, $next);
+            if ($this->getScriptContent($scriptId) !== $next) {
+                IPS_SetScriptContent($scriptId, $current);
+                throw new RuntimeException('Action-Update nicht verifiziert, Backup #' . $backupId);
+            }
+            IPS_LogMessage('Alexa', 'ExternalRoute.migration installiert, Backup #' . $backupId);
+        } catch (Throwable $e) {
+            IPS_LogMessage('Alexa', 'ExternalRoute.migration error: ' . get_class($e)
+                . '; individuelles Action-Skript prüfen.');
+        }
+    }
+
     private function patchActionScriptAiStatusPage(int $scriptId): void
     {
         $current = $this->getScriptContent($scriptId);
