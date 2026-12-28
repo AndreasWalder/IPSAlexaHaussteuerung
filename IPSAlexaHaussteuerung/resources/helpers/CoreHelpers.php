@@ -166,6 +166,8 @@ $domainFromAplArgs = static function(array $APL, callable $lc): ?string {
     foreach ([$APL['a1'] ?? null, $APL['a2'] ?? null, $APL['a3'] ?? null] as $as) {
         if (!is_string($as) || $as === '') continue;
         $lower = $lc($as);
+        // RoomsCatalog IDs sent by the light switches and dimmers.
+        if (preg_match('/^(?:light|dim)\..+/u', $lower)) return 'licht';
         if (preg_match('/^(jalousie|licht|lueftung|heizung|temperatur|geraete|bewaesserung)\./u', $lower, $m)) {
             return ($m[1] === 'temperatur' || $m[1] === 'heizung') ? 'heizung' : $m[1];
         }
@@ -240,6 +242,8 @@ $findTabId = static function(string $spoken, array $cache, callable $token_norm)
     $spoken = trim($spoken);
     if ($spoken === '') return null;
     $norm = $token_norm($spoken);
+    // Standalone power verbs must never select a tab by substring (an → Gefrierschrank).
+    if (in_array($norm, ['', 'an', 'aus', 'ein', 'on', 'off', 'einschalten', 'ausschalten'], true)) return null;
     foreach ($cache as $t) {
         $titleN = $token_norm($t['title'] ?? '');
         if ($titleN === $norm || ($titleN!=='' && (str_contains($titleN,$norm)||str_contains($norm,$titleN)))) return (string)$t['id'];

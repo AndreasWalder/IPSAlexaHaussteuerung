@@ -2,6 +2,17 @@
 declare(strict_types=1);
 // RenderLicht declares functions; each scenario runs in an isolated PHP process.
 if(!isset($argv[1])) {
+    $core = require __DIR__.'/../IPSAlexaHaussteuerung/resources/helpers/CoreHelpers.php';
+    $lc = static fn(string $v): string => strtolower(trim($v));
+    $tabs = [['id'=>7,'title'=>'Gefrierschrank','syn'=>[]]];
+    foreach (['an','aus','ein','on','off'] as $verb) {
+        checkRender($core['domainFromAplArgs'](['a1'=>$verb,'a2'=>'light.eg_kueche_licht_geraete'],$lc)==='licht','Light control before device fallback');
+        checkRender($core['findTabId']($verb,$tabs,$lc)===null,'Power verb cannot select a device tab');
+    }
+    checkRender($core['findTabId']('Gefrierschrank',$tabs,$lc)==='7','Explicit device tab still works');
+    checkRender($core['domainFromAplArgs'](['a1'=>'geraete.tab','a2'=>'7'],$lc)==='geraete','Device navigation preserved');
+    checkRender($core['domainFromAplArgs'](['a1'=>30,'a2'=>'dim.theke'],$lc)==='licht','Dimmer entity');
+    echo "APL light routing OK\n";
     foreach(['off','starting','offline','ready','zero','unknown_target','display','dim_disabled',
         'cached','feedback','feedback_one','feedback_wrong_action','feedback_unchanged','startup_config',
         'unknown_online','wrong_action','invalid_startup','dispatch_failure','args1_dim','dim70','dim100','pending','switch','switch_disabled','tab_brightness','tab_stale_slider','voice_only'] as $case) {
