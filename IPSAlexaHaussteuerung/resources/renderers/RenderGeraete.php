@@ -378,11 +378,14 @@ if ($action === '' && $varId > 0 && $voice_action !== '' && $rawText === '' && $
 
 /* v9: aktiven Tab bestimmen */
 $activeIdFromSpokenTab = false;
+$activeIdFromAction = false;
 if ($action === 'tab' && $tabIdArg !== '') {
     $activeId = ctype_digit($tabIdArg) ? $tabIdArg : (gr_match_tab_by_name_or_synonym($tabs, $tabIdArg) ?? (string)$tabs[0]['id']);
     $activeIdFromSpokenTab = true;
 } elseif (($action === 'toggle' || $action === 'set') && $varId > 0) {
-    $activeId = gr_find_tab_for_var($tabs, $varId) ?? (string)$tabs[0]['id'];
+    $actionTabId = gr_find_tab_for_var($tabs, $varId);
+    $activeIdFromAction = $actionTabId !== null;
+    $activeId = $actionTabId ?? $storedActiveId ?? (string)$tabs[0]['id'];
 } else {
     $activeId = ($args2_raw !== '' && !ctype_digit($args2_raw))
         ? (gr_match_tab_by_name_or_synonym($tabs, $args2_raw) ?? null)
@@ -407,7 +410,7 @@ $activeTitle = '';
 foreach ($tabs as $t) { if ((string)$t['id'] === (string)$activeId) { $activeTitle = (string)$t['title']; break; } }
 if ($activeTitle === '') $activeTitle = (string)($tabs[0]['title'] ?? $rendererDefaultTitle);
 $logV("[$RID][{$rendererLogName}] activeTab=$activeId title=$activeTitle");
-if (($action === 'tab' && $tabIdArg !== '') || $activeIdFromSpokenTab) {
+if (($action === 'tab' && $tabIdArg !== '') || $activeIdFromSpokenTab || $activeIdFromAction) {
     gr_store_active_tab_state($activeTabStateVarId, $activeTabState, (string)$rendererRouteKey, (string)$activeId);
 }
 $activeRobotTab=false;
