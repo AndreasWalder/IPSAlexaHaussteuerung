@@ -1599,24 +1599,28 @@ class IPSAlexaHaussteuerung extends IPSModule
     {
         $current=$this->getScriptContent($scriptId);
         $template=@file_get_contents(__DIR__.'/resources/action_entry.php');
-        $begin='        // IAH_WIDGET_V1_BEGIN';
-        $end='        // IAH_WIDGET_V1_END';
-        $anchor='        // IAH_OWN_AUDIO_V1_BEGIN';
+        $begin='        // IAH_WIDGET_V1_BEGIN';$end='        // IAH_WIDGET_V1_END';$anchor='        // IAH_OWN_AUDIO_V1_BEGIN';
         if(!is_string($current)||!is_string($template))return;
-        if(str_contains($current,$begin)||str_contains($current,$end))return;
-        if(substr_count($current,$anchor)!==1||substr_count($template,$begin)!==1||substr_count($template,$end)!==1){
-            IPS_LogMessage('AlexaWidgets','Action-Anker nicht eindeutig; Widget-Patch nicht installiert.');
-            return;
-        }
-        $from=strpos($template,$begin);$to=strpos($template,$end);
-        if($to<=$from)return;
+        if(substr_count($template,$begin)!==1||substr_count($template,$end)!==1){IPS_LogMessage('AlexaWidgets','widget_patch_template_invalid');return;}
+        $from=strpos($template,$begin);$to=strpos($template,$end);if($to<=$from)return;
         $block=substr($template,$from,$to+strlen($end)-$from);
-        $next=IAHSymconScriptSource::normalize(str_replace($anchor,$block."\n".$anchor,$current));
-        try {
-            $this->createNavigationCatalogBackup($scriptId,'BeforeWidgets',$current);
+        $nBegin=substr_count($current,$begin);$nEnd=substr_count($current,$end);
+        if($nBegin===1&&$nEnd===1){
+            $a=strpos($current,$begin);$b=strpos($current,$end);if($b<=$a){IPS_LogMessage('AlexaWidgets','widget_patch_order_invalid');return;}
+            $old=substr($current,$a,$b+strlen($end)-$a);
+            $canonical=static fn(string $s)=>str_replace("\r\n","\n",$s);
+            if($canonical($old)===$canonical($block))return;
+            if(hash('sha256',$canonical($old))!=='7ea3e791a0bc86a1ea3e5634edf9f612a257aff7702b8afd601c7ae401cc7d5b'){IPS_LogMessage('AlexaWidgets','widget_patch_custom_block_preserved');return;}
+            $next=IAHSymconScriptSource::normalize(substr_replace($current,$block,$a,strlen($old)));
+        }elseif($nBegin===0&&$nEnd===0&&substr_count($current,$anchor)===1){
+            $next=IAHSymconScriptSource::normalize(str_replace($anchor,$block."\n".$anchor,$current));
+        }else{IPS_LogMessage('AlexaWidgets','widget_patch_anchor_invalid');return;}
+        try{
+            $this->createNavigationCatalogBackup($scriptId,'BeforeWidgetsV2',$current);
             IPS_SetScriptContent($scriptId,$next);
-            if($this->getScriptContent($scriptId)!==$next)IPS_SetScriptContent($scriptId,$current);
-        } catch(Throwable $e){IPS_LogMessage('AlexaWidgets','Action-Patch abgebrochen.');}
+            if($this->getScriptContent($scriptId)!==$next){IPS_SetScriptContent($scriptId,$current);IPS_LogMessage('AlexaWidgets','widget_patch_verification_failed');}
+            else IPS_LogMessage('AlexaWidgets','widget_patch_updated');
+        }catch(Throwable $e){IPS_LogMessage('AlexaWidgets','widget_patch_failed');}
     }
 
     private function patchActionScriptAplTileRoute(int $scriptId): void

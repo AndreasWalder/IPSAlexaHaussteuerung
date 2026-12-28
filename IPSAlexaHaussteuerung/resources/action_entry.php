@@ -1555,12 +1555,21 @@ function Execute($request = null)
         $iahWidgetType=$iahWidgetRequest['type']??'';
         $iahWidgetArgs=$iahWidgetRequest['arguments']??[];
         if ((is_string($iahWidgetType)&&str_starts_with($iahWidgetType,'Alexa.DataStore.'))
+            || ($iahWidgetType==='Alexa.Presentation.APL.RuntimeError'&&is_string($iahWidgetRequest['presentationUri']??null)&&$iahWidgetRequest['presentationUri']!=='')
             || ($iahWidgetType==='Alexa.Presentation.APL.UserEvent'&&($iahWidgetArgs[0]??null)==='iahWidgetV1')) {
             $widgetResult=[];
             try {
                 $direct=iah_resolve_instance_from_object((int)($_IPS['SELF']??0));
-                if($instanceId<=0||$direct!==$instanceId||!function_exists('IAH_HandleWidgetEvent'))return null;
+                $sessionData=(array)($iahWidgetEnvelope['session']??[]);
+                $hasSession=is_string($sessionData['sessionId']??null)&&$sessionData['sessionId']!=='';
+                IPS_LogMessage('AlexaWidgets','gateway_action_ingress session='.($hasSession?'yes':'no'));
+                if($instanceId<=0||$direct!==$instanceId||!function_exists('IAH_HandleWidgetEvent')){
+                    IPS_LogMessage('AlexaWidgets','gateway_action_route_missing');return null;
+                }
                 $widgetResult=json_decode(IAH_HandleWidgetEvent($instanceId,json_encode($iahWidgetEnvelope,JSON_THROW_ON_ERROR)),true);
+                if($hasSession&&($iahWidgetArgs[2]??null)==='pair'&&isset($widgetResult['pair'])){
+                    return TellResponse::CreatePlainText($widgetResult['pair']==='approved'?'Echo ist bereits freigegeben.':'Echo ist angemeldet. Bitte in IP-Symcon freigeben.');
+                }
                 $music=$widgetResult['music']??null;
                 if(!is_array($music))return null; // No speech/directive for INLINE events or lifecycle callbacks.
                 if(is_array($music['apl']??null)) {
@@ -1580,7 +1589,7 @@ function Execute($request = null)
                 $token=$widgetResult['music']['directive']['audioItem']['stream']['token']??'';
                 if(is_string($token)&&$token!==''&&function_exists('IAH_HausmusikRejectDirective'))
                     try{IAH_HausmusikRejectDirective($instanceId,$token);}catch(Throwable $ignored){}
-                $logEarly('warn','AlexaWidgets response_error '.get_class($e));
+                IPS_LogMessage('AlexaWidgets','gateway_response_error');
                 return null;
             }
         }

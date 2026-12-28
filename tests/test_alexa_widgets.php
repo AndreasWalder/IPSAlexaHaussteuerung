@@ -111,6 +111,8 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
     $doc=json_decode(file_get_contents($base.'/documents/document.json'),true,64,JSON_THROW_ON_ERROR);
     widgetCheck($manifest['manifest']['id']===$package&&$manifest['manifest']['installStateChanges']==='INFORM','manifest');
     widgetCheck($doc['settings']['DataStore']['dataBindings'][0]['key']===$kind,'document binds exact server key');
+    $commands=[];$walk=function($node)use(&$walk,&$commands){if(!is_array($node))return;if(($node['type']??'')==='SendEvent')$commands[]=$node;foreach($node as $child)if(is_array($child))$walk($child);};$walk($doc);
+    widgetCheck(count(array_filter($commands,static fn($c)=>($c['arguments']??null)===['iahWidgetV1',$kind,'pair']&&($c['flags']['interactionMode']??null)==='STANDARD'))===1,'refresh starts real standard interaction');
 }
 echo "PASS Alexa widgets: feedback, rule approval/hash, device identity, stale request, isolated Data Store, package bindings\n";
 
@@ -122,8 +124,16 @@ function IPS_SemaphoreLeave(string $name): bool { return true; }
 function IPS_LogMessage(string $name,string $message): void {}
 function IPS_VariableExists(int $id): bool { return isset($GLOBALS['widgetValues'][$id]); }
 function GetValue(int $id): mixed { return $GLOBALS['widgetValues'][$id]??null; }
-function IPS_GetInstanceListByModuleID(string $id): array{return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):[];}
-function IPS_GetConfiguration(int $id): string{return json_encode($GLOBALS['widgetCentralConfig']??[]);}
+function IPS_GetInstanceListByModuleID(string $id): array{return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):($id==='{441A16EE-8215-43C5-B11A-6BAE0FCB1635}'?($GLOBALS['widgetBlindInstances']??[]):[]);}
+function IPS_GetConfiguration(int $id): string{return json_encode($id===800?($GLOBALS['widgetBlindConfig']??[]):($GLOBALS['widgetCentralConfig']??[]));}
+function IPS_InstanceExists(int $id): bool{return $id===800;}
+function IPS_GetInstance(int $id): array{return ['ModuleInfo'=>['ModuleID'=>'{441A16EE-8215-43C5-B11A-6BAE0FCB1635}']];}
+function IPS_GetChildrenIDs(int $id): array{return $id===800?[801]:[];}
+function IPS_GetObject(int $id): array{return ['ObjectIdent'=>'Report'];}
+function IPS_SetProperty(int $id,string $name,mixed $value): void{$GLOBALS['preparedWidget']->props[$name]=$value;}
+function IPS_ApplyChanges(int $id): void{}
+function IJS_ExecuteScene(int $id,string $group,string $scene): string{$GLOBALS['nativeWidgetCalls'][]=[$id,$group,$scene];return '1 Aufträge vorgemerkt (noch nicht bestätigt).';}
+function IHM_SetMode(int $id,string $scene): bool{$GLOBALS['nativeWidgetCalls'][]=[$id,$scene];return true;}
 function IPS_GetObjectIDByIdent(string $ident,int $id){return $id===744&&$ident==='Report'?745:false;}
 function IPS_GetVariable(int $id): array{return ['VariableType'=>0,'VariableUpdated'=>time(),'VariableChanged'=>time()];}
 
@@ -228,3 +238,42 @@ $fake->attr['WidgetDevices']=json_encode($devices,JSON_THROW_ON_ERROR);
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','EG',2,$r['hash']],'third-shade'));
 widgetCheck($GLOBALS['widgetScriptCalls'][2]===[601,['Richtung'=>'Zu']],'third shade button dispatches its own explicitly assigned PROD rule');
 echo "PASS Alexa widgets: separate shading slot and dispatch\n";
+
+// STANDARD pairing is a separate, non-actuating registration path. Session is never invented.
+$fake=new FakeWidgets($catalog,$rules);$GLOBALS['widgetScriptCalls']=[];
+$pairEnv=json_decode($req(['iahWidgetV1','blinds','pair'],'pair-standard'),true);$pairEnv['session']=['sessionId'=>'amzn1.echo-api.session.PRIVATE_TEST'];
+widgetCheck(json_decode($fake->HandleWidgetEvent(json_encode($pairEnv)),true)['pair']==='pending','standard pair registers pending echo with real session');
+widgetCheck($GLOBALS['widgetScriptCalls']===[],'registration cannot actuate');
+$pairNoSession=json_decode($req(['iahWidgetV1','blinds','pair'],'pair-no-session'),true);
+widgetCheck($fake->HandleWidgetEvent(json_encode($pairNoSession))==='{}','no speech or invented session for sessionless callback');
+$bad=$pairEnv;$bad['context']['System']['application']['applicationId']='amzn1.ask.skill.other';
+$fake->HandleWidgetEvent(json_encode($bad));$fake->props['WidgetClientSecret']='PRIVATE_SECRET';
+$diag=$fake->GetWidgetDiagnostics();$events=json_decode($diag,true)['events'];$codes=array_column($events,'code');
+widgetCheck(in_array('request_received',$codes,true)&&in_array('registered_pending',$codes,true)&&in_array('skill_id_mismatch',$codes,true),'observable ingress and exact reject cause');
+widgetCheck(!str_contains($diag,'PRIVATE_TEST')&&!str_contains($diag,'PRIVATE_SECRET')&&!str_contains($diag,'amzn1.ask.device.test')&&!str_contains($diag,'amzn1.ask.account.user'),'diagnostics do not include sensitive raw identity or credentials');
+for($i=0;$i<110;$i++)$fake->HandleWidgetEvent(json_encode($bad));
+widgetCheck(count(json_decode($fake->GetWidgetDiagnostics(),true)['events'])<=200,'bounded history');
+
+// Native preparation only fills empty slots; direct command always requires current module gates, exact hash and approved device.
+$fake=new FakeWidgets($catalog,$rules);$GLOBALS['preparedWidget']=$fake;$GLOBALS['widgetBlindInstances']=[800];$GLOBALS['widgetBlindConfig']=['Active'=>true,'ControlEnabled'=>false,'OwnershipConfirmed'=>false];
+$GLOBALS['widgetCentralInstances']=[744];$GLOBALS['widgetCentralConfig']=['Active'=>true,'NightVariableID'=>746,'DayVariableID'=>747,'PublishKNX'=>false,'LegacyReviewed'=>false];$GLOBALS['nativeWidgetCalls']=[];
+$fake->props['WidgetAllowActions']=false;
+$fake->PrepareWidgetBindings();
+widgetCheck($fake->props['WidgetBlindControllerID']===800&&$fake->props['WidgetRule_blinds_OG_0']==='@controller'&&$fake->props['WidgetRule_blinds_MODE_0']==='@controller','dedicated controller slots prepared');
+widgetCheck($fake->props['WidgetRule_blinds_EG_1']==='eg_close'&&!$fake->props['WidgetAllowActions']&&$GLOBALS['nativeWidgetCalls']===[],'existing assignment stays unchanged; setup never actuates');
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','refresh'],'native-pair'));$fake->SetWidgetDevice($id['key'],'Show 15',true);$fake->props['WidgetAllowActions']=true;
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','OG',0,'fake'],'native-disabled'));
+widgetCheck($GLOBALS['nativeWidgetCalls']===[]&&in_array('blind_control_not_released',array_column(json_decode($fake->GetWidgetDiagnostics(),true)['events'],'code'),true),'disabled controller blocked and logged');
+$GLOBALS['widgetBlindConfig']['ControlEnabled']=true;$GLOBALS['widgetBlindConfig']['OwnershipConfirmed']=true;
+$actualCtx=(new ReflectionMethod($fake,'widgetContext'))->invoke($fake);
+$GLOBALS['widgetValues'][801]=json_encode(['schema'=>1,'mode'=>'manual','at'=>time(),'catalogId'=>$actualCtx['catalogId'],'catalogHash'=>$actualCtx['catalogHash'],'items'=>[['floor'=>'OG','imported'=>true,'activationBlockers'=>[],'ids'=>['positionFeedback'=>201],'position'=>33,'reviewed'=>true,'issues'=>[]]]]);
+$binding=(new ReflectionMethod($fake,'widgetNativeBinding'))->invoke($fake,'WidgetRule_blinds_OG_0',$actualCtx);
+widgetCheck(is_array($binding)&&$binding['instance']===800,'verified direct route only for ready controller');
+$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;$fake->attr['WidgetDevices']=json_encode($devices);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','OG',0,$binding['hash']],'native-command'));
+widgetCheck($GLOBALS['nativeWidgetCalls']===[[800,'OG','open']],'native controller called once after approval and hash verification');
+$GLOBALS['widgetBlindConfig']['ControlEnabled']=false;$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;$fake->attr['WidgetDevices']=json_encode($devices);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','OG',0,$binding['hash']],'native-disabled-after-cache'));
+widgetCheck(count($GLOBALS['nativeWidgetCalls'])===1,'old widget command blocked after module disarm');
+$GLOBALS['widgetCentralInstances']=[];$GLOBALS['widgetBlindInstances']=[];
+echo "PASS Alexa widgets: pairing, safe diagnostics, native module preparation and disarm\n";
