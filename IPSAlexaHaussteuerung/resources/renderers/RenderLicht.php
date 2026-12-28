@@ -345,9 +345,10 @@ if ($isTabNavigation) {
     }
 }
 
+$focusEntity = '';
 $emitLight = static function(string $speech = '', array $actionStatus = []) use (
     $aplSupported, $JFLAGS, $compose, &$activeTab, &$switchRowsByFloor, &$dimRowsByFloor,
-    &$statusRowsByFloor, &$sceneItems
+    &$statusRowsByFloor, &$sceneItems, &$focusEntity
 ): void {
     $ds = ['imageListData'=>[
         'title'=>'LICHT',
@@ -359,6 +360,18 @@ $emitLight = static function(string $speech = '', array $actionStatus = []) use 
         'sceneItems'=>$sceneItems,
         'actionStatus'=>$actionStatus
     ]];
+    // Index in the actual APL sequence, including floor headings and dividers.
+    $view = &$ds['imageListData'];
+    $view['focusIndex'] = -1;
+    if ($focusEntity !== '' && in_array($activeTab, ['Schalten', 'Dimmen'], true)) {
+        foreach ($view[$activeTab === 'Dimmen' ? 'dimItems' : 'switchItems'] as $index => $item) {
+            if (($item['entityId'] ?? null) === $focusEntity) {
+                $view['focusIndex'] = $index;
+                break;
+            }
+        }
+    }
+    unset($view);
     $apl = $aplSupported ? ['doc'=>['type'=>'Link','src'=>'doc://alexa/apl/documents/Licht'],
         'ds'=>$ds,'token'=>'hv-licht'] : null;
     echo json_encode(['speech'=>$speech,'reprompt'=>'','apl'=>$apl,'endSession'=>false], $JFLAGS);
@@ -674,6 +687,7 @@ if ($number !== null) {
     }
 
     if ($target) {
+        $focusEntity = (string)$target['entityId'];
         $setVarId = (int)($target['setVarId'] ?? 0);
         if ($setVarId <= 0) {
             $fail('Dimmen nicht möglich. Variable nicht vorhanden.');
@@ -770,6 +784,7 @@ else {
         
 
         if ($target) {
+            $focusEntity = (string)$target['entityId'];
             $stateVar = (int)($target['stateVarId']  ?? 0);
             $toggleVar= (int)($target['toggleVarId'] ?? 0);
 
