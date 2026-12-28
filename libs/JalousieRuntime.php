@@ -19,7 +19,16 @@ final class IAHJalousieRuntime
                 $a=(int)$c['Address1'];$b=(int)$c['Address2'];$d=(int)$c['Address3'];
                 if($a>=0&&$a<=31&&$b>=0&&$b<=7&&$d>=0&&$d<=255)$ga="$a/$b/$d";
             }
-            return ['parent'=>$parent,'module'=>$module,'type'=>(int)($v['VariableType']??-1),
+            // KNX Shutter holds several role-specific Address1/2/3 triplets.
+            // Collect only valid configured GAs; never infer channels from names.
+            $addresses=$ga!==''?[$ga]:[];
+            foreach($c as $key=>$value){
+                if(is_string($value)&&preg_match('/^(?:Group)?Address[0-9]*$/i',(string)$key)&&preg_match('/^\d{1,2}\/\d\/\d{1,3}$/D',$value))$addresses[]=$value;
+                if(!preg_match('/^(.*Address)1$/D',(string)$key,$match))continue;
+                $parts=[];foreach([1,2,3] as $n){$x=$c[$match[1].$n]??null;if(!is_int($x)&&!(is_string($x)&&ctype_digit($x))){$parts=[];break;}$parts[]=(int)$x;}
+                if(count($parts)===3&&$parts!==[0,0,0]&&$parts[0]>=0&&$parts[0]<=31&&$parts[1]>=0&&$parts[1]<=7&&$parts[2]>=0&&$parts[2]<=255)$addresses[]=implode('/',$parts);
+            }
+            return ['addresses'=>array_values(array_unique($addresses)),'parent'=>$parent,'module'=>$module,'type'=>(int)($v['VariableType']??-1),
                 'action'=>(int)($v['VariableAction']??0),'customAction'=>(int)($v['VariableCustomAction']??0),
                 'dimension'=>(int)($c['Dimension']??0),'ga'=>$ga,'receive'=>($c['CapabilityReceive']??false)===true,
                 'write'=>($c['CapabilityWrite']??false)===true,'emulated'=>($c['EmulateStatus']??false)===true];

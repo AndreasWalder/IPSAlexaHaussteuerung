@@ -39,7 +39,7 @@ final class IAHJalousieCore
                     $ref=hash('sha256',json_encode($path,JSON_THROW_ON_ERROR));
                     $floor=strtoupper(trim((string)($v['floor']??$r['floor']??'')));
                     $floor=match($floor){'OBERGESCHOSS'=>'OG','ERDGESCHOSS'=>'EG','KELLER','UG','UNTERGESCHOSS'=>'KG',default=>$floor};
-                    $out[$ref]=['ref'=>$ref,'room'=>(string)$room,'roomLabel'=>(string)($r['display']??$r['label']??$room),
+                    $out[$ref]=['ref'=>$ref,'path'=>$path,'room'=>(string)$room,'roomLabel'=>(string)($r['display']??$r['label']??$room),
                         'floor'=>$floor,'title'=>(string)($v['title']??$v['name']??$v['label']??$key),
                         'legacyAction'=>$action,'catalogPosition'=>$pos,'catalogTilt'=>self::id($vars['tilt']??0),
                         'catalogStatus'=>self::id($vars['status']??0)];
@@ -182,6 +182,36 @@ final class IAHJalousieCore
         return $out;
     }
 
+    /** Classify the catalog binding against live direct KNX metadata, not against value coincidence. */
+    public static function channelAudit(array $m,callable $metadata): array
+    {
+        $p=$metadata(self::id($m['positionFeedback']??0));$w=$metadata(self::id($m['positionSet']??0));
+        $catalogId=self::id($m['catalogPosition']??0);$c=$metadata($catalogId);
+        $command=(string)($w['ga']??'');$feedback=(string)($p['ga']??'');
+        $addresses=array_values(array_unique(array_filter(array_merge((array)($c['addresses']??[]),[$c['ga']??'']))));
+        $prefix=substr($command,0,(int)strrpos($command,'/')+1);
+        $comparable=$command!==''?array_values(array_filter($addresses,static fn($ga)=>str_starts_with($ga,$prefix))):[];
+        $state=match(true){
+            !$catalogId||!$command||!$feedback=>'unknown',
+            $catalogId===self::id($m['positionFeedback']??0)=>'same_variable',
+            ($c['ga']??'')===$feedback&&($c['module']??'')===self::DPT5=>'same_channel',
+            count($comparable)===1&&$comparable[0]===$command=>'same_channel',
+            count($comparable)===1&&$comparable[0]!==$command=>'channel_mismatch',
+            default=>'unknown'
+        };
+        $stopId=self::id($m['stop']??0);$stop=$metadata($stopId);$stopReasons=[];
+        if(!$stopId||!$stop)$stopReasons[]='Variable fehlt';
+        else{
+            if(($stop['module']??'')!==self::DPT1)$stopReasons[]='Kein KNX DPT 1';
+            if(($stop['type']??-1)!==0)$stopReasons[]='Nicht Boolean';
+            if(!in_array($stop['dimension']??0,[7,9],true))$stopReasons[]='DPT1-Untertyp (Dimension) '.($stop['dimension']??'unbekannt').' nicht als Schritt/Stop freigegeben';
+            if(empty($stop['ga']))$stopReasons[]='Keine GA';
+            if(empty($stop['write'])||($stop['action']??0)!==($stop['parent']??-1)||($stop['customAction']??0)!==0)$stopReasons[]='Kein direkter Schreibpfad';
+        }
+        return ['state'=>$state,'catalogPositionId'=>$catalogId,'feedbackGA'=>$feedback,'commandGA'=>$command,'catalogCommandGAs'=>$comparable,'catalogGAs'=>$addresses,
+            'stop'=>['id'=>$stopId,'ga'=>$stop['ga']??'','dimension'=>$stop['dimension']??null,'reasons'=>$stopReasons]];
+    }
+
     public static function report(array $rows,callable $metadata,callable $read): array
     {
         $items=[];$findings=[];$variables=[];
@@ -194,7 +224,9 @@ final class IAHJalousieCore
             $issues=self::mappingIssues($m,$metadata);
             $pos=self::percent($states['positionFeedback']['value']??null);
             $other=self::percent($states['catalogPosition']['value']??null);
-            if(($ids['positionFeedback']??0)!==($ids['catalogPosition']??0)&&!empty($ids['catalogPosition']))$issues[]='catalog_position_reference_differs';
+            $audit=self::channelAudit($m,$metadata);
+            if($audit['state']==='channel_mismatch')$issues[]='catalog_channel_mismatch';
+            elseif($audit['state']==='unknown'&&($ids['positionFeedback']??0)!==($ids['catalogPosition']??0)&&!empty($ids['catalogPosition']))$issues[]='catalog_position_reference_differs';
             if($pos!==null&&$other!==null&&abs($pos-$other)>2)$issues[]='position_value_mismatch';
             if($pos===null)$issues[]='position_unknown';
             if(!empty($ids['tiltSet'])&&empty($ids['tiltFeedback']))$issues[]='tilt_feedback_missing';
@@ -203,10 +235,10 @@ final class IAHJalousieCore
             $items[]=['ref'=>$ref,'room'=>$room,'roomLabel'=>$m['roomLabel']??$room,'floor'=>$m['floor']??'','title'=>$title,'ids'=>$ids,'states'=>$states,
                 'position'=>$pos,'catalogPosition'=>$other,'tilt'=>self::percent($states['tiltFeedback']['value']??null),
                 'positionGA'=>$metadata($ids['positionFeedback']??0)['ga']??null,'commandGA'=>$metadata($ids['positionSet']??0)['ga']??null,
-                'issues'=>array_values(array_unique($issues)),'legacyShadePolicy'=>$m['legacyShadePolicy']??'none',
+                'channelAudit'=>$audit,'tiltSetpoint'=>self::percent($states['tiltSet']['value']??null),'issues'=>array_values(array_unique($issues)),'legacyShadePolicy'=>$m['legacyShadePolicy']??'none',
                 'reviewed'=>!empty($m['reviewed']),'legacyRetired'=>!empty($m['legacyRetired'])];
         }
-        return ['items'=>$items,'findings'=>$findings,'variables'=>array_values($variables),'counts'=>['devices'=>count($items),'review'=>count($findings)]];
+        return ['items'=>$items,'findings'=>$findings,'variables'=>array_values($variables),'counts'=>['devices'=>count($items),'review'=>count($findings),'channels'=>array_count_values(array_map(static fn($i)=>$i['channelAudit']['state'],$items))]];
     }
 
     public static function issueLabel(string $code): string
@@ -218,6 +250,7 @@ final class IAHJalousieCore
             'stop_unverified'=>'Schritt/Stop-Zuordnung muss geprüft werden.',
             'tilt_command_unverified'=>'Lamellenbefehl nicht eindeutig separat geprüft.',
             'tilt_feedback_unverified'=>'Lamellenrückmeldung nicht eindeutig separat geprüft.',
+            'catalog_channel_mismatch'=>'RoomsCatalog und bisheriger KNX-Befehl zeigen auf unterschiedliche Aktorkanäle. Zuordnung vor Übernahme prüfen.',
             'catalog_position_reference_differs'=>'RoomsCatalog nutzt eine andere Positionsvariable als das alte Aktionsskript.',
             'position_value_mismatch'=>'Gespeicherte Positionswerte weichen ab. Keine automatische Invertierung.',
             'position_unknown'=>'Keine verfügbare Positionsrückmeldung.',

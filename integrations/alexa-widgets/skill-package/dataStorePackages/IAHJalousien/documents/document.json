@@ -139,7 +139,7 @@
                         "width": "${viewport.width * 0.425}",
                         "height": "${viewport.height * 0.10}",
                         "disabled": "${!(state && state.enabled && state.mode && state.actions && state.mode.action0)}",
-                        "accessibilityLabel": "Tag",
+                        "accessibilityLabel": "☀ Tag",
                         "onPress": {
                           "type": "SendEvent",
                           "arguments": [
@@ -164,7 +164,7 @@
                           "backgroundColor": "${(state && state.enabled && state.mode && state.mode.status == 'day') ? '#8C641C' : ((state && state.enabled && state.mode && state.actions && state.mode.action0) ? '#775324' : '#293B49')}",
                           "item": {
                             "type": "Text",
-                            "text": "Tag",
+                            "text": "☀ Tag",
                             "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
                             "color": "${(state && state.enabled && state.mode && state.actions && state.mode.action0 || state && state.enabled && state.mode && state.mode.status == 'day') ? '#FFFFFF' : '#A8B6C5'}",
                             "maxLines": 1,
@@ -181,7 +181,7 @@
                         "width": "${viewport.width * 0.425}",
                         "height": "${viewport.height * 0.10}",
                         "disabled": "${!(state && state.enabled && state.mode && state.actions && state.mode.action1)}",
-                        "accessibilityLabel": "Nacht",
+                        "accessibilityLabel": "☾ Nacht",
                         "onPress": {
                           "type": "SendEvent",
                           "arguments": [
@@ -206,7 +206,7 @@
                           "backgroundColor": "${(state && state.enabled && state.mode && state.mode.status == 'night') ? '#4863A8' : ((state && state.enabled && state.mode && state.actions && state.mode.action1) ? '#334E80' : '#293B49')}",
                           "item": {
                             "type": "Text",
-                            "text": "Nacht",
+                            "text": "☾ Nacht",
                             "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
                             "color": "${(state && state.enabled && state.mode && state.actions && state.mode.action1 || state && state.enabled && state.mode && state.mode.status == 'night') ? '#FFFFFF' : '#A8B6C5'}",
                             "maxLines": 1,
@@ -381,7 +381,7 @@
                       "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[0] && state.actions && state.rows[0].action2) ? '#865C23' : '#293B49')}",
                       "item": {
                         "type": "Text",
-                        "text": "☀",
+                        "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
                         "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
                         "color": "${(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
                         "maxLines": 1,
@@ -554,7 +554,7 @@
                       "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[1] && state.actions && state.rows[1].action2) ? '#865C23' : '#293B49')}",
                       "item": {
                         "type": "Text",
-                        "text": "☀",
+                        "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
                         "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
                         "color": "${(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
                         "maxLines": 1,
@@ -727,7 +727,7 @@
                       "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[2] && state.actions && state.rows[2].action2) ? '#865C23' : '#293B49')}",
                       "item": {
                         "type": "Text",
-                        "text": "☀",
+                        "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
                         "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
                         "color": "${(state && state.enabled && state.rows[2] && state.actions && state.rows[2].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
                         "maxLines": 1,
@@ -900,7 +900,7 @@
                       "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[3] && state.actions && state.rows[3].action2) ? '#865C23' : '#293B49')}",
                       "item": {
                         "type": "Text",
-                        "text": "☀",
+                        "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
                         "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
                         "color": "${(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
                         "maxLines": 1,

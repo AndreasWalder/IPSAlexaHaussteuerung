@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../libs/JalousieRuntime.php';
+require_once __DIR__.'/../libs/JalousieMigration.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 
 class IPSJalousieSteuerung extends IPSModule
@@ -118,6 +119,75 @@ class IPSJalousieSteuerung extends IPSModule
         return count($discovered['rows']).' Kandidaten, '.(count($rows)-count($old)).' neu, '.$discovered['legacyShadeCount'].' Mitglieder der bisherigen Beschattung. Steuerung deaktiviert.';
     }
 
+    /** Only the EDIT configured by the unique matching RoomsCatalogConfigurator is eligible. */
+    private function migrationContext(): array
+    {
+        [$prod,$catalog,$prodHash]=$this->catalog();$edits=[];
+        foreach(IPS_GetInstanceListByModuleID('{0AD6D448-0E89-4F15-AC66-2B6698E5AA60}') as $rcc){
+            if((int)IPS_GetProperty($rcc,'RoomsCatalogScriptID')!==$prod)continue;
+            $edit=(int)IPS_GetProperty($rcc,'RoomsCatalogEditScriptID');
+            if($edit>0&&$edit!==$prod&&IPS_ScriptExists($edit))$edits[]=$edit;
+        }
+        if(count($edits)!==1)throw new RuntimeException('RoomsCatalog EDIT nicht eindeutig konfiguriert.');
+        $edit=$edits[0];[$draft,$editHash]=IAHLightingCatalog::read($edit);
+        $rows=IAHJalousieRuntime::discover($draft,0,false)['rows'];
+        $plan=IAHJalousieMigration::preview($draft,$rows,[IAHJalousieRuntime::class,'metadata']);
+        $token=hash('sha256',IAHLightingCatalog::json([$prod,$edit,$prodHash,$editHash,$plan]));
+        return ['prod'=>$prod,'edit'=>$edit,'prodHash'=>$prodHash,'editHash'=>$editHash,'draft'=>$draft,'plan'=>$plan,'token'=>$token];
+    }
+
+    public function PreviewCatalogMigration(): string
+    {
+        try{$c=$this->migrationContext();return IAHLightingCatalog::json($c['plan']+['token'=>$c['token'],'editId'=>$c['edit']]);}
+        catch(Throwable $e){return IAHLightingCatalog::json(['error'=>$e->getMessage(),'deviceActions'=>0]);}
+    }
+
+    /** Explicit, hash-bound batch transfer to EDIT only. No write to PROD or actuators. */
+    public function ApplyCatalogMigration(string $token): string
+    {
+        if($this->ReadPropertyBoolean('ControlEnabled'))return 'Zuerst manuelle Jalousiesteuerung deaktivieren.';
+        if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
+        try{
+            $c=$this->migrationContext();if(!hash_equals($c['token'],$token))throw new RuntimeException('Vorschau veraltet. Formular neu laden.');
+            if(!$c['plan']['changes'])return 'Keine geschlossenen Zuordnungstausche verfügbar.';
+            $edit=$c['edit'];$prod=$c['prod'];$old=(string)IPS_GetScriptContent($edit);
+            if(hash('sha256',$old)!==$c['editHash']||hash('sha256',(string)IPS_GetScriptContent($prod))!==$c['prodHash'])throw new RuntimeException('Katalog seit Vorschau geändert.');
+            $next=IAHJalousieMigration::apply($c['draft'],$c['plan']['changes']);
+            $source="<?php\nreturn ".var_export($next,true).";\n";
+            if(IAHVoiceRuleLiteralReader::read($source)!==$next)throw new RuntimeException('EDIT lässt sich nicht verlustfrei speichern.');
+            require_once __DIR__.'/../RoomsCatalogConfigurator/libs/CatalogBackupRotation.php';
+            $backup=RCCBackupRotation::create($edit,$old,'EDIT','JalousieKNX',[$prod,$edit]);
+            if((string)IPS_GetScriptContent($edit)!==$old||hash('sha256',(string)IPS_GetScriptContent($prod))!==$c['prodHash'])throw new RuntimeException('Katalog nach Backup geändert.');
+            try{
+                if(IPS_SetScriptContent($edit,$source)===false||(string)IPS_GetScriptContent($edit)!==$source)throw new RuntimeException('EDIT-Schreibprüfung fehlgeschlagen.');
+            }catch(Throwable $e){
+                if((string)IPS_GetScriptContent($edit)===$source)IPS_SetScriptContent($edit,$old);
+                throw new RuntimeException($e->getMessage().' Sicherung #'.$backup.'; EDIT prüfen.');
+            }
+            return count($c['plan']['changes']).' vollständige Bindungen nach EDIT übernommen. Backup #'.$backup.'. Bitte im RoomsCatalogConfigurator prüfen und separat nach PROD übernehmen. Keine Geräteaktion.';
+        }catch(Throwable $e){return 'Abgebrochen: '.$e->getMessage();}
+        finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+    }
+
+    /** Restore configuration only, with disarm and approval reset. No legacy script changes. */
+    public function RestoreLastMappingBackup(): string
+    {
+        if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
+        try{
+            $backup=json_decode($this->ReadAttributeString('MappingBackups'),true)?:[];
+            $last=end($backup);if(!is_array($last['mappings']??null))return 'Keine Mappingsicherung vorhanden.';
+            $current=array_values($this->mappings());[,,$hash]=$this->catalog();
+            if(($last['catalogHash']??'')!==$hash)return 'Katalogänderung seit Sicherung: bitte Zuordnungen manuell prüfen.';
+            $backup[]=['at'=>date(DATE_ATOM),'catalogHash'=>$hash,'mappings'=>$current];
+            $this->WriteAttributeString('MappingBackups',IAHLightingCatalog::json(array_slice($backup,-5)));
+            $this->WriteAttributeString('Approvals','{}');
+            IPS_SetProperty($this->InstanceID,'ControlEnabled',false);IPS_SetProperty($this->InstanceID,'OwnershipConfirmed',false);
+            IPS_SetProperty($this->InstanceID,'Mappings',IAHLightingCatalog::json($last['mappings']));IPS_ApplyChanges($this->InstanceID);
+            return 'Mappings wiederhergestellt, Freigaben gelöscht und Steuerung deaktiviert. Keine Geräteaktion.';
+        }catch(Throwable $e){return 'Abgebrochen: '.$e->getMessage();}
+        finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+    }
+
     /** Explicitly capture binding metadata. This does not certify external hardware safety. */
     public function ReviewMappings(): string
     {
@@ -126,6 +196,8 @@ class IPSJalousieSteuerung extends IPSModule
         $duplicates=IAHJalousieRuntime::duplicates($rows,$metadata);$approved=[];
         foreach($rows as $ref=>$m){
             if(empty($m['reviewed'])||isset($duplicates[$ref])||!isset($live[$ref])||$live[$ref]['legacyAction']!==$m['legacyAction']||IAHJalousieCore::mappingIssues($m,$metadata))continue;
+            $current=array_replace($m,array_intersect_key($live[$ref],array_flip(['catalogPosition','catalogTilt','catalogStatus'])));
+            if(IAHJalousieCore::channelAudit($current,$metadata)['state']==='channel_mismatch')continue;
             $approved[$ref]=IAHJalousieCore::seal($m,$metadata);
         }
         $this->WriteAttributeString('Approvals',IAHLightingCatalog::json($approved));
@@ -136,6 +208,10 @@ class IPSJalousieSteuerung extends IPSModule
     {
         $metadata=[IAHJalousieRuntime::class,'metadata'];$ref=$m['ref'];
         $issues=IAHJalousieCore::mappingIssues($m,$metadata);
+        if(isset($live[$ref])){
+            $current=array_replace($m,array_intersect_key($live[$ref],array_flip(['catalogPosition','catalogTilt','catalogStatus'])));
+            if(IAHJalousieCore::channelAudit($current,$metadata)['state']==='channel_mismatch')$issues[]='catalog_channel_mismatch';
+        }
         if(!isset($live[$ref])||$live[$ref]['legacyAction']!==$m['legacyAction'])$issues[]='catalog_mapping_changed';
         if(isset($duplicates[$ref]))$issues[]='shared_actuator_binding';
         if(!isset($approved[$ref])||$approved[$ref]!==IAHJalousieCore::seal($m,$metadata))$issues[]='mapping_not_confirmed_or_changed';
@@ -283,6 +359,8 @@ class IPSJalousieSteuerung extends IPSModule
             $discovery=IAHJalousieRuntime::discover($catalog,$this->ReadPropertyInteger('LegacyShadeVariableID'),false);
             $live=IAHJalousieCore::catalogRows($catalog);
             $inspect=IAHJalousieCore::merge($rows,$discovery['rows']);
+            // Display current catalog references after EDIT→PROD without overwriting stored actuator mappings.
+            foreach($inspect as &$candidate){$latest=$live[$candidate['ref']]??[];$candidate=array_replace($candidate,array_intersect_key($latest,array_flip(['catalogPosition','catalogTilt','catalogStatus'])));}unset($candidate);
             $meta=[IAHJalousieRuntime::class,'metadata'];$read=[IAHJalousieRuntime::class,'read'];
             $report=IAHJalousieCore::report($inspect,$meta,$read);
             $duplicates=IAHJalousieRuntime::duplicates($inspect,$meta);
@@ -334,7 +412,7 @@ class IPSJalousieSteuerung extends IPSModule
         foreach(['doorClosed'=>'Tür geschlossen bei TRUE','lockClear'=>'Sperre frei bei TRUE','exterior'=>'Außen','reviewed'=>'Zuordnung geprüft','legacyRetired'=>'Alt-Automatik abgelöst','safetyVerified'=>'Schutz geprüft','auto'=>'Solar analysieren'] as $k=>$caption)$cols[]=$col($k,$caption,'CheckBox');
         $cols[]=$col('azimuth','Fassadenrichtung °','NumberSpinner',['minimum'=>-1,'maximum'=>359]);
         $preview=[];
-        foreach($report['items']??[] as $item)$preview[]=['room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
+        foreach($report['items']??[] as $item)$preview[]=['room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
         $elements=[
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'Label','caption'=>'Erst Zuordnung und KNX-Schutz prüfen. Import und Analyse senden keine Telegramme.'],
@@ -355,10 +433,17 @@ class IPSJalousieSteuerung extends IPSModule
                 ['type'=>'CheckBox','name'=>'ControlEnabled','caption'=>'Manuelle Steuerung freigeben'],
                 ['type'=>'NumberSpinner','name'=>'TravelTimeout','caption'=>'Rückmelde-Wartezeit (Sekunden)','minimum'=>15,'maximum'=>300]]],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Analyseintervall (Sekunden)','minimum'=>5,'maximum'=>60]];
-        $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
+        $migration=json_decode($this->PreviewCatalogMigration(),true)?:[];
+        $migrationRows=[];foreach($migration['items']??[] as $proposal)$migrationRows[]=['title'=>$proposal['title'],'expected'=>$proposal['expected'],'actual'=>$proposal['actual'],'old'=>implode(' / ',$proposal['old']),'new'=>$proposal['new']?implode(' / ',$proposal['new']):'Manuell','note'=>$proposal['note']];
+        $mcols=[];foreach(['title'=>'Jalousie','expected'=>'KNX Soll-GA','actual'=>'Katalog-GA','old'=>'Alt Pos/Lam/Status','new'=>'Vorschlag Pos/Lam/Status','note'=>'Prüfung'] as $k=>$caption)$mcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
+        $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
             ['type'=>'Button','caption'=>'Vorhandene Jalousien importieren (lesend)','onClick'=>'echo IJS_ImportLegacy($id);'],
             ['type'=>'Button','caption'=>'Gespeicherte geprüfte Zuordnungen bestätigen','onClick'=>'echo IJS_ReviewMappings($id);'],
+            ['type'=>'Label','caption'=>'KNX-Kanalabgleich (EDIT): '.($migration['error']??(count($migration['changes']??[]).' eindeutige Tauschvorschläge; physische Zuordnung vorher bestätigen.'))],
+            ['type'=>'List','caption'=>'Zuordnungsvorschläge – Position / Lamelle / Status','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>$mcols,'values'=>$migrationRows],
+            ['type'=>'Button','caption'=>'Geprüfte geschlossene Tausche gemeinsam nach EDIT übernehmen','enabled'=>!empty($migration['changes'])&&!$this->ReadPropertyBoolean('ControlEnabled'),'onClick'=>'echo IJS_ApplyCatalogMigration($id, '.var_export($migration['token']??'',true).');'],
+            ['type'=>'Button','caption'=>'Letzte Mappingsicherung wiederherstellen (Steuerung deaktivieren)','onClick'=>'echo IJS_RestoreLastMappingBackup($id);'],
             ['type'=>'Button','caption'=>'Analyse aktualisieren','onClick'=>'IJS_Tick($id); echo "Aktualisiert. Formular erneut laden.";'],
             ['type'=>'Button','caption'=>'Vorschau Ganzes Haus – Beschatten','onClick'=>'echo IJS_PlanScene($id, "ALL", "shade");'],
             ['type'=>'List','caption'=>'Aktuelle Diagnose','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$pcols,'values'=>$preview],
