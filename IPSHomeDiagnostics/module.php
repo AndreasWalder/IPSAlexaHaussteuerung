@@ -338,6 +338,7 @@ class IPSHomeDiagnostics extends IPSModule
                         'roomsCatalogId'=>$settings?IAHUnifiedHouseDiagnostics::child($settings,'roomsCatalog'):0,
                         'systemConfiguration'=>IAHUnifiedHouseDiagnostics::readCatalog($systemProd),'systemConfigurationEdit'=>IAHUnifiedHouseDiagnostics::readCatalog($systemEdit),
                         'skillActive'=>IAHUnifiedHouseDiagnostics::variable($instance,'skillActive'),
+                        'widgetDiagnostics'=>json_decode((string)IAHUnifiedHouseDiagnostics::variable($instance,'WidgetDiagnosticReport'),true),
                         'recentLog'=>is_string($log)?IAHUnifiedHouseDiagnostics::recentLogs($log):[],
                         'logAvailable'=>is_string($log)];
                 }catch(Throwable $e){$alexa[]=['instance'=>$instance,'state'=>'unavailable'];}

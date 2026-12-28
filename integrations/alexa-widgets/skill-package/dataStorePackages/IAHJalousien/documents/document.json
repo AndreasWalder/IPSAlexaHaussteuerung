@@ -67,10 +67,10 @@
                     "arguments": [
                       "iahWidgetV1",
                       "blinds",
-                      "refresh"
+                      "pair"
                     ],
                     "flags": {
-                      "interactionMode": "INLINE"
+                      "interactionMode": "STANDARD"
                     }
                   },
                   "item": {

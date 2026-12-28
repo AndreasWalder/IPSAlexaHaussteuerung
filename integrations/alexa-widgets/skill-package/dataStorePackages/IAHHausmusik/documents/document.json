@@ -59,10 +59,10 @@
                     "arguments": [
                       "iahWidgetV1",
                       "music",
-                      "refresh"
+                      "pair"
                     ],
                     "flags": {
-                      "interactionMode": "INLINE"
+                      "interactionMode": "STANDARD"
                     }
                   },
                   "item": {

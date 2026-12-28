@@ -27,7 +27,7 @@ def blinds_doc():
         active_color=active_color or background
         return {'type':'TouchWrapper','width':width,'height':height,'disabled':dp('!('+enabled+')'),
                 'accessibilityLabel':accessibility or (label if not label.startswith('${') else 'Schaltfläche'),
-                'onPress':{'type':'SendEvent','arguments':args,'flags':{'interactionMode':'INLINE'}},
+                'onPress':{'type':'SendEvent','arguments':args,'flags':{'interactionMode':'STANDARD' if args[-1]=='pair' else 'INLINE'}},
                 'item':{'type':'Frame','height':'100%','width':'100%','borderRadius':dp(w+' * 0.025'),
                         'borderWidth':'1dp','borderColor':dp("("+active+") ? '"+active_color+"' : '#344A5A'"),
                         'backgroundColor':dp("("+active+") ? '"+active_color+"' : (("+enabled+") ? '"+background+"' : '#293B49')"),
@@ -41,7 +41,7 @@ def blinds_doc():
                         'justifyContent':'center','alignItems':'center','items':items,**fields}}
     header={'type':'Container','width':'100%','height':dp(h+' * 0.095'),'direction':'row','alignItems':'center','justifyContent':'spaceBetween','items':[
         t('Jalousien',heading,width=dp(w+' * 0.70'),height='100%',textAlignVertical='center',fontWeight='bold'),
-        button2('↻',['iahWidgetV1','blinds','refresh'],'true','#304B5B',dp(w+' * 0.15'),dp(h+' * 0.080'))]}
+        button2('↻',['iahWidgetV1','blinds','pair'],'true','#304B5B',dp(w+' * 0.15'),dp(h+' * 0.080'))]}
     mode='state && state.enabled && state.mode'
     active_day=mode+" && state.mode.status == 'day'"
     active_night=mode+" && state.mode.status == 'night'"
@@ -86,7 +86,7 @@ def doc(kind,title):
     if kind=='blinds':return blinds_doc()
     header={'type':'Container','direction':'row','alignItems':'center','items':[
         t(title,'${viewport.width < 300 ? 19 : 23}',fontWeight='bold',grow=1),
-        button('↻',['iahWidgetV1',kind,'refresh'],width='42dp',color=PANEL)]}
+        button('↻',['iahWidgetV1',kind,'pair'],mode='STANDARD',width='42dp',color=PANEL)]}
     footer=t("${state && state.updated ? 'Stand '+state.updated : 'Echo in Symcon freigeben'}",12,SUB)
     items=[header]
     if kind!='music':
@@ -135,6 +135,6 @@ def main():
                 'name':title,'description':'IP-Symcon Haussteuerung – '+title,'keywords':['Haussteuerung',title],
                 'iconUri':'https://d3ozx4qyxcxwzd.cloudfront.net/default_icon.png',
                 'previews':['https://d3ozx4qyxcxwzd.cloudfront.net/default_preview.png']}}]}},
-            'manifest':{'id':package,'version':'1.3.0' if kind=='blinds' else '1.0.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
+            'manifest':{'id':package,'version':'1.4.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
                 'presentationDefinitions':[{'url':'presentations/default.tpl'}],'appliesTo':"${viewport.mode == 'HUB'}"}})
 if __name__=='__main__':main()

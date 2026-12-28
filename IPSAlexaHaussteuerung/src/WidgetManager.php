@@ -166,6 +166,7 @@ final class IAHWidgetManager
         $type=$event['type']??'';
         return (is_string($type) && (str_starts_with($type,'Alexa.DataStore.PackageManager.')
             ||str_starts_with($type,'Alexa.DataStore.')))
+            ||($type==='Alexa.Presentation.APL.RuntimeError'&&is_string($event['presentationUri']??null)&&$event['presentationUri']!=='')
             ||($type==='Alexa.Presentation.APL.UserEvent' && ($event['arguments'][0]??null)==='iahWidgetV1');
     }
 
