@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../../libs/JalousieCore.php';
 
 /** Pure normalization, status projection and authorization for the APL widgets. */
 final class IAHWidgetManager
@@ -8,6 +9,11 @@ final class IAHWidgetManager
     public const PACKAGES = ['IAHJalousien'=>'blinds','IAHLicht'=>'lights','IAHHausmusik'=>'music'];
     public const FLOORS = ['OG'=>'Obergeschoss','EG'=>'Erdgeschoss','KG'=>'Keller','ALL'=>'Ganzes Haus'];
     public const ACTIONS = ['blinds'=>['Auf','Zu','Beschatten'],'lights'=>['Ein','Aus']];
+
+    public static function blindFloorVisible(string $floor): bool
+    {
+        return in_array($floor,['OG','EG','ALL','MODE'],true);
+    }
 
     public static function slots(): array
     {
@@ -142,6 +148,88 @@ final class IAHWidgetManager
         return $label.($unknown?' · '.$unknown.' unbekannt':'');
     }
 
+    /** Project only real PROD blind entries. Fixed navigation pages carry no actuator IDs.
+     * Hashes bind the exact current native controller config, floor, scope and scene.
+     * Commands are retained server-side and independently reconstructed on each tap. */
+    public static function blindDetails(array $catalog,array $report,bool $controllerSelected,callable $read,
+        int $controllerId=0,string $rawConfig='',string $catalogHash=''): array
+    {
+        $live=IAHJalousieCore::catalogRows($catalog);
+        $items=[];foreach($report['items']??[] as $item)if(is_array($item)&&is_string($item['ref']??null))$items[$item['ref']]=$item;
+        $cfg=json_decode($rawConfig,true)?:[];$mappings=[];
+        foreach(json_decode((string)($cfg['Mappings']??'[]'),true)?:[] as $m)
+            if(is_array($m)&&is_string($m['ref']??null))$mappings[$m['ref']]=$m;
+        $ready=$controllerSelected&&$controllerId>0&&$catalogHash!==''&&($report['mode']??'')==='manual'
+            &&!empty($cfg['Active'])&&!empty($cfg['ControlEnabled'])&&!empty($cfg['OwnershipConfirmed']);
+        $pages=[];$commands=[];$byFloor=[];
+        foreach($live as $ref=>$entry){
+            if(!in_array($entry['floor'],['EG','OG'],true))continue;
+            $byFloor[$entry['floor']][$entry['room']][$ref]=$entry;
+        }
+        $actions=static function(string $floor,string $group,array $refs)use($ready,$mappings,$items,$live,$controllerId,$rawConfig,$catalogHash,&$commands):array{
+            $result=[];
+            foreach(['open','close','shade'] as $i=>$scene){
+                $ok=$ready&&$refs!==[];$count=0;
+                // ROOM uses exact catalog room key. Guard mixed floors / stale mappings explicitly.
+                foreach([$live,$mappings,$items] as $source)foreach($source as $ref=>$entry)
+                    if(IAHJalousieCore::selected($entry,$group)&&!in_array($ref,$refs,true))$ok=false;
+                foreach($refs as $ref){
+                    $m=$mappings[$ref]??null;$item=$items[$ref]??null;$entry=$live[$ref]??null;
+                    if(!$m||!$item||!$entry||($m['room']??null)!==$entry['room']||($m['floor']??null)!==$floor
+                        ||($m['legacyAction']??null)!==$entry['legacyAction']||($item['room']??null)!==$entry['room']
+                        ||($item['floor']??null)!==$floor||empty($item['imported'])||($item['activationBlockers']??null)!==[]){$ok=false;continue;}
+                    // Match controller scene semantics: non-shading rollers are skipped for room shade.
+                    if($scene==='shade'&&($m['shadePolicy']??'none')==='none')continue;
+                    $target=IAHJalousieCore::target($m,$group,$scene);
+                    if($target===null||($target['tilt']??null)!==null&&empty($m['tiltSet'])){$ok=false;continue;}
+                    ++$count;
+                }
+                $hash=$ok&&$count?hash('sha256',serialize(['widget-blind-detail-v1',$controllerId,$rawConfig,$catalogHash,$floor,$group,$scene])):'';
+                $result['action'.$i]=$hash!=='';$result['hash'.$i]=$hash;
+                if($hash!=='')$commands[$hash]=['instance'=>$controllerId,'floor'=>$floor,'index'=>$i,'group'=>$group,'scene'=>$scene];
+            }
+            return $result;
+        };
+        foreach(['OG','EG'] as $floor){
+            $rooms=$byFloor[$floor]??[];$floorRows=[];
+            uasort($rooms,static fn($a,$b)=>strnatcasecmp((string)reset($a)['roomLabel'],(string)reset($b)['roomLabel']));
+            foreach($rooms as $room=>$entries){
+                $room=(string)$room;$title=(string)reset($entries)['roomLabel'];$page='R'.hash('sha256',$floor.'|'.$room);
+                uasort($entries,static fn($a,$b)=>strnatcasecmp($a['title'],$b['title']));
+                $devices=[];$positions=[];
+                foreach($entries as $ref=>$entry){
+                    $item=$items[$ref]??[];$value=null;$status='Keine Rückmeldung';
+                    if($controllerSelected){
+                        $status=$report?'Status unbekannt':'Status nicht aktuell';
+                        $feedback=(int)($item['ids']['positionFeedback']??0);
+                        if($feedback>0&&$feedback!==(int)($item['ids']['positionSet']??0)
+                            &&($item['room']??null)===$entry['room']&&($item['floor']??null)===$floor
+                            &&!in_array('position_feedback_unverified',$item['issues']??[],true)&&!in_array('feedback_command_same',$item['issues']??[],true))
+                            $value=IAHJalousieCore::percent($item['position']??null);
+                    }elseif($entry['catalogPosition']>0&&$entry['catalogPosition']!==$entry['legacyAction']){
+                        $leaf=$catalog;foreach($entry['path'] as $segment)$leaf=is_array($leaf)?($leaf[$segment]??[]):[];
+                        $vars=(array)($leaf['ai']['variables']??[]);
+                        if(!in_array($entry['catalogPosition'],[(int)($vars['targetPosition']??0),(int)($vars['action']??0),(int)($leaf['wert']??0)],true))
+                            $value=IAHJalousieCore::percent($read($entry['catalogPosition']));
+                    }
+                    if($value!==null){$positions[]=$value;$status=$value.' % Position'.($controllerSelected&&empty($item['reviewed'])?' (ungeprüft)':'');}
+                    $name=preg_replace('/\s+\d+%\s*(?:\(B\))?$/u','',$entry['title'])??$entry['title'];
+                    $short=preg_replace('/^'.preg_quote($title,'/').'\s+/iu','',$name);
+                    if(is_string($short)&&trim($short)!=='')$name=$short;
+                    $devices[]=['title'=>$name,'status'=>$status,'next'=>'','floor'=>$floor]
+                        +$actions($floor,'DEVICE:'.$ref,[$ref]);
+                }
+                $summary=count($devices).' Jalousien'.($positions?' · '.round(array_sum($positions)/count($positions)).' % Ø':'');
+                if(count($positions)<count($devices))$summary.=' · '.(count($devices)-count($positions)).' ohne Status';
+                $floorRows[]=['title'=>$title,'status'=>$summary,'next'=>$page,'floor'=>$floor]
+                    +$actions($floor,'ROOM:'.$room,array_keys($entries));
+                $pages[$page]=['title'=>$title,'parent'=>$floor,'rows'=>$devices];
+            }
+            $pages[$floor]=['title'=>self::FLOORS[$floor],'parent'=>'home','rows'=>$floorRows];
+        }
+        return ['pages'=>$pages,'commands'=>$commands];
+    }
+
     /** A selector is effective only against the currently enabled, confirmed PROD rule.
      * Hash includes the exact rule content so cached widget buttons cannot launch a changed rule.
      */
@@ -208,9 +296,9 @@ final class IAHWidgetManager
     {
         $rows=[];
         foreach(self::FLOORS as $floor=>$title) {
-            $row=['id'=>$floor,'title'=>$title,'status'=>self::summary($ids,$kind,$floor,$read)];
+            $row=['id'=>$floor,'title'=>$title,'status'=>$kind==='blinds'&&$floor==='KG'?'Nicht vorhanden':self::summary($ids,$kind,$floor,$read)];
             foreach(array_keys(self::ACTIONS[$kind]??[]) as $i) {
-                $r=$allow?self::rule($rules,(string)($config['WidgetRule_'.$kind.'_'.$floor.'_'.$i]??'')):null;
+                $r=$allow&&($kind!=='blinds'||self::blindFloorVisible($floor))?self::rule($rules,(string)($config['WidgetRule_'.$kind.'_'.$floor.'_'.$i]??'')):null;
                 $row['action'.$i]=$r!==null;
                 $row['hash'.$i]=$r['hash']??'';
             }

@@ -30,6 +30,19 @@
         "backgroundColor": "#101923",
         "item": {
           "type": "Container",
+          "id": "blindNavigation",
+          "bind": [
+            {
+              "name": "PageKey",
+              "type": "string",
+              "value": "home"
+            },
+            {
+              "name": "Offset",
+              "type": "number",
+              "value": 0
+            }
+          ],
           "paddingLeft": "${viewport.width * 0.04}",
           "paddingRight": "${viewport.width * 0.04}",
           "paddingTop": "${viewport.height * 0.018}",
@@ -46,12 +59,58 @@
               "justifyContent": "spaceBetween",
               "items": [
                 {
+                  "type": "TouchWrapper",
+                  "width": "${viewport.width * 0.13}",
+                  "height": "${viewport.height * 0.080}",
+                  "disabled": "${!(true)}",
+                  "accessibilityLabel": "Zurück",
+                  "onPress": {
+                    "type": "Sequential",
+                    "commands": [
+                      {
+                        "type": "SetValue",
+                        "componentId": "blindNavigation",
+                        "property": "Offset",
+                        "value": 0
+                      },
+                      {
+                        "type": "SetValue",
+                        "componentId": "blindNavigation",
+                        "property": "PageKey",
+                        "value": "${state && state.enabled && state.details && state.details[PageKey] ? state.details[PageKey].parent : 'home'}"
+                      }
+                    ]
+                  },
+                  "item": {
+                    "type": "Frame",
+                    "height": "100%",
+                    "width": "100%",
+                    "borderRadius": "${viewport.width * 0.025}",
+                    "borderWidth": "1dp",
+                    "borderColor": "${(false) ? '#304B5B' : '#344A5A'}",
+                    "backgroundColor": "${(false) ? '#304B5B' : ((true) ? '#304B5B' : '#293B49')}",
+                    "item": {
+                      "type": "Text",
+                      "text": "‹",
+                      "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                      "color": "${(true || false) ? '#FFFFFF' : '#A8B6C5'}",
+                      "maxLines": 1,
+                      "width": "100%",
+                      "height": "100%",
+                      "fontWeight": 500,
+                      "textAlign": "center",
+                      "textAlignVertical": "center"
+                    }
+                  },
+                  "display": "${PageKey == 'home' ? 'none' : 'normal'}"
+                },
+                {
                   "type": "Text",
-                  "text": "Jalousien",
+                  "text": "${PageKey == 'home' ? 'Jalousien' : (state && state.enabled && state.details && state.details[PageKey] ? state.details[PageKey].title : 'Jalousien')}",
                   "fontSize": "${viewport.width < 220 ? 14 : (viewport.width < 320 ? 20 : 27)}",
                   "color": "#FFFFFF",
                   "maxLines": 1,
-                  "width": "${viewport.width * 0.70}",
+                  "width": "${viewport.width * (PageKey == 'home' ? 0.70 : 0.58)}",
                   "height": "100%",
                   "textAlignVertical": "center",
                   "fontWeight": "bold"
@@ -98,57 +157,219 @@
               ]
             },
             {
-              "type": "Frame",
+              "type": "Container",
               "width": "100%",
-              "height": "${viewport.height * 0.196}",
-              "backgroundColor": "#1D2B38",
-              "borderRadius": "${viewport.width * 0.034}",
-              "borderWidth": "1dp",
-              "borderColor": "#334957",
-              "item": {
-                "type": "Container",
-                "width": "100%",
-                "height": "100%",
-                "direction": "column",
-                "paddingLeft": "${viewport.width * 0.019}",
-                "paddingRight": "${viewport.width * 0.019}",
-                "justifyContent": "center",
-                "alignItems": "stretch",
-                "items": [
-                  {
-                    "type": "Text",
-                    "text": "${state && state.enabled && state.mode && state.mode.status == 'day' ? 'Hausmodus · Tag' : (state && state.enabled && state.mode && state.mode.status == 'night' ? 'Hausmodus · Nacht' : 'Hausmodus · unbekannt')}",
-                    "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
-                    "color": "${state && state.enabled && state.mode && state.mode.status == 'day' ? '#FFD58C' : (state && state.enabled && state.mode && state.mode.status == 'night' ? '#B6C9FF' : '#CBD5E1')}",
-                    "maxLines": 1,
-                    "width": "100%",
-                    "height": "${viewport.height * 0.056}",
-                    "fontWeight": "bold",
-                    "textAlignVertical": "center"
-                  },
-                  {
+              "height": "${viewport.height * 0.80}",
+              "display": "${PageKey == 'home' ? 'normal' : 'none'}",
+              "items": [
+                {
+                  "type": "Frame",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.196}",
+                  "backgroundColor": "#1D2B38",
+                  "borderRadius": "${viewport.width * 0.034}",
+                  "borderWidth": "1dp",
+                  "borderColor": "#334957",
+                  "item": {
                     "type": "Container",
-                    "direction": "row",
                     "width": "100%",
-                    "height": "${viewport.height * 0.109}",
+                    "height": "100%",
+                    "direction": "column",
+                    "paddingLeft": "${viewport.width * 0.019}",
+                    "paddingRight": "${viewport.width * 0.019}",
+                    "justifyContent": "center",
+                    "alignItems": "stretch",
+                    "items": [
+                      {
+                        "type": "Text",
+                        "text": "${state && state.enabled && state.mode && state.mode.status == 'day' ? 'Hausmodus · Tag' : (state && state.enabled && state.mode && state.mode.status == 'night' ? 'Hausmodus · Nacht' : 'Hausmodus · unbekannt')}",
+                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
+                        "color": "${state && state.enabled && state.mode && state.mode.status == 'day' ? '#FFD58C' : (state && state.enabled && state.mode && state.mode.status == 'night' ? '#B6C9FF' : '#CBD5E1')}",
+                        "maxLines": 1,
+                        "width": "100%",
+                        "height": "${viewport.height * 0.056}",
+                        "fontWeight": "bold",
+                        "textAlignVertical": "center"
+                      },
+                      {
+                        "type": "Container",
+                        "direction": "row",
+                        "width": "100%",
+                        "height": "${viewport.height * 0.109}",
+                        "justifyContent": "spaceBetween",
+                        "alignItems": "center",
+                        "items": [
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.425}",
+                            "height": "${viewport.height * 0.10}",
+                            "disabled": "${!(state && state.enabled && state.mode && state.actions && state.mode.action0)}",
+                            "accessibilityLabel": "☀ Tag",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "MODE",
+                                0,
+                                "${state.mode.hash0}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(state && state.enabled && state.mode && state.mode.status == 'day') ? '#8C641C' : '#344A5A'}",
+                              "backgroundColor": "${(state && state.enabled && state.mode && state.mode.status == 'day') ? '#8C641C' : ((state && state.enabled && state.mode && state.actions && state.mode.action0) ? '#775324' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "☀ Tag",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.mode && state.actions && state.mode.action0 || state && state.enabled && state.mode && state.mode.status == 'day') ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.425}",
+                            "height": "${viewport.height * 0.10}",
+                            "disabled": "${!(state && state.enabled && state.mode && state.actions && state.mode.action1)}",
+                            "accessibilityLabel": "☾ Nacht",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "MODE",
+                                1,
+                                "${state.mode.hash1}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(state && state.enabled && state.mode && state.mode.status == 'night') ? '#4863A8' : '#344A5A'}",
+                              "backgroundColor": "${(state && state.enabled && state.mode && state.mode.status == 'night') ? '#4863A8' : ((state && state.enabled && state.mode && state.actions && state.mode.action1) ? '#334E80' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "☾ Nacht",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.mode && state.actions && state.mode.action1 || state && state.enabled && state.mode && state.mode.status == 'night') ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "Frame",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.185}",
+                  "backgroundColor": "#1D2B38",
+                  "borderRadius": "${viewport.width * 0.034}",
+                  "borderWidth": "1dp",
+                  "borderColor": "#334957",
+                  "item": {
+                    "type": "Container",
+                    "width": "100%",
+                    "height": "100%",
+                    "direction": "row",
+                    "paddingLeft": "${viewport.width * 0.019}",
+                    "paddingRight": "${viewport.width * 0.019}",
                     "justifyContent": "spaceBetween",
                     "alignItems": "center",
                     "items": [
                       {
                         "type": "TouchWrapper",
-                        "width": "${viewport.width * 0.425}",
-                        "height": "${viewport.height * 0.10}",
-                        "disabled": "${!(state && state.enabled && state.mode && state.actions && state.mode.action0)}",
-                        "accessibilityLabel": "☀ Tag",
+                        "width": "${viewport.width * 0.365}",
+                        "height": "100%",
+                        "accessibilityLabel": "Obergeschoss Räume öffnen",
+                        "disabled": "${!(state && state.enabled && state.details && state.details['OG'])}",
+                        "onPress": {
+                          "type": "Sequential",
+                          "commands": [
+                            {
+                              "type": "SetValue",
+                              "componentId": "blindNavigation",
+                              "property": "Offset",
+                              "value": 0
+                            },
+                            {
+                              "type": "SetValue",
+                              "componentId": "blindNavigation",
+                              "property": "PageKey",
+                              "value": "OG"
+                            }
+                          ]
+                        },
+                        "item": {
+                          "type": "Container",
+                          "width": "${viewport.width * 0.365}",
+                          "height": "100%",
+                          "justifyContent": "center",
+                          "items": [
+                            {
+                              "type": "Text",
+                              "text": "${viewport.width < 300 ? 'OG ›' : 'Obergeschoss ›'}",
+                              "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
+                              "color": "#FFFFFF",
+                              "maxLines": 1,
+                              "fontWeight": "bold",
+                              "width": "100%"
+                            },
+                            {
+                              "type": "Text",
+                              "text": "${state && state.enabled && state.rows[0] ? state.rows[0].status : 'Keine Daten'}",
+                              "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
+                              "color": "#9EADBC",
+                              "maxLines": 2,
+                              "width": "100%"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action0)}",
+                        "accessibilityLabel": "Obergeschoss · Öffnen",
                         "onPress": {
                           "type": "SendEvent",
                           "arguments": [
                             "iahWidgetV1",
                             "blinds",
                             "rule",
-                            "MODE",
+                            "OG",
                             0,
-                            "${state.mode.hash0}"
+                            "${state.rows[0].hash0}"
                           ],
                           "flags": {
                             "interactionMode": "INLINE"
@@ -160,13 +381,13 @@
                           "width": "100%",
                           "borderRadius": "${viewport.width * 0.025}",
                           "borderWidth": "1dp",
-                          "borderColor": "${(state && state.enabled && state.mode && state.mode.status == 'day') ? '#8C641C' : '#344A5A'}",
-                          "backgroundColor": "${(state && state.enabled && state.mode && state.mode.status == 'day') ? '#8C641C' : ((state && state.enabled && state.mode && state.actions && state.mode.action0) ? '#775324' : '#293B49')}",
+                          "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.rows[0] && state.actions && state.rows[0].action0) ? '#18695E' : '#293B49')}",
                           "item": {
                             "type": "Text",
-                            "text": "☀ Tag",
+                            "text": "${viewport.width < 300 ? '↑' : '↑ Auf'}",
                             "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                            "color": "${(state && state.enabled && state.mode && state.actions && state.mode.action0 || state && state.enabled && state.mode && state.mode.status == 'day') ? '#FFFFFF' : '#A8B6C5'}",
+                            "color": "${(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
                             "maxLines": 1,
                             "width": "100%",
                             "height": "100%",
@@ -178,19 +399,19 @@
                       },
                       {
                         "type": "TouchWrapper",
-                        "width": "${viewport.width * 0.425}",
-                        "height": "${viewport.height * 0.10}",
-                        "disabled": "${!(state && state.enabled && state.mode && state.actions && state.mode.action1)}",
-                        "accessibilityLabel": "☾ Nacht",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action1)}",
+                        "accessibilityLabel": "Obergeschoss · Schließen",
                         "onPress": {
                           "type": "SendEvent",
                           "arguments": [
                             "iahWidgetV1",
                             "blinds",
                             "rule",
-                            "MODE",
+                            "OG",
                             1,
-                            "${state.mode.hash1}"
+                            "${state.rows[0].hash1}"
                           ],
                           "flags": {
                             "interactionMode": "INLINE"
@@ -202,13 +423,55 @@
                           "width": "100%",
                           "borderRadius": "${viewport.width * 0.025}",
                           "borderWidth": "1dp",
-                          "borderColor": "${(state && state.enabled && state.mode && state.mode.status == 'night') ? '#4863A8' : '#344A5A'}",
-                          "backgroundColor": "${(state && state.enabled && state.mode && state.mode.status == 'night') ? '#4863A8' : ((state && state.enabled && state.mode && state.actions && state.mode.action1) ? '#334E80' : '#293B49')}",
+                          "borderColor": "${(false) ? '#395772' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.rows[0] && state.actions && state.rows[0].action1) ? '#395772' : '#293B49')}",
                           "item": {
                             "type": "Text",
-                            "text": "☾ Nacht",
+                            "text": "${viewport.width < 300 ? '↓' : '↓ Zu'}",
                             "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                            "color": "${(state && state.enabled && state.mode && state.actions && state.mode.action1 || state && state.enabled && state.mode && state.mode.status == 'night') ? '#FFFFFF' : '#A8B6C5'}",
+                            "color": "${(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                            "maxLines": 1,
+                            "width": "100%",
+                            "height": "100%",
+                            "fontWeight": 500,
+                            "textAlign": "center",
+                            "textAlignVertical": "center"
+                          }
+                        }
+                      },
+                      {
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action2)}",
+                        "accessibilityLabel": "Obergeschoss · Beschatten",
+                        "onPress": {
+                          "type": "SendEvent",
+                          "arguments": [
+                            "iahWidgetV1",
+                            "blinds",
+                            "rule",
+                            "OG",
+                            2,
+                            "${state.rows[0].hash2}"
+                          ],
+                          "flags": {
+                            "interactionMode": "INLINE"
+                          }
+                        },
+                        "item": {
+                          "type": "Frame",
+                          "height": "100%",
+                          "width": "100%",
+                          "borderRadius": "${viewport.width * 0.025}",
+                          "borderWidth": "1dp",
+                          "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[0] && state.actions && state.rows[0].action2) ? '#865C23' : '#293B49')}",
+                          "item": {
+                            "type": "Text",
+                            "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                            "color": "${(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
                             "maxLines": 1,
                             "width": "100%",
                             "height": "100%",
@@ -219,702 +482,1190 @@
                         }
                       }
                     ]
-                  }
-                ]
-              },
-              "spacing": "${viewport.height * 0.010}"
-            },
-            {
-              "type": "Frame",
-              "width": "100%",
-              "height": "${viewport.height * 0.139}",
-              "backgroundColor": "#1D2B38",
-              "borderRadius": "${viewport.width * 0.034}",
-              "borderWidth": "1dp",
-              "borderColor": "#334957",
-              "item": {
-                "type": "Container",
-                "width": "100%",
-                "height": "100%",
-                "direction": "row",
-                "paddingLeft": "${viewport.width * 0.019}",
-                "paddingRight": "${viewport.width * 0.019}",
-                "justifyContent": "spaceBetween",
-                "alignItems": "center",
-                "items": [
-                  {
+                  },
+                  "spacing": "${viewport.height * 0.012}"
+                },
+                {
+                  "type": "Frame",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.185}",
+                  "backgroundColor": "#1D2B38",
+                  "borderRadius": "${viewport.width * 0.034}",
+                  "borderWidth": "1dp",
+                  "borderColor": "#334957",
+                  "item": {
                     "type": "Container",
-                    "width": "${viewport.width * 0.365}",
+                    "width": "100%",
                     "height": "100%",
-                    "justifyContent": "center",
+                    "direction": "row",
+                    "paddingLeft": "${viewport.width * 0.019}",
+                    "paddingRight": "${viewport.width * 0.019}",
+                    "justifyContent": "spaceBetween",
+                    "alignItems": "center",
                     "items": [
                       {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? 'OG' : 'Obergeschoss'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
-                        "color": "#FFFFFF",
-                        "maxLines": 1,
-                        "fontWeight": "bold",
-                        "width": "100%"
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.365}",
+                        "height": "100%",
+                        "accessibilityLabel": "Erdgeschoss Räume öffnen",
+                        "disabled": "${!(state && state.enabled && state.details && state.details['EG'])}",
+                        "onPress": {
+                          "type": "Sequential",
+                          "commands": [
+                            {
+                              "type": "SetValue",
+                              "componentId": "blindNavigation",
+                              "property": "Offset",
+                              "value": 0
+                            },
+                            {
+                              "type": "SetValue",
+                              "componentId": "blindNavigation",
+                              "property": "PageKey",
+                              "value": "EG"
+                            }
+                          ]
+                        },
+                        "item": {
+                          "type": "Container",
+                          "width": "${viewport.width * 0.365}",
+                          "height": "100%",
+                          "justifyContent": "center",
+                          "items": [
+                            {
+                              "type": "Text",
+                              "text": "${viewport.width < 300 ? 'EG ›' : 'Erdgeschoss ›'}",
+                              "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
+                              "color": "#FFFFFF",
+                              "maxLines": 1,
+                              "fontWeight": "bold",
+                              "width": "100%"
+                            },
+                            {
+                              "type": "Text",
+                              "text": "${state && state.enabled && state.rows[1] ? state.rows[1].status : 'Keine Daten'}",
+                              "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
+                              "color": "#9EADBC",
+                              "maxLines": 2,
+                              "width": "100%"
+                            }
+                          ]
+                        }
                       },
                       {
-                        "type": "Text",
-                        "text": "${state && state.enabled && state.rows[0] ? state.rows[0].status : 'Keine Daten'}",
-                        "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
-                        "color": "#9EADBC",
-                        "maxLines": 2,
-                        "width": "100%"
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action0)}",
+                        "accessibilityLabel": "Erdgeschoss · Öffnen",
+                        "onPress": {
+                          "type": "SendEvent",
+                          "arguments": [
+                            "iahWidgetV1",
+                            "blinds",
+                            "rule",
+                            "EG",
+                            0,
+                            "${state.rows[1].hash0}"
+                          ],
+                          "flags": {
+                            "interactionMode": "INLINE"
+                          }
+                        },
+                        "item": {
+                          "type": "Frame",
+                          "height": "100%",
+                          "width": "100%",
+                          "borderRadius": "${viewport.width * 0.025}",
+                          "borderWidth": "1dp",
+                          "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.rows[1] && state.actions && state.rows[1].action0) ? '#18695E' : '#293B49')}",
+                          "item": {
+                            "type": "Text",
+                            "text": "${viewport.width < 300 ? '↑' : '↑ Auf'}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                            "color": "${(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                            "maxLines": 1,
+                            "width": "100%",
+                            "height": "100%",
+                            "fontWeight": 500,
+                            "textAlign": "center",
+                            "textAlignVertical": "center"
+                          }
+                        }
+                      },
+                      {
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action1)}",
+                        "accessibilityLabel": "Erdgeschoss · Schließen",
+                        "onPress": {
+                          "type": "SendEvent",
+                          "arguments": [
+                            "iahWidgetV1",
+                            "blinds",
+                            "rule",
+                            "EG",
+                            1,
+                            "${state.rows[1].hash1}"
+                          ],
+                          "flags": {
+                            "interactionMode": "INLINE"
+                          }
+                        },
+                        "item": {
+                          "type": "Frame",
+                          "height": "100%",
+                          "width": "100%",
+                          "borderRadius": "${viewport.width * 0.025}",
+                          "borderWidth": "1dp",
+                          "borderColor": "${(false) ? '#395772' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.rows[1] && state.actions && state.rows[1].action1) ? '#395772' : '#293B49')}",
+                          "item": {
+                            "type": "Text",
+                            "text": "${viewport.width < 300 ? '↓' : '↓ Zu'}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                            "color": "${(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                            "maxLines": 1,
+                            "width": "100%",
+                            "height": "100%",
+                            "fontWeight": 500,
+                            "textAlign": "center",
+                            "textAlignVertical": "center"
+                          }
+                        }
+                      },
+                      {
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action2)}",
+                        "accessibilityLabel": "Erdgeschoss · Beschatten",
+                        "onPress": {
+                          "type": "SendEvent",
+                          "arguments": [
+                            "iahWidgetV1",
+                            "blinds",
+                            "rule",
+                            "EG",
+                            2,
+                            "${state.rows[1].hash2}"
+                          ],
+                          "flags": {
+                            "interactionMode": "INLINE"
+                          }
+                        },
+                        "item": {
+                          "type": "Frame",
+                          "height": "100%",
+                          "width": "100%",
+                          "borderRadius": "${viewport.width * 0.025}",
+                          "borderWidth": "1dp",
+                          "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[1] && state.actions && state.rows[1].action2) ? '#865C23' : '#293B49')}",
+                          "item": {
+                            "type": "Text",
+                            "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                            "color": "${(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                            "maxLines": 1,
+                            "width": "100%",
+                            "height": "100%",
+                            "fontWeight": 500,
+                            "textAlign": "center",
+                            "textAlignVertical": "center"
+                          }
+                        }
                       }
                     ]
                   },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action0)}",
-                    "accessibilityLabel": "Obergeschoss · Öffnen",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "OG",
-                        0,
-                        "${state.rows[0].hash0}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.rows[0] && state.actions && state.rows[0].action0) ? '#18695E' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? '↑' : '↑ Auf'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action1)}",
-                    "accessibilityLabel": "Obergeschoss · Schließen",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "OG",
-                        1,
-                        "${state.rows[0].hash1}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#395772' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.rows[0] && state.actions && state.rows[0].action1) ? '#395772' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? '↓' : '↓ Zu'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action2)}",
-                    "accessibilityLabel": "Obergeschoss · Beschatten",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "OG",
-                        2,
-                        "${state.rows[0].hash2}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[0] && state.actions && state.rows[0].action2) ? '#865C23' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[0] && state.actions && state.rows[0].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  }
-                ]
-              },
-              "spacing": "${viewport.height * 0.010}"
-            },
-            {
-              "type": "Frame",
-              "width": "100%",
-              "height": "${viewport.height * 0.139}",
-              "backgroundColor": "#1D2B38",
-              "borderRadius": "${viewport.width * 0.034}",
-              "borderWidth": "1dp",
-              "borderColor": "#334957",
-              "item": {
-                "type": "Container",
-                "width": "100%",
-                "height": "100%",
-                "direction": "row",
-                "paddingLeft": "${viewport.width * 0.019}",
-                "paddingRight": "${viewport.width * 0.019}",
-                "justifyContent": "spaceBetween",
-                "alignItems": "center",
-                "items": [
-                  {
+                  "spacing": "${viewport.height * 0.012}"
+                },
+                {
+                  "type": "Frame",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.185}",
+                  "backgroundColor": "#1D2B38",
+                  "borderRadius": "${viewport.width * 0.034}",
+                  "borderWidth": "1dp",
+                  "borderColor": "#334957",
+                  "item": {
                     "type": "Container",
-                    "width": "${viewport.width * 0.365}",
+                    "width": "100%",
                     "height": "100%",
-                    "justifyContent": "center",
+                    "direction": "row",
+                    "paddingLeft": "${viewport.width * 0.019}",
+                    "paddingRight": "${viewport.width * 0.019}",
+                    "justifyContent": "spaceBetween",
+                    "alignItems": "center",
                     "items": [
                       {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? 'EG' : 'Erdgeschoss'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
-                        "color": "#FFFFFF",
-                        "maxLines": 1,
-                        "fontWeight": "bold",
-                        "width": "100%"
+                        "type": "Container",
+                        "width": "${viewport.width * 0.365}",
+                        "height": "100%",
+                        "justifyContent": "center",
+                        "items": [
+                          {
+                            "type": "Text",
+                            "text": "${viewport.width < 300 ? 'Haus' : 'Ganzes Haus'}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
+                            "color": "#FFFFFF",
+                            "maxLines": 1,
+                            "fontWeight": "bold",
+                            "width": "100%"
+                          },
+                          {
+                            "type": "Text",
+                            "text": "${state && state.enabled && state.rows[3] ? state.rows[3].status : 'Keine Daten'}",
+                            "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
+                            "color": "#9EADBC",
+                            "maxLines": 2,
+                            "width": "100%"
+                          }
+                        ]
                       },
                       {
-                        "type": "Text",
-                        "text": "${state && state.enabled && state.rows[1] ? state.rows[1].status : 'Keine Daten'}",
-                        "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
-                        "color": "#9EADBC",
-                        "maxLines": 2,
-                        "width": "100%"
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action0)}",
+                        "accessibilityLabel": "Ganzes Haus · Öffnen",
+                        "onPress": {
+                          "type": "SendEvent",
+                          "arguments": [
+                            "iahWidgetV1",
+                            "blinds",
+                            "rule",
+                            "ALL",
+                            0,
+                            "${state.rows[3].hash0}"
+                          ],
+                          "flags": {
+                            "interactionMode": "INLINE"
+                          }
+                        },
+                        "item": {
+                          "type": "Frame",
+                          "height": "100%",
+                          "width": "100%",
+                          "borderRadius": "${viewport.width * 0.025}",
+                          "borderWidth": "1dp",
+                          "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.rows[3] && state.actions && state.rows[3].action0) ? '#18695E' : '#293B49')}",
+                          "item": {
+                            "type": "Text",
+                            "text": "${viewport.width < 300 ? '↑' : '↑ Auf'}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                            "color": "${(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                            "maxLines": 1,
+                            "width": "100%",
+                            "height": "100%",
+                            "fontWeight": 500,
+                            "textAlign": "center",
+                            "textAlignVertical": "center"
+                          }
+                        }
+                      },
+                      {
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action1)}",
+                        "accessibilityLabel": "Ganzes Haus · Schließen",
+                        "onPress": {
+                          "type": "SendEvent",
+                          "arguments": [
+                            "iahWidgetV1",
+                            "blinds",
+                            "rule",
+                            "ALL",
+                            1,
+                            "${state.rows[3].hash1}"
+                          ],
+                          "flags": {
+                            "interactionMode": "INLINE"
+                          }
+                        },
+                        "item": {
+                          "type": "Frame",
+                          "height": "100%",
+                          "width": "100%",
+                          "borderRadius": "${viewport.width * 0.025}",
+                          "borderWidth": "1dp",
+                          "borderColor": "${(false) ? '#395772' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.rows[3] && state.actions && state.rows[3].action1) ? '#395772' : '#293B49')}",
+                          "item": {
+                            "type": "Text",
+                            "text": "${viewport.width < 300 ? '↓' : '↓ Zu'}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                            "color": "${(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                            "maxLines": 1,
+                            "width": "100%",
+                            "height": "100%",
+                            "fontWeight": 500,
+                            "textAlign": "center",
+                            "textAlignVertical": "center"
+                          }
+                        }
+                      },
+                      {
+                        "type": "TouchWrapper",
+                        "width": "${viewport.width * 0.158}",
+                        "height": "${viewport.height * 0.101}",
+                        "disabled": "${!(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action2)}",
+                        "accessibilityLabel": "Ganzes Haus · Beschatten",
+                        "onPress": {
+                          "type": "SendEvent",
+                          "arguments": [
+                            "iahWidgetV1",
+                            "blinds",
+                            "rule",
+                            "ALL",
+                            2,
+                            "${state.rows[3].hash2}"
+                          ],
+                          "flags": {
+                            "interactionMode": "INLINE"
+                          }
+                        },
+                        "item": {
+                          "type": "Frame",
+                          "height": "100%",
+                          "width": "100%",
+                          "borderRadius": "${viewport.width * 0.025}",
+                          "borderWidth": "1dp",
+                          "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
+                          "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[3] && state.actions && state.rows[3].action2) ? '#865C23' : '#293B49')}",
+                          "item": {
+                            "type": "Text",
+                            "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                            "color": "${(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                            "maxLines": 1,
+                            "width": "100%",
+                            "height": "100%",
+                            "fontWeight": 500,
+                            "textAlign": "center",
+                            "textAlignVertical": "center"
+                          }
+                        }
                       }
                     ]
                   },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action0)}",
-                    "accessibilityLabel": "Erdgeschoss · Öffnen",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "EG",
-                        0,
-                        "${state.rows[1].hash0}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.rows[1] && state.actions && state.rows[1].action0) ? '#18695E' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? '↑' : '↑ Auf'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action1)}",
-                    "accessibilityLabel": "Erdgeschoss · Schließen",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "EG",
-                        1,
-                        "${state.rows[1].hash1}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#395772' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.rows[1] && state.actions && state.rows[1].action1) ? '#395772' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? '↓' : '↓ Zu'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action2)}",
-                    "accessibilityLabel": "Erdgeschoss · Beschatten",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "EG",
-                        2,
-                        "${state.rows[1].hash2}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[1] && state.actions && state.rows[1].action2) ? '#865C23' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[1] && state.actions && state.rows[1].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  }
-                ]
-              },
-              "spacing": "${viewport.height * 0.010}"
+                  "spacing": "${viewport.height * 0.012}"
+                }
+              ]
             },
             {
-              "type": "Frame",
+              "type": "Container",
               "width": "100%",
-              "height": "${viewport.height * 0.139}",
-              "backgroundColor": "#1D2B38",
-              "borderRadius": "${viewport.width * 0.034}",
-              "borderWidth": "1dp",
-              "borderColor": "#334957",
-              "item": {
-                "type": "Container",
-                "width": "100%",
-                "height": "100%",
-                "direction": "row",
-                "paddingLeft": "${viewport.width * 0.019}",
-                "paddingRight": "${viewport.width * 0.019}",
-                "justifyContent": "spaceBetween",
-                "alignItems": "center",
-                "items": [
-                  {
+              "height": "${viewport.height * 0.80}",
+              "display": "${PageKey != 'home' ? 'normal' : 'none'}",
+              "items": [
+                {
+                  "type": "Text",
+                  "text": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows.length > Offset ? '' : 'Keine Jalousien vorhanden'}",
+                  "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
+                  "color": "#9EADBC",
+                  "maxLines": 1,
+                  "textAlign": "center",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.225}",
+                  "display": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows.length > Offset ? 'none' : 'normal'}"
+                },
+                {
+                  "type": "Frame",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.225}",
+                  "backgroundColor": "#1D2B38",
+                  "borderRadius": "${viewport.width * 0.034}",
+                  "borderWidth": "1dp",
+                  "borderColor": "#334957",
+                  "item": {
                     "type": "Container",
-                    "width": "${viewport.width * 0.365}",
+                    "width": "100%",
                     "height": "100%",
+                    "direction": "column",
+                    "paddingLeft": "${viewport.width * 0.019}",
+                    "paddingRight": "${viewport.width * 0.019}",
                     "justifyContent": "center",
+                    "alignItems": "stretch",
                     "items": [
                       {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? 'KG' : 'Keller'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
-                        "color": "#FFFFFF",
-                        "maxLines": 1,
-                        "fontWeight": "bold",
-                        "width": "100%"
+                        "type": "Container",
+                        "direction": "row",
+                        "width": "100%",
+                        "height": "${viewport.height * 0.058}",
+                        "alignItems": "center",
+                        "justifyContent": "spaceBetween",
+                        "items": [
+                          {
+                            "type": "Text",
+                            "text": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] ? state.details[PageKey].rows[Offset + 0].title : ''}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
+                            "color": "#FFFFFF",
+                            "maxLines": 1,
+                            "width": "${viewport.width * 0.72}",
+                            "fontWeight": "bold"
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.13}",
+                            "height": "${viewport.height * 0.055}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.details[PageKey].rows[Offset + 0].next != '')}",
+                            "accessibilityLabel": "Raum öffnen",
+                            "onPress": {
+                              "type": "Sequential",
+                              "commands": [
+                                {
+                                  "type": "SetValue",
+                                  "componentId": "blindNavigation",
+                                  "property": "Offset",
+                                  "value": 0
+                                },
+                                {
+                                  "type": "SetValue",
+                                  "componentId": "blindNavigation",
+                                  "property": "PageKey",
+                                  "value": "${state.details[PageKey].rows[Offset + 0].next}"
+                                }
+                              ]
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#304B5B' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#304B5B' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.details[PageKey].rows[Offset + 0].next != '') ? '#304B5B' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "›",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.details[PageKey].rows[Offset + 0].next != '' || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            },
+                            "display": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.details[PageKey].rows[Offset + 0].next != '' ? 'normal' : 'none'}"
+                          }
+                        ]
                       },
                       {
                         "type": "Text",
-                        "text": "${state && state.enabled && state.rows[2] ? state.rows[2].status : 'Keine Daten'}",
+                        "text": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] ? state.details[PageKey].rows[Offset + 0].status : ''}",
                         "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
                         "color": "#9EADBC",
-                        "maxLines": 2,
-                        "width": "100%"
+                        "maxLines": 1,
+                        "width": "100%",
+                        "height": "${viewport.height * 0.047}"
+                      },
+                      {
+                        "type": "Container",
+                        "width": "100%",
+                        "height": "${viewport.height * 0.091}",
+                        "direction": "row",
+                        "justifyContent": "spaceBetween",
+                        "items": [
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action0)}",
+                            "accessibilityLabel": "Öffnen",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 0].floor}",
+                                0,
+                                "${state.details[PageKey].rows[Offset + 0].hash0}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action0) ? '#18695E' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '↑' : '↑ Auf'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action1)}",
+                            "accessibilityLabel": "Schließen",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 0].floor}",
+                                1,
+                                "${state.details[PageKey].rows[Offset + 0].hash1}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#395772' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action1) ? '#395772' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '↓' : '↓ Zu'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action2)}",
+                            "accessibilityLabel": "Beschatten",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 0].floor}",
+                                2,
+                                "${state.details[PageKey].rows[Offset + 0].hash2}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action2) ? '#865C23' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '☀' : '☀'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] && state.actions && state.details[PageKey].rows[Offset + 0].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          }
+                        ]
                       }
                     ]
                   },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[2] && state.actions && state.rows[2].action0)}",
-                    "accessibilityLabel": "Keller · Öffnen",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "KG",
-                        0,
-                        "${state.rows[2].hash0}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.rows[2] && state.actions && state.rows[2].action0) ? '#18695E' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? '↑' : '↑ Auf'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[2] && state.actions && state.rows[2].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[2] && state.actions && state.rows[2].action1)}",
-                    "accessibilityLabel": "Keller · Schließen",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "KG",
-                        1,
-                        "${state.rows[2].hash1}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#395772' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.rows[2] && state.actions && state.rows[2].action1) ? '#395772' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? '↓' : '↓ Zu'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[2] && state.actions && state.rows[2].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[2] && state.actions && state.rows[2].action2)}",
-                    "accessibilityLabel": "Keller · Beschatten",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "KG",
-                        2,
-                        "${state.rows[2].hash2}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[2] && state.actions && state.rows[2].action2) ? '#865C23' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[2] && state.actions && state.rows[2].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  }
-                ]
-              },
-              "spacing": "${viewport.height * 0.010}"
-            },
-            {
-              "type": "Frame",
-              "width": "100%",
-              "height": "${viewport.height * 0.139}",
-              "backgroundColor": "#1D2B38",
-              "borderRadius": "${viewport.width * 0.034}",
-              "borderWidth": "1dp",
-              "borderColor": "#334957",
-              "item": {
-                "type": "Container",
-                "width": "100%",
-                "height": "100%",
-                "direction": "row",
-                "paddingLeft": "${viewport.width * 0.019}",
-                "paddingRight": "${viewport.width * 0.019}",
-                "justifyContent": "spaceBetween",
-                "alignItems": "center",
-                "items": [
-                  {
+                  "display": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 0] ? 'normal' : 'none'}"
+                },
+                {
+                  "type": "Frame",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.225}",
+                  "backgroundColor": "#1D2B38",
+                  "borderRadius": "${viewport.width * 0.034}",
+                  "borderWidth": "1dp",
+                  "borderColor": "#334957",
+                  "item": {
                     "type": "Container",
-                    "width": "${viewport.width * 0.365}",
+                    "width": "100%",
                     "height": "100%",
+                    "direction": "column",
+                    "paddingLeft": "${viewport.width * 0.019}",
+                    "paddingRight": "${viewport.width * 0.019}",
                     "justifyContent": "center",
+                    "alignItems": "stretch",
                     "items": [
                       {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? 'Haus' : 'Ganzes Haus'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
-                        "color": "#FFFFFF",
-                        "maxLines": 1,
-                        "fontWeight": "bold",
-                        "width": "100%"
+                        "type": "Container",
+                        "direction": "row",
+                        "width": "100%",
+                        "height": "${viewport.height * 0.058}",
+                        "alignItems": "center",
+                        "justifyContent": "spaceBetween",
+                        "items": [
+                          {
+                            "type": "Text",
+                            "text": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] ? state.details[PageKey].rows[Offset + 1].title : ''}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
+                            "color": "#FFFFFF",
+                            "maxLines": 1,
+                            "width": "${viewport.width * 0.72}",
+                            "fontWeight": "bold"
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.13}",
+                            "height": "${viewport.height * 0.055}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.details[PageKey].rows[Offset + 1].next != '')}",
+                            "accessibilityLabel": "Raum öffnen",
+                            "onPress": {
+                              "type": "Sequential",
+                              "commands": [
+                                {
+                                  "type": "SetValue",
+                                  "componentId": "blindNavigation",
+                                  "property": "Offset",
+                                  "value": 0
+                                },
+                                {
+                                  "type": "SetValue",
+                                  "componentId": "blindNavigation",
+                                  "property": "PageKey",
+                                  "value": "${state.details[PageKey].rows[Offset + 1].next}"
+                                }
+                              ]
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#304B5B' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#304B5B' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.details[PageKey].rows[Offset + 1].next != '') ? '#304B5B' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "›",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.details[PageKey].rows[Offset + 1].next != '' || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            },
+                            "display": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.details[PageKey].rows[Offset + 1].next != '' ? 'normal' : 'none'}"
+                          }
+                        ]
                       },
                       {
                         "type": "Text",
-                        "text": "${state && state.enabled && state.rows[3] ? state.rows[3].status : 'Keine Daten'}",
+                        "text": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] ? state.details[PageKey].rows[Offset + 1].status : ''}",
                         "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
                         "color": "#9EADBC",
-                        "maxLines": 2,
-                        "width": "100%"
+                        "maxLines": 1,
+                        "width": "100%",
+                        "height": "${viewport.height * 0.047}"
+                      },
+                      {
+                        "type": "Container",
+                        "width": "100%",
+                        "height": "${viewport.height * 0.091}",
+                        "direction": "row",
+                        "justifyContent": "spaceBetween",
+                        "items": [
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action0)}",
+                            "accessibilityLabel": "Öffnen",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 1].floor}",
+                                0,
+                                "${state.details[PageKey].rows[Offset + 1].hash0}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action0) ? '#18695E' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '↑' : '↑ Auf'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action1)}",
+                            "accessibilityLabel": "Schließen",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 1].floor}",
+                                1,
+                                "${state.details[PageKey].rows[Offset + 1].hash1}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#395772' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action1) ? '#395772' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '↓' : '↓ Zu'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action2)}",
+                            "accessibilityLabel": "Beschatten",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 1].floor}",
+                                2,
+                                "${state.details[PageKey].rows[Offset + 1].hash2}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action2) ? '#865C23' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '☀' : '☀'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] && state.actions && state.details[PageKey].rows[Offset + 1].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          }
+                        ]
                       }
                     ]
                   },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action0)}",
-                    "accessibilityLabel": "Ganzes Haus · Öffnen",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "ALL",
-                        0,
-                        "${state.rows[3].hash0}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
-                    },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.rows[3] && state.actions && state.rows[3].action0) ? '#18695E' : '#293B49')}",
-                      "item": {
+                  "display": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 1] ? 'normal' : 'none'}",
+                  "spacing": "${viewport.height * 0.012}"
+                },
+                {
+                  "type": "Frame",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.225}",
+                  "backgroundColor": "#1D2B38",
+                  "borderRadius": "${viewport.width * 0.034}",
+                  "borderWidth": "1dp",
+                  "borderColor": "#334957",
+                  "item": {
+                    "type": "Container",
+                    "width": "100%",
+                    "height": "100%",
+                    "direction": "column",
+                    "paddingLeft": "${viewport.width * 0.019}",
+                    "paddingRight": "${viewport.width * 0.019}",
+                    "justifyContent": "center",
+                    "alignItems": "stretch",
+                    "items": [
+                      {
+                        "type": "Container",
+                        "direction": "row",
+                        "width": "100%",
+                        "height": "${viewport.height * 0.058}",
+                        "alignItems": "center",
+                        "justifyContent": "spaceBetween",
+                        "items": [
+                          {
+                            "type": "Text",
+                            "text": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] ? state.details[PageKey].rows[Offset + 2].title : ''}",
+                            "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 15 : 18)}",
+                            "color": "#FFFFFF",
+                            "maxLines": 1,
+                            "width": "${viewport.width * 0.72}",
+                            "fontWeight": "bold"
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.13}",
+                            "height": "${viewport.height * 0.055}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.details[PageKey].rows[Offset + 2].next != '')}",
+                            "accessibilityLabel": "Raum öffnen",
+                            "onPress": {
+                              "type": "Sequential",
+                              "commands": [
+                                {
+                                  "type": "SetValue",
+                                  "componentId": "blindNavigation",
+                                  "property": "Offset",
+                                  "value": 0
+                                },
+                                {
+                                  "type": "SetValue",
+                                  "componentId": "blindNavigation",
+                                  "property": "PageKey",
+                                  "value": "${state.details[PageKey].rows[Offset + 2].next}"
+                                }
+                              ]
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#304B5B' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#304B5B' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.details[PageKey].rows[Offset + 2].next != '') ? '#304B5B' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "›",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.details[PageKey].rows[Offset + 2].next != '' || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            },
+                            "display": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.details[PageKey].rows[Offset + 2].next != '' ? 'normal' : 'none'}"
+                          }
+                        ]
+                      },
+                      {
                         "type": "Text",
-                        "text": "${viewport.width < 300 ? '↑' : '↑ Auf'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                        "text": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] ? state.details[PageKey].rows[Offset + 2].status : ''}",
+                        "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
+                        "color": "#9EADBC",
                         "maxLines": 1,
                         "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
+                        "height": "${viewport.height * 0.047}"
+                      },
+                      {
+                        "type": "Container",
+                        "width": "100%",
+                        "height": "${viewport.height * 0.091}",
+                        "direction": "row",
+                        "justifyContent": "spaceBetween",
+                        "items": [
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action0)}",
+                            "accessibilityLabel": "Öffnen",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 2].floor}",
+                                0,
+                                "${state.details[PageKey].rows[Offset + 2].hash0}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#18695E' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#18695E' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action0) ? '#18695E' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '↑' : '↑ Auf'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action0 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action1)}",
+                            "accessibilityLabel": "Schließen",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 2].floor}",
+                                1,
+                                "${state.details[PageKey].rows[Offset + 2].hash1}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#395772' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action1) ? '#395772' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '↓' : '↓ Zu'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          },
+                          {
+                            "type": "TouchWrapper",
+                            "width": "${viewport.width * 0.28}",
+                            "height": "${viewport.height * 0.087}",
+                            "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action2)}",
+                            "accessibilityLabel": "Beschatten",
+                            "onPress": {
+                              "type": "SendEvent",
+                              "arguments": [
+                                "iahWidgetV1",
+                                "blinds",
+                                "rule",
+                                "${state.details[PageKey].rows[Offset + 2].floor}",
+                                2,
+                                "${state.details[PageKey].rows[Offset + 2].hash2}"
+                              ],
+                              "flags": {
+                                "interactionMode": "INLINE"
+                              }
+                            },
+                            "item": {
+                              "type": "Frame",
+                              "height": "100%",
+                              "width": "100%",
+                              "borderRadius": "${viewport.width * 0.025}",
+                              "borderWidth": "1dp",
+                              "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
+                              "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action2) ? '#865C23' : '#293B49')}",
+                              "item": {
+                                "type": "Text",
+                                "text": "${viewport.width < 260 ? '☀' : '☀'}",
+                                "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                                "color": "${(state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] && state.actions && state.details[PageKey].rows[Offset + 2].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                                "maxLines": 1,
+                                "width": "100%",
+                                "height": "100%",
+                                "fontWeight": 500,
+                                "textAlign": "center",
+                                "textAlignVertical": "center"
+                              }
+                            }
+                          }
+                        ]
                       }
-                    }
+                    ]
                   },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action1)}",
-                    "accessibilityLabel": "Ganzes Haus · Schließen",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "ALL",
-                        1,
-                        "${state.rows[3].hash1}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
+                  "display": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows[Offset + 2] ? 'normal' : 'none'}",
+                  "spacing": "${viewport.height * 0.012}"
+                },
+                {
+                  "type": "Container",
+                  "direction": "row",
+                  "width": "100%",
+                  "height": "${viewport.height * 0.08}",
+                  "justifyContent": "spaceBetween",
+                  "alignItems": "center",
+                  "items": [
+                    {
+                      "type": "TouchWrapper",
+                      "width": "${viewport.width * 0.18}",
+                      "height": "${viewport.height * 0.073}",
+                      "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && Offset > 0)}",
+                      "accessibilityLabel": "Vorherige Seite",
+                      "onPress": {
+                        "type": "Sequential",
+                        "commands": [
+                          {
+                            "type": "SetValue",
+                            "componentId": "blindNavigation",
+                            "property": "Offset",
+                            "value": "${Offset - 3}"
+                          }
+                        ]
+                      },
+                      "item": {
+                        "type": "Frame",
+                        "height": "100%",
+                        "width": "100%",
+                        "borderRadius": "${viewport.width * 0.025}",
+                        "borderWidth": "1dp",
+                        "borderColor": "${(false) ? '#304B5B' : '#344A5A'}",
+                        "backgroundColor": "${(false) ? '#304B5B' : ((state && state.enabled && state.details && state.details[PageKey] && Offset > 0) ? '#304B5B' : '#293B49')}",
+                        "item": {
+                          "type": "Text",
+                          "text": "‹",
+                          "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                          "color": "${(state && state.enabled && state.details && state.details[PageKey] && Offset > 0 || false) ? '#FFFFFF' : '#A8B6C5'}",
+                          "maxLines": 1,
+                          "width": "100%",
+                          "height": "100%",
+                          "fontWeight": 500,
+                          "textAlign": "center",
+                          "textAlignVertical": "center"
+                        }
                       }
                     },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#395772' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#395772' : ((state && state.enabled && state.rows[3] && state.actions && state.rows[3].action1) ? '#395772' : '#293B49')}",
-                      "item": {
-                        "type": "Text",
-                        "text": "${viewport.width < 300 ? '↓' : '↓ Zu'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action1 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
-                        "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
-                      }
-                    }
-                  },
-                  {
-                    "type": "TouchWrapper",
-                    "width": "${viewport.width * 0.158}",
-                    "height": "${viewport.height * 0.101}",
-                    "disabled": "${!(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action2)}",
-                    "accessibilityLabel": "Ganzes Haus · Beschatten",
-                    "onPress": {
-                      "type": "SendEvent",
-                      "arguments": [
-                        "iahWidgetV1",
-                        "blinds",
-                        "rule",
-                        "ALL",
-                        2,
-                        "${state.rows[3].hash2}"
-                      ],
-                      "flags": {
-                        "interactionMode": "INLINE"
-                      }
+                    {
+                      "type": "Text",
+                      "text": "${state && state.enabled && state.details && state.details[PageKey] && state.details[PageKey].rows.length > 0 ? (Math.floor(Offset / 3) + 1) + ' / ' + Math.ceil(state.details[PageKey].rows.length / 3) : '–'}",
+                      "fontSize": "${viewport.width < 220 ? 8 : (viewport.width < 320 ? 11 : 14)}",
+                      "color": "#9EADBC",
+                      "maxLines": 1
                     },
-                    "item": {
-                      "type": "Frame",
-                      "height": "100%",
-                      "width": "100%",
-                      "borderRadius": "${viewport.width * 0.025}",
-                      "borderWidth": "1dp",
-                      "borderColor": "${(false) ? '#865C23' : '#344A5A'}",
-                      "backgroundColor": "${(false) ? '#865C23' : ((state && state.enabled && state.rows[3] && state.actions && state.rows[3].action2) ? '#865C23' : '#293B49')}",
+                    {
+                      "type": "TouchWrapper",
+                      "width": "${viewport.width * 0.18}",
+                      "height": "${viewport.height * 0.073}",
+                      "disabled": "${!(state && state.enabled && state.details && state.details[PageKey] && Offset + 3 < state.details[PageKey].rows.length)}",
+                      "accessibilityLabel": "Nächste Seite",
+                      "onPress": {
+                        "type": "Sequential",
+                        "commands": [
+                          {
+                            "type": "SetValue",
+                            "componentId": "blindNavigation",
+                            "property": "Offset",
+                            "value": "${Offset + 3}"
+                          }
+                        ]
+                      },
                       "item": {
-                        "type": "Text",
-                        "text": "${viewport.width >= 600 ? '☀ Schatten' : '☀'}",
-                        "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
-                        "color": "${(state && state.enabled && state.rows[3] && state.actions && state.rows[3].action2 || false) ? '#FFFFFF' : '#A8B6C5'}",
-                        "maxLines": 1,
-                        "width": "100%",
+                        "type": "Frame",
                         "height": "100%",
-                        "fontWeight": 500,
-                        "textAlign": "center",
-                        "textAlignVertical": "center"
+                        "width": "100%",
+                        "borderRadius": "${viewport.width * 0.025}",
+                        "borderWidth": "1dp",
+                        "borderColor": "${(false) ? '#304B5B' : '#344A5A'}",
+                        "backgroundColor": "${(false) ? '#304B5B' : ((state && state.enabled && state.details && state.details[PageKey] && Offset + 3 < state.details[PageKey].rows.length) ? '#304B5B' : '#293B49')}",
+                        "item": {
+                          "type": "Text",
+                          "text": "›",
+                          "fontSize": "${viewport.width < 220 ? 10 : (viewport.width < 320 ? 14 : 18)}",
+                          "color": "${(state && state.enabled && state.details && state.details[PageKey] && Offset + 3 < state.details[PageKey].rows.length || false) ? '#FFFFFF' : '#A8B6C5'}",
+                          "maxLines": 1,
+                          "width": "100%",
+                          "height": "100%",
+                          "fontWeight": 500,
+                          "textAlign": "center",
+                          "textAlignVertical": "center"
+                        }
                       }
                     }
-                  }
-                ]
-              },
-              "spacing": "${viewport.height * 0.010}"
+                  ],
+                  "display": "${state && state.enabled && state.details && state.details[PageKey] && (state.details[PageKey].rows.length > 3 || Offset > 0) ? 'normal' : 'none'}"
+                }
+              ]
             },
             {
               "type": "Text",
@@ -925,8 +1676,7 @@
               "width": "100%",
               "height": "${viewport.height * 0.052}",
               "textAlign": "center",
-              "textAlignVertical": "center",
-              "spacing": "${viewport.height * 0.010}"
+              "textAlignVertical": "center"
             }
           ]
         }

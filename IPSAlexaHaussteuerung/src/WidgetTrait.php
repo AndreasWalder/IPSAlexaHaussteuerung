@@ -9,7 +9,7 @@ trait IAHWidgetTrait
 {
     private function registerWidgets(): void
     {
-        foreach(['WidgetEnabled','WidgetAllowActions','WidgetBlinds','WidgetLights','WidgetMusic'] as $name)
+        foreach(['WidgetEnabled','WidgetAllowActions','WidgetBlinds','WidgetLights','WidgetMusic','WidgetBlindDetailActions'] as $name)
             $this->RegisterPropertyBoolean($name,in_array($name,['WidgetBlinds','WidgetLights','WidgetMusic'],true));
         foreach(['WidgetSkillId','WidgetClientId','WidgetClientSecret'] as $name)$this->RegisterPropertyString($name,'');
         foreach(IAHWidgetManager::slots() as $name=>$slot)$this->RegisterPropertyString($name,'');
@@ -60,6 +60,7 @@ trait IAHWidgetTrait
         return json_encode(['generatedAt'=>date(DATE_ATOM),'widgetEnabled'=>$this->ReadPropertyBoolean('WidgetEnabled'),'actionsEnabled'=>$this->ReadPropertyBoolean('WidgetAllowActions'),
             'skillIdConfigured'=>str_starts_with(trim($this->ReadPropertyString('WidgetSkillId')),'amzn1.ask.skill.'),'clientConfigured'=>trim($this->ReadPropertyString('WidgetClientId'))!=='','secretConfigured'=>$this->ReadPropertyString('WidgetClientSecret')!=='',
             'patamiWidgetApiAvailable'=>function_exists('ACSWebHook_GetWidgetEventIntentId'),
+            'blindDetailsEnabled'=>$this->ReadPropertyBoolean('WidgetBlindDetailActions'),'blindControllerConfigured'=>$this->ReadPropertyInteger('WidgetBlindControllerID')>0,
             'registered'=>count($devices),'echoes'=>$echoes,'events'=>$recent,'diagnosticDeviceActions'=>0],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     }
 
@@ -104,7 +105,7 @@ trait IAHWidgetTrait
             if($valid&&$this->ReadPropertyInteger('WidgetBlindControllerID')!==$selected)IPS_SetProperty($this->InstanceID,'WidgetBlindControllerID',$selected);
             $count=0;
             foreach(IAHWidgetManager::slots() as $name=>$slot){
-                if($slot[0]!=='blinds'||$this->ReadPropertyString($name)!=='')continue;
+                if($slot[0]!=='blinds'||!IAHWidgetManager::blindFloorVisible($slot[1])||$this->ReadPropertyString($name)!=='')continue;
                 if(($slot[1]==='MODE'&&$mode)||($slot[1]!=='MODE'&&$valid)){
                     IPS_SetProperty($this->InstanceID,$name,'@controller');++$count;
                 }
@@ -119,7 +120,7 @@ trait IAHWidgetTrait
     private function widgetNativeBinding(string $property,array $ctx,?string &$reason=null): ?array
     {
         $slot=IAHWidgetManager::slots()[$property]??null;
-        if(!$slot||$slot[0]!=='blinds'||$this->ReadPropertyString($property)!=='@controller'||!is_array($ctx['catalog']??null)){$reason='controller_binding_invalid';return null;}
+        if(!$slot||$slot[0]!=='blinds'||!IAHWidgetManager::blindFloorVisible($slot[1])||$this->ReadPropertyString($property)!=='@controller'||!is_array($ctx['catalog']??null)){$reason='controller_binding_invalid';return null;}
         try{
             if(!IAHHouseMode::kernelReady()){$reason='kernel_not_ready';return null;}
             $mode=$slot[1]==='MODE';$module=$mode?IAHHouseMode::MODULE:'{441A16EE-8215-43C5-B11A-6BAE0FCB1635}';
@@ -197,7 +198,7 @@ trait IAHWidgetTrait
                 ['type'=>'Label','caption'=>'Status aus expliziten Rückmeldungen im PROD-RoomsCatalog. Aktionen nutzen bestätigte PROD-Sprachregeln oder explizit vorbereitete Modul-Zuordnungen. Ohne Zuordnung/Freigabe bleibt die Taste gesperrt.']];
             $modeItems=[];
             foreach(IAHWidgetManager::slots() as $name=>$slot) {
-                if($slot[0]!==$kind)continue;
+                if($slot[0]!==$kind||($kind==='blinds'&&!IAHWidgetManager::blindFloorVisible($slot[1])))continue;
                 $opts=$options;if($kind==='blinds')$opts[]=['caption'=>$slot[1]==='MODE'?'Automatisch: zentrale IPSHouseMode':'Automatisch: IPSJalousieSteuerung','value'=>'@controller'];$saved=$this->ReadPropertyString($name);
                 if($saved!==''&&!in_array($saved,array_column($opts,'value'),true))
                     $opts[]=['caption'=>'Nicht mehr freigegeben: '.$saved,'value'=>$saved];
@@ -205,6 +206,8 @@ trait IAHWidgetTrait
                 if($slot[1]==='MODE')$modeItems[]=$selector;else $panel[]=$selector;
             }
             if($kind==='blinds') {
+                $panel[]=['type'=>'CheckBox','name'=>'WidgetBlindDetailActions','caption'=>'Räume und einzelne Jalousien über IPSJalousieSteuerung steuern'];
+                $panel[]=['type'=>'Label','caption'=>'Räume und Jalousien werden automatisch aus PROD erzeugt. Detailaktionen nur mit bestätigten Modul-Zuordnungen und freigegebener Jalousiesteuerung. Keine Alt-Aktor-Schreibzugriffe.'];
                 $panel[]=['type'=>'SelectInstance','name'=>'WidgetBlindControllerID','caption'=>'IPSJalousieSteuerung (0 = bisherige Katalog-Rückmeldung)'];
                 $panel[]=['type'=>'Label','caption'=>'Bei ausgewählter Jalousiesteuerung werden deren separate KNX-Positionsrückmeldungen gelesen. Ist der Bericht nicht aktuell, wird keine alte Ersatzposition angezeigt. Hausmodus kommt direkt von IPSHouseMode. Automatische Modul-Zuordnungen benutzen ausschließlich dessen geschützte Aufträge.'];
                 $modeItems[]=['type'=>'Label','caption'=>'Die zentrale IPSHouseMode-Instanz liefert den Status automatisch, auch wenn sie unbekannt meldet. Für die Tag-/Nacht-Tasten die zentrale Modul-Zuordnung oder bestätigte PROD-Regeln wählen. Die folgenden Alt-Werte gelten nur ohne IPSHouseMode.'];
@@ -217,7 +220,7 @@ trait IAHWidgetTrait
             $items[]=['type'=>'ExpansionPanel','caption'=>$label,'items'=>$panel,'expanded'=>false];
         }
         $bindingRows=[];foreach(IAHWidgetManager::slots() as $name=>$slot){
-            if($slot[0]!=='blinds')continue;$saved=$this->ReadPropertyString($name);$reason=null;
+            if($slot[0]!=='blinds'||!IAHWidgetManager::blindFloorVisible($slot[1]))continue;$saved=$this->ReadPropertyString($name);$reason=null;
             $status=$saved===''?'Nicht zugeordnet':($saved==='@controller'?($this->widgetNativeBinding($name,$ctx,$reason)!==null?'Modul bereit (zusätzliche Widget-Freigabe erforderlich)':($reason??'controller_not_ready')):'PROD-Sprachregel');
             $bindingRows[]=['target'=>$slot[2].' · '.$slot[3],'state'=>$status];
         }
@@ -353,6 +356,21 @@ trait IAHWidgetTrait
         $this->UpdateFormField('WidgetNotice','caption','Synchronisierung angestoßen. Liste nach Abschluss neu öffnen.');
     }
 
+    /** Local navigation is independent from action permissions. Rebuild all detail tokens
+     * from the current catalog and controller report, never accept a client-supplied target. */
+    private function widgetBlindDetails(array $ctx,callable $read): array
+    {
+        $id=$this->ReadPropertyInteger('WidgetBlindControllerID');
+        $report=$id>0?IAHWidgetManager::controllerReport($read($this->widgetBlindReportId()),(int)($ctx['catalogId']??0),(string)($ctx['catalogHash']??''),time()):[];
+        $raw='';
+        if($id>0&&$this->ReadPropertyBoolean('WidgetAllowActions')&&$this->ReadPropertyBoolean('WidgetBlindDetailActions')
+            &&function_exists('IJS_ExecuteScene')&&IAHHouseMode::kernelReady()
+            &&in_array($id,array_map('intval',IPS_GetInstanceListByModuleID(IAHJalousieCore::MODULE)),true)){
+            $raw=IAHHouseMode::readReadyConfiguration($id)??'';
+        }
+        return IAHWidgetManager::blindDetails((array)($ctx['catalog']??[]),$report,$id>0,$read,$id,$raw,(string)($ctx['catalogHash']??''));
+    }
+
     private function widgetSnapshot(string $kind,array $ctx,array $device): array
     {
         $allow=$this->ReadPropertyBoolean('WidgetAllowActions');
@@ -380,7 +398,7 @@ trait IAHWidgetTrait
             $central=IAHHouseMode::current();
             if($this->ReadPropertyInteger('WidgetBlindControllerID')>0){
                 $report=IAHWidgetManager::controllerReport($read($this->widgetBlindReportId()),(int)($ctx['catalogId']??0),(string)($ctx['catalogHash']??''),time());
-                foreach($data['rows'] as &$row)$row['status']=IAHWidgetManager::controllerSummary($report,$row['id']);
+                foreach($data['rows'] as &$row)if($row['id']!=='KG')$row['status']=IAHWidgetManager::controllerSummary($report,$row['id']);
                 unset($row);
                 $data['mode']=IAHWidgetManager::effectiveMode($config,$rules,$commandsAllowed,$central,$report['houseMode']??null,'"day"','"night"');
             }else{
@@ -389,6 +407,7 @@ trait IAHWidgetTrait
             }
         }
         if($kind==='blinds'){
+            $data['details']=$this->widgetBlindDetails($ctx,$read)['pages'];
             foreach($data['rows'] as &$row)foreach([0,1,2] as $idx){
                 $property='WidgetRule_blinds_'.$row['id'].'_'.$idx;
                 if($this->ReadPropertyString($property)!=='@controller')continue;
@@ -548,9 +567,21 @@ trait IAHWidgetTrait
             }
             if(count($args)!==6||$args[2]!=='rule'||!is_string($args[3])||!in_array($args[4],[0,1,2],true)||!is_string($args[5])){$log('action_arguments_invalid');return '{}';}
             $property='WidgetRule_'.$kind.'_'.$args[3].'_'.$args[4];
+            if($kind==='blinds'&&!IAHWidgetManager::blindFloorVisible($args[3])){$log('blind_floor_hidden');return '{}';}
             if(!isset(IAHWidgetManager::slots()[$property])){$log('action_slot_invalid');return '{}';}
             $ctx=$this->widgetContext();
             if(!is_array($ctx['catalog'])){$log('prod_catalog_unavailable');return '{}';}
+            // Existing Patami Build 5 verifies the same floor/action/hash envelope.
+            // Detail capability has a distinct server-generated hash; do not widen a floor rule.
+            if($kind==='blinds'&&in_array($args[3],['OG','EG'],true)&&$this->ReadPropertyBoolean('WidgetBlindDetailActions')){
+                $read=static function(int $id){try{return $id>0&&IPS_VariableExists($id)?GetValue($id):null;}catch(Throwable $e){return null;}};
+                $detail=$this->widgetBlindDetails($ctx,$read)['commands'][$args[5]]??null;
+                if($detail!==null){
+                    if($detail['floor']!==$args[3]||$detail['index']!==$args[4]){$log('detail_scope_mismatch');return '{}';}
+                    $ok=str_ends_with(IJS_ExecuteScene($detail['instance'],$detail['group'],$detail['scene']),'Aufträge vorgemerkt (noch nicht bestätigt).');
+                    $log($ok?'controller_detail_accepted':'controller_detail_rejected');return '{}';
+                }
+            }
             if($this->ReadPropertyString($property)==='@controller'){
                 $reason=null;$native=$this->widgetNativeBinding($property,$ctx,$reason);
                 if($native===null){$log($reason??'controller_not_ready');return '{}';}
