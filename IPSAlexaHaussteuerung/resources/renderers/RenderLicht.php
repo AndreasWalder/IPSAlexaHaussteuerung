@@ -148,10 +148,6 @@ function asBool($v): bool {
     return false;
 }
 function asNumber($v): ?float { return is_numeric($v) ? (float)$v : null; }
-$fail = static function(string $text) use ($JFLAGS) {
-    echo json_encode(['speech'=>$text,'reprompt'=>'','apl'=>null,'endSession'=>false], $JFLAGS);
-    return false;
-};
 
 /* =========================
    Floors
@@ -301,6 +297,78 @@ if (is_array($sceneItems)) {
 } else {
     $sceneItems = [];
 }
+
+/* Render the same control view for successful and rejected commands. */
+$compose = static function(array &$byFloor, string $labelSuffix = '') use ($floorOrder,$floorLabels,$floorSectionStyle,$unknownFloorKey,$unknownFloorLabel) {
+    foreach ($byFloor as $fk=>&$list) {
+        usort($list, static function($a,$b){
+            $oa = (int)($a['order'] ?? 9999); $ob = (int)($b['order'] ?? 9999);
+            if ($oa !== $ob) return $oa <=> $ob;
+            return strcmp((string)($a['title'] ?? ''),(string)($b['title'] ?? ''));
+        });
+    }
+    unset($list);
+
+    $present = array_keys($byFloor);
+    $ordered = [];
+    foreach ($floorOrder as $fk) if (isset($byFloor[$fk])) $ordered[] = $fk;
+    $remain = array_diff($present, $ordered);
+    sort($remain, SORT_NATURAL | SORT_FLAG_CASE);
+    foreach ($remain as $fk) if ($fk !== $unknownFloorKey) $ordered[] = $fk;
+    if (isset($byFloor[$unknownFloorKey])) $ordered[] = $unknownFloorKey;
+
+    $out = [];
+    foreach ($ordered as $fk) {
+        $label = $floorLabels[$fk] ?? ($fk === $unknownFloorKey ? $unknownFloorLabel : $fk);
+        $title = $labelSuffix !== '' ? ($label.' '.$labelSuffix) : $label;
+        $out[] = [
+            'section'=>$title,'sectionH'=>$floorSectionStyle['height'],'sectionFont'=>$floorSectionStyle['fontSize'],
+            'sectionBold'=>(bool)$floorSectionStyle['bold'],'sectionPadY'=>$floorSectionStyle['padY']
+        ];
+        foreach ($byFloor[$fk] as $row) $out[] = $row;
+    }
+    return $out;
+};
+$activeTab = $number !== null ? 'Dimmen' : 'Schalten';
+$tabNames = ['schalten'=>'Schalten','dimmen'=>'Dimmen','helligkeit'=>'Helligkeit'];
+$isTabNavigation = l_norm($action) === 'tab';
+if ($isTabNavigation) {
+    foreach ([$args2, $args1, $device, $object] as $tabCandidate) {
+        if (!is_string($tabCandidate)) continue;
+        $tabKey = l_norm($tabCandidate);
+        if (isset($tabNames[$tabKey])) { $activeTab = $tabNames[$tabKey]; break; }
+    }
+} elseif ($number === null && $powerStr === '') {
+    foreach ([$action, $device, $object] as $tabCandidate) {
+        $tabKey = l_norm($tabCandidate);
+        if (isset($tabNames[$tabKey])) { $activeTab = $tabNames[$tabKey]; break; }
+    }
+}
+
+$emitLight = static function(string $speech = '', array $actionStatus = []) use (
+    $aplSupported, $JFLAGS, $compose, &$activeTab, &$switchRowsByFloor, &$dimRowsByFloor,
+    &$statusRowsByFloor, &$sceneItems
+): void {
+    $ds = ['imageListData'=>[
+        'title'=>'LICHT',
+        'subtitle'=>(string)($actionStatus['message'] ?? 'Schalten · Dimmen · Helligkeit'),
+        'activeTab'=>$activeTab,
+        'switchItems'=>$compose($switchRowsByFloor),
+        'dimItems'=>$compose($dimRowsByFloor),
+        'statusItems'=>$compose($statusRowsByFloor),
+        'sceneItems'=>$sceneItems,
+        'actionStatus'=>$actionStatus
+    ]];
+    $apl = $aplSupported ? ['doc'=>['type'=>'Link','src'=>'doc://alexa/apl/documents/Licht'],
+        'ds'=>$ds,'token'=>'hv-licht'] : null;
+    echo json_encode(['speech'=>$speech,'reprompt'=>'','apl'=>$apl,'endSession'=>false], $JFLAGS);
+};
+$fail = static function(string $message) use ($emitLight): void {
+    $emitLight($message, ['state'=>'error','message'=>$message]);
+};
+
+// Tab navigation is read-only, even if a stale slider value is present.
+if ($isTabNavigation) { $emitLight(); return; }
 
 // NEU: Reiner Scene-Tap? -> nur quittieren, nichts schalten
 if (is_string($args2) && preg_match('/^(szene|scene)\.[a-z0-9_]+$/i', $args2)) {
@@ -546,6 +614,7 @@ $hueDimReady=static function(array $target):array {
    Aktionen ausführen (vor Render)
    ========================= */
 $didAction = false;
+$actionStatus = [];
 $lastSwEntity   = null; $lastSwDesired = null;
 $lastDimEntity  = null; $lastDimValue  = null;
 
@@ -587,6 +656,7 @@ if ($sceneTargetId !== null) {
 
 /* Dimmen */
 if ($number !== null) {
+    $activeTab = 'Dimmen';
     $target = null;
     if (is_string($args2) && trim($args2) !== '') {
         $target = $findDimByLabel($args2);
@@ -606,7 +676,7 @@ if ($number !== null) {
     if ($target) {
         $setVarId = (int)($target['setVarId'] ?? 0);
         if ($setVarId <= 0) {
-            echo json_encode(['speech'=>'Schaltvorgang nicht möglich. Variable nicht vorhanden.','reprompt'=>'','apl'=>null,'endSession'=>false], $JFLAGS);
+            $fail('Dimmen nicht möglich. Variable nicht vorhanden.');
             return;
         }
 
@@ -622,8 +692,8 @@ if ($number !== null) {
         ],$J));
 
         if (!$CAN_DIM) {
-          echo json_encode(['speech'=>'Dimmen ist aktuell deaktiviert. Ich habe nichts umgestellt.','reprompt'=>'','apl'=>null,'endSession'=>false], $JFLAGS);
-          return;
+            $fail('Dimmen ist aktuell deaktiviert. Ich habe nichts umgestellt.');
+            return;
         }
     
         if (isset($target['hueGroupInstance'])) {
@@ -648,10 +718,18 @@ if ($number !== null) {
                 return;
             }
             IPS_LogMessage('Alexa','HueDim.ready '.json_encode($hueLog,$JFLAGS));
-        } else @$iahDispatch('RequestAction', $setVarId, $valClamped);
+        } elseif (@$iahDispatch('RequestAction', $setVarId, $valClamped) !== true) {
+            $fail('Die Helligkeit konnte nicht übermittelt werden.');
+            return;
+        }
+        $actionStatus = ['state'=>'sent','entityId'=>(string)$target['entityId'],'requested'=>$valClamped,
+            'title'=>(string)$target['title']];
         $didAction     = true;
         $lastDimEntity = (string)$target['entityId'];
         $lastDimValue  = $valClamped;
+    } else {
+        $fail('Keine eindeutig zugeordnete dimmbare Leuchte gefunden.');
+        return;
     }
 }
 /* Schalten */
@@ -679,6 +757,7 @@ else {
     }
 
     if ($wantSwitchOp) {
+        $activeTab = 'Schalten';
        
         $target = $preselect;
         if (!$target && is_string($args2) && trim($args2) !== '') {
@@ -695,7 +774,7 @@ else {
             $toggleVar= (int)($target['toggleVarId'] ?? 0);
 
             if ($toggleVar <= 0) {
-                echo json_encode(['speech'=>'Schaltvorgang nicht möglich. Variable nicht vorhanden.','reprompt'=>'','apl'=>null,'endSession'=>false], $JFLAGS);
+                $fail('Schaltvorgang nicht möglich. Variable nicht vorhanden.');
                 return;
             }
             $now      = asBool(readVal($stateVar));
@@ -708,14 +787,22 @@ else {
             ],$J));
 
             if (!$CAN_SWITCH) {
-                echo json_encode(['speech'=>'Schaltvorgang ist aktuell deaktiviert. Ich habe nichts umgestellt.','reprompt'=>'','apl'=>null,'endSession'=>false], $JFLAGS);
+                $fail('Schaltvorgang ist aktuell deaktiviert. Ich habe nichts umgestellt.');
                 return;
             }
 
-            @$iahDispatch('RequestAction', $toggleVar, $setTo ? 1 : 0);
+            if (@$iahDispatch('RequestAction', $toggleVar, $setTo ? 1 : 0) !== true) {
+                $fail('Der Schaltbefehl konnte nicht übermittelt werden.');
+                return;
+            }
+            $actionStatus = ['state'=>'sent','entityId'=>(string)$target['entityId'],'requested'=>(bool)$setTo,
+                'title'=>(string)$target['title']];
             $didAction     = true;
             $lastSwEntity  = (string)$target['entityId'];
             $lastSwDesired = $setTo ? true : false;
+        } else {
+            $fail('Keine eindeutig zugeordnete schaltbare Leuchte gefunden.');
+            return;
         }
     }
 }
@@ -847,52 +934,34 @@ foreach ($switchFlat as $sw) {
     }
 }
 
-/* =========================
-   Compose sections
-   ========================= */
-$compose = static function(array &$byFloor, string $labelSuffix = '') use ($floorOrder,$floorLabels,$floorSectionStyle,$unknownFloorKey,$unknownFloorLabel) {
-    foreach ($byFloor as $fk=>&$list) {
-        usort($list, static function($a,$b){
-            $oa = (int)($a['order'] ?? 9999); $ob = (int)($b['order'] ?? 9999);
-            if ($oa !== $ob) return $oa <=> $ob;
-            return strcmp((string)($a['title'] ?? ''),(string)($b['title'] ?? ''));
-        });
+/* Report the local value independently of the requested slider/switch position.
+   A successful dispatch alone is not a physical device confirmation. */
+if ($actionStatus !== []) {
+    $reported = null;
+    $format = static fn($v): string => is_bool($v) ? ($v ? 'Ein' : 'Aus') : (string)round((float)$v, 1).' %';
+    if ($lastDimEntity !== null) {
+        foreach ($dimFlat as $d) {
+            if ($d['entityId'] !== $lastDimEntity) continue;
+            $reported = asNumber(readVal((int)$d['valueVarId']));
+            if ($reported !== null && ($d['isOn'] ?? null) === false) $reported = 0.0;
+            break;
+        }
+    } elseif ($lastSwEntity !== null) {
+        foreach ($switchFlat as $sw) {
+            if ($sw['entityId'] !== $lastSwEntity) continue;
+            $raw = readVal((int)$sw['stateVarId']);
+            $reported = $raw === null ? null : asBool($raw);
+            break;
+        }
     }
-    unset($list);
+    $requested = $actionStatus['requested'];
+    $matches = $reported !== null && (is_bool($requested)
+        ? $reported === $requested : abs((float)$reported - (float)$requested) <= 0.5);
+    $actionStatus['reported'] = $reported;
+    $actionStatus['state'] = $matches ? 'local_value_matches' : 'awaiting_feedback';
+    $actionStatus['message'] = $actionStatus['title'].': '.($matches
+        ? 'Lokaler Wert '.$format($reported)
+        : 'Soll '.$format($requested).' · '.($reported === null ? 'Keine Rückmeldung' : 'Lokaler Wert '.$format($reported).' – Rückmeldung abwarten'));
+}
 
-    $present = array_keys($byFloor);
-    $ordered = [];
-    foreach ($floorOrder as $fk) if (isset($byFloor[$fk])) $ordered[] = $fk;
-    $remain = array_diff($present, $ordered);
-    sort($remain, SORT_NATURAL | SORT_FLAG_CASE);
-    foreach ($remain as $fk) if ($fk !== $unknownFloorKey) $ordered[] = $fk;
-    if (isset($byFloor[$unknownFloorKey])) $ordered[] = $unknownFloorKey;
-
-    $out = [];
-    foreach ($ordered as $fk) {
-        $label = $floorLabels[$fk] ?? ($fk === $unknownFloorKey ? $unknownFloorLabel : $fk);
-        $title = $labelSuffix !== '' ? ($label.' '.$labelSuffix) : $label;
-        $out[] = [
-            'section'=>$title,'sectionH'=>$floorSectionStyle['height'],'sectionFont'=>$floorSectionStyle['fontSize'],
-            'sectionBold'=>(bool)$floorSectionStyle['bold'],'sectionPadY'=>$floorSectionStyle['padY']
-        ];
-        foreach ($byFloor[$fk] as $row) $out[] = $row;
-    }
-    return $out;
-};
-
-$switchItems = $compose($switchRowsByFloor, '');
-$dimItems    = $compose($dimRowsByFloor,   '');
-$statusItems = $compose($statusRowsByFloor,'');
-
-/* =========================
-   APL render
-   ========================= */
-$doc = ['type'=>'Link','src'=>'doc://alexa/apl/documents/Licht'];
-$ds  = ['imageListData'=>[
-    'title'=>'LICHT','subtitle'=>'Schalten · Dimmen · Helligkeit','activeTab'=>'Schalten',
-    'switchItems'=>$switchItems,'dimItems'=>$dimItems,'statusItems'=>$statusItems,'sceneItems'=>$sceneItems
-]];
-$apl = $aplSupported ? ['doc'=>$doc,'ds'=>$ds,'token'=>'hv-licht'] : null;
-
-echo json_encode(['speech'=>'','reprompt'=>'','apl'=>$apl,'endSession'=>false], $JFLAGS);
+$emitLight('', $actionStatus);
