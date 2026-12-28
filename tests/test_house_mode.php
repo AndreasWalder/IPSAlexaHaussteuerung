@@ -31,12 +31,14 @@ function ok(bool $b,string $label): void {if(!$b)throw new RuntimeException($lab
 $n=IAHHouseMode::NIGHT_ID;$d=IAHHouseMode::DAY_ID;
 $module=new IPSHouseMode();$module->Create();
 $values=[$n=>true,$d=>false];$commands=[];$failId=0;
+$kernelRunlevel=10103;$instanceStatus=102;$configReads=0;$configWarning=false;
+function IPS_GetKernelRunlevel(){return $GLOBALS['kernelRunlevel'];}
 function IPS_GetInstanceListByModuleID($id){return $id===IAHHouseMode::MODULE?[71]:[];}
 function IPS_InstanceExists($id){return in_array($id,[41815,38400,71],true);}
 function IPS_VariableExists($id){global $values;return isset($values[$id])||$id===72;}
 function IPS_GetParent($id){return $id===IAHHouseMode::NIGHT_ID?41815:($id===IAHHouseMode::DAY_ID?38400:71);}
-function IPS_GetInstance($id){return ['ModuleInfo'=>['ModuleName'=>$id===41815?'KNX DPT 1':'KNX EIS Gruppe']];}
-function IPS_GetConfiguration($id){global $module;return json_encode($id===71?$module->p:($id===41815?['Address1'=>5,'Address2'=>0,'Address3'=>3,'CapabilityWrite'=>true]:['GroupAddress'=>'5/0/2']));}
+function IPS_GetInstance($id){return ['InstanceStatus'=>$id===71?$GLOBALS['instanceStatus']:102,'ModuleInfo'=>['ModuleName'=>$id===41815?'KNX DPT 1':'KNX EIS Gruppe']];}
+function IPS_GetConfiguration($id){global $module,$configReads,$configWarning;if($id===71){++$configReads;if($configWarning){trigger_error('InstanceInterface is not available',E_USER_WARNING);return false;}}return json_encode($id===71?$module->p:($id===41815?['Address1'=>5,'Address2'=>0,'Address3'=>3,'CapabilityWrite'=>true]:['GroupAddress'=>'5/0/2']));}
 function IPS_GetVariable($id){return ['VariableType'=>0,'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>0,'VariableUpdated'=>time(),'VariableChanged'=>time()-1];}
 function HasAction($id){return true;}
 function IPS_GetObjectIDByIdent($ident,$id){return $ident==='Report'&&$id===71?72:0;}
@@ -57,6 +59,19 @@ ok(!IAHHouseMode::observe(['available'=>true,'value'=>true,'updated'=>0],$state(
 try{$module->SetMode('day');throw new LogicException('unsafe');}catch(RuntimeException $e){}
 ok($commands===[],'blocked default');
 $module->Tick();$module->Tick();ok(IAHHouseMode::current()['mode']==='night','two stable observations, no writes');
+$reads=$configReads;
+$kernelRunlevel=10102;
+ok(IAHHouseMode::current()['mode']==='unknown'&&$configReads===$reads,'kernel initialization must not read an instance configuration or fall back');
+$kernelRunlevel=10103;
+foreach([101,103,104,105,106,200] as $status){$instanceStatus=$status;ok(IAHHouseMode::current()['mode']==='unknown'&&$configReads===$reads,'non-active instance must not read configuration');}
+$instanceStatus=102;$configWarning=true;
+$externalWarnings=0;
+set_error_handler(static function()use(&$externalWarnings){++$externalWarnings;return true;});
+ok(IAHHouseMode::current()['mode']==='unknown','interface race is unknown, not an exception or legacy fallback');
+ok($externalWarnings===0&&$configReads===$reads+1,'interface warning handled locally');
+trigger_error('handler restoration check',E_USER_WARNING);
+ok($externalWarnings===1,'outer error handler restored');restore_error_handler();
+$configWarning=false;ok(IAHHouseMode::current()['mode']==='night'&&$commands===[],'automatic recovery without device writes');
 $module->p['PublishKNX']=true;$module->p['LegacyReviewed']=true;
 $module->SetMode('day');ok($commands===[[$n,false],[$d,true]],'old flag clear then new set');
 $module->Tick();ok(IAHHouseMode::current()['mode']==='unknown','settling blocks automation');

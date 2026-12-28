@@ -127,7 +127,7 @@ function GetValue(int $id): mixed { return $GLOBALS['widgetValues'][$id]??null; 
 function IPS_GetInstanceListByModuleID(string $id): array{return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):($id==='{441A16EE-8215-43C5-B11A-6BAE0FCB1635}'?($GLOBALS['widgetBlindInstances']??[]):[]);}
 function IPS_GetConfiguration(int $id): string{return json_encode($id===800?($GLOBALS['widgetBlindConfig']??[]):($GLOBALS['widgetCentralConfig']??[]));}
 function IPS_InstanceExists(int $id): bool{return $id===800;}
-function IPS_GetInstance(int $id): array{return ['ModuleInfo'=>['ModuleID'=>'{441A16EE-8215-43C5-B11A-6BAE0FCB1635}']];}
+function IPS_GetInstance(int $id): array{return ['InstanceStatus'=>$GLOBALS['widgetControllerStatus']??102,'ModuleInfo'=>['ModuleID'=>'{441A16EE-8215-43C5-B11A-6BAE0FCB1635}']];}
 function IPS_GetChildrenIDs(int $id): array{return $id===800?[801]:[];}
 function IPS_GetObject(int $id): array{return ['ObjectIdent'=>'Report'];}
 function IPS_SetProperty(int $id,string $name,mixed $value): void{$GLOBALS['preparedWidget']->props[$name]=$value;}
@@ -269,6 +269,9 @@ $actualCtx=(new ReflectionMethod($fake,'widgetContext'))->invoke($fake);
 $GLOBALS['widgetValues'][801]=json_encode(['schema'=>1,'mode'=>'manual','at'=>time(),'catalogId'=>$actualCtx['catalogId'],'catalogHash'=>$actualCtx['catalogHash'],'items'=>[['floor'=>'OG','imported'=>true,'activationBlockers'=>[],'ids'=>['positionFeedback'=>201],'position'=>33,'reviewed'=>true,'issues'=>[]]]]);
 $binding=(new ReflectionMethod($fake,'widgetNativeBinding'))->invoke($fake,'WidgetRule_blinds_OG_0',$actualCtx);
 widgetCheck(is_array($binding)&&$binding['instance']===800,'verified direct route only for ready controller');
+$GLOBALS['widgetControllerStatus']=101;
+widgetCheck((new ReflectionMethod($fake,'widgetNativeBinding'))->invoke($fake,'WidgetRule_blinds_OG_0',$actualCtx)===null,'creating controller cannot expose a native command');
+$GLOBALS['widgetControllerStatus']=102;
 $devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;$fake->attr['WidgetDevices']=json_encode($devices);
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','OG',0,$binding['hash']],'native-command'));
 widgetCheck($GLOBALS['nativeWidgetCalls']===[[800,'OG','open']],'native controller called once after approval and hash verification');
