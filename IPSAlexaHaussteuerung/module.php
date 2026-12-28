@@ -33,6 +33,7 @@ require_once __DIR__ . '/src/SystemNavigationMigration.php';
 require_once __DIR__ . '/src/KICostTrait.php';
 require_once __DIR__ . '/src/EchoRemoteTrait.php';
 require_once __DIR__ . '/src/MusicTrait.php';
+require_once __DIR__ . '/src/WidgetTrait.php';
 require_once __DIR__ . '/src/WeatherForecastTrait.php';
 require_once __DIR__ . '/src/HomeConnectTrait.php';
 require_once __DIR__ . '/src/AnnouncementTrait.php';
@@ -62,6 +63,7 @@ class IPSAlexaHaussteuerung extends IPSModule
     use IAHVisualNavigationGroupTrait;
     use IAHEchoRemoteTrait;
     use IAHMusicTrait;
+    use IAHWidgetTrait;
     use IAHWeatherForecastTrait;
     use IAHHomeConnectTrait;
     use IAHAnnouncementTrait {
@@ -74,6 +76,7 @@ class IPSAlexaHaussteuerung extends IPSModule
     public function Create()
     {
         parent::Create();
+        $this->registerWidgets();
 
         // Core settings
         // Independent, opt-in Custom Skill AudioPlayer test (not Amazon Music API).
@@ -287,6 +290,7 @@ class IPSAlexaHaussteuerung extends IPSModule
 
     private function configureBackgroundTimers(bool $running): void
     {
+        $this->configureWidgetTimer($running);
         $this->SetTimerInterval('WeatherForecastRefresh', $running && $this->ReadPropertyBoolean('TauernwetterForecastEnabled') ? 1000 : 0);
         $this->SetTimerInterval('AnnouncementRefresh', $running ? 60 * 1000 : 0);
         $this->SetTimerInterval('KICostRefresh', $running ? 60 * 1000 : 0);
@@ -313,6 +317,7 @@ class IPSAlexaHaussteuerung extends IPSModule
             return;
         }
         $this->handleAnnouncementMessage($TimeStamp, $SenderID, $Message, $Data);
+        $this->widgetVariableChanged((int)$SenderID,(int)$Message,(array)$Data);
     }
 
     private static function timerScript(string $command): string
@@ -567,6 +572,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $form['elements'][]=$this->buildWeatherForecastPanel();
         $form['elements'][]=$this->buildHomeConnectPanel();
         $form['elements'][]=$this->buildAnnouncementPanel();
+        $form['elements'][]=$this->widgetForm();
         $form['actions'][]=$this->buildAlexaIntentSyncForm();
 
         // Keep every configuration section collapsed on initial load, including sections
@@ -1466,6 +1472,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->patchActionScriptAiStatusPage((int)$id);
         $this->patchActionScriptCooking((int)$id);
         $this->patchActionScriptOwnAudio((int)$id);
+        $this->patchActionScriptWidgets((int)$id);
 
         $current = $this->getScriptContent((int)$id);
         if (is_string($current)) {
@@ -1584,6 +1591,31 @@ class IPSAlexaHaussteuerung extends IPSModule
         } catch (Throwable $ignored) {
             IPS_LogMessage('Alexa', 'Hausmusik: Action-Update abgebrochen.');
         }
+    }
+
+    /** Insert only the new marked block; never replace the user's generated Action. */
+    private function patchActionScriptWidgets(int $scriptId): void
+    {
+        $current=$this->getScriptContent($scriptId);
+        $template=@file_get_contents(__DIR__.'/resources/action_entry.php');
+        $begin='        // IAH_WIDGET_V1_BEGIN';
+        $end='        // IAH_WIDGET_V1_END';
+        $anchor='        // IAH_OWN_AUDIO_V1_BEGIN';
+        if(!is_string($current)||!is_string($template))return;
+        if(str_contains($current,$begin)||str_contains($current,$end))return;
+        if(substr_count($current,$anchor)!==1||substr_count($template,$begin)!==1||substr_count($template,$end)!==1){
+            IPS_LogMessage('AlexaWidgets','Action-Anker nicht eindeutig; Widget-Patch nicht installiert.');
+            return;
+        }
+        $from=strpos($template,$begin);$to=strpos($template,$end);
+        if($to<=$from)return;
+        $block=substr($template,$from,$to+strlen($end)-$from);
+        $next=IAHSymconScriptSource::normalize(str_replace($anchor,$block."\n".$anchor,$current));
+        try {
+            $this->createNavigationCatalogBackup($scriptId,'BeforeWidgets',$current);
+            IPS_SetScriptContent($scriptId,$next);
+            if($this->getScriptContent($scriptId)!==$next)IPS_SetScriptContent($scriptId,$current);
+        } catch(Throwable $e){IPS_LogMessage('AlexaWidgets','Action-Patch abgebrochen.');}
     }
 
     private function patchActionScriptAplTileRoute(int $scriptId): void

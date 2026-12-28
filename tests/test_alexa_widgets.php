@@ -1,0 +1,209 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/../IPSAlexaHaussteuerung/src/VoiceRuleEngine.php';
+require __DIR__.'/../IPSAlexaHaussteuerung/src/WidgetManager.php';
+require __DIR__.'/../IPSAlexaHaussteuerung/src/WidgetDataStore.php';
+function IPS_ScriptExists(int $id): bool { return $id===601; }
+function widgetCheck(bool $ok,string $label): void {
+    if(!$ok)throw new RuntimeException($label);
+}
+$catalog=['rooms'=>[
+    'buero'=>['floor'=>'EG','domains'=>[
+        'licht'=>['switches'=>[
+            'knx'=>['state'=>101,'toggle'=>102],
+            'hue'=>['state'=>101,'toggle'=>103],
+            'unknown'=>['state'=>104,'toggle'=>105],
+            'commandOnly'=>['state'=>106,'toggle'=>106]
+        ]],
+        'jalousie'=>['sued'=>['lesen'=>201,'wert'=>202],'noFeedback'=>['wert'=>203]]
+    ]],
+    'bad'=>['floor'=>'OG','domains'=>['licht'=>['switches'=>['a'=>['state'=>111,'toggle'=>112]]]]],
+    'global'=>['domains'=>['licht'=>['switches'=>['ignore'=>['state'=>301]]]]]
+]];
+$ids=IAHWidgetManager::statusIds($catalog);
+widgetCheck($ids===['blinds'=>[201=>'EG'],'lights'=>[101=>'EG',104=>'EG',111=>'OG']],'explicit feedback only, grouped refs deduplicated');
+$read=static fn(int $id)=>[101=>true,104=>null,111=>false,201=>67][$id]??null;
+widgetCheck(IAHWidgetManager::summary($ids,'lights','EG',$read)==='1/1 an · 1 unbekannt','unknown is not off');
+widgetCheck(IAHWidgetManager::summary($ids,'blinds','EG',$read)==='67 % Ø Position','no position inference');
+widgetCheck(IAHWidgetManager::summary($ids,'blinds','OG',$read)==='Keine Rückmeldung','empty scope');
+$rule=['title'=>'EG Jalousien zu','aliases'=>['EG Jalousien schliessen'],'kind'=>'script','scriptId'=>601,
+    'scriptParams'=>['Richtung'=>'Zu'],'answer'=>'','enabled'=>true,'confirmed'=>true,'steps'=>[]];
+$rules=IAHVoiceRuleEngine::change([],'eg_close',$rule);
+$r=IAHWidgetManager::rule($rules,'eg_close');
+widgetCheck($r!==null,'approved rule selectable');
+$cfg=['WidgetRule_blinds_EG_1'=>'eg_close'];
+$rows=IAHWidgetManager::rows('blinds',$ids,$cfg,$rules,true,$read);
+widgetCheck($rows[1]['action1']===true&&$rows[1]['hash1']===$r['hash']&&$rows[1]['action0']===false&&$rows[1]['action2']===false,'explicit slot only');
+$shadeCfg=['WidgetRule_blinds_EG_2'=>'eg_close'];
+$shadeRows=IAHWidgetManager::rows('blinds',$ids,$shadeCfg,$rules,true,$read);
+widgetCheck($shadeRows[1]['action2']&&$shadeRows[1]['hash2']===$r['hash']&&!$shadeRows[1]['action1'],'separate shade slot only');
+widgetCheck(!isset(IAHWidgetManager::slots()['WidgetRule_lights_EG_2'],IAHWidgetManager::slots()['WidgetRule_blinds_MODE_2']),'no shading slot for lights or house mode');
+widgetCheck(IAHWidgetManager::rows('blinds',$ids,$cfg,$rules,false,$read)[1]['action1']===false,'global disable');
+$rule['scriptParams']=['Richtung'=>'Auf'];
+$changed=IAHVoiceRuleEngine::change($rules,'eg_close',$rule);
+widgetCheck(IAHWidgetManager::rule($changed,'eg_close')['hash']!==$r['hash'],'stale button hash invalidated');
+$unconfirmed=$rules;
+$unconfirmed['voiceRules']['items']['eg_close']['confirmed']=false;
+widgetCheck(IAHWidgetManager::rule($unconfirmed,'eg_close')===null,'unconfirmed rule denied');
+// The mode reuses two existing, independently approved rules and a typed live status.
+$modeRule=['title'=>'Haus Tag','aliases'=>['Haus Tag'],'kind'=>'script','scriptId'=>601,
+    'scriptParams'=>['Mode'=>'Tag'],'answer'=>'','enabled'=>true,'confirmed'=>true,'steps'=>[]];
+$modeRules=IAHVoiceRuleEngine::change($rules,'day_mode',$modeRule);
+$modeRule['title']='Haus Nacht';$modeRule['aliases']=['Haus Nacht'];$modeRule['scriptParams']=['Mode'=>'Nacht'];
+$modeRules=IAHVoiceRuleEngine::change($modeRules,'night_mode',$modeRule);
+$modeConfig=['WidgetRule_blinds_MODE_0'=>'day_mode','WidgetRule_blinds_MODE_1'=>'night_mode'];
+widgetCheck(IAHWidgetManager::modeStatus(true,'true','false')==='day','boolean day status');
+widgetCheck(IAHWidgetManager::modeStatus(false,'true','false')==='night','boolean night status');
+widgetCheck(IAHWidgetManager::modeStatus(0,'0','1')==='day','inverted integer mode');
+widgetCheck(IAHWidgetManager::modeStatus('Nacht','"Tag"','"Nacht"')==='night','string status');
+widgetCheck(IAHWidgetManager::modeStatus(1,'true','false')==='unknown','do not coerce numeric mode to bool');
+widgetCheck(IAHWidgetManager::modeStatus(true,'true','true')==='unknown','ambiguous configured mode');
+widgetCheck(IAHWidgetManager::modeStatus(null,'true','false')==='unknown','missing actual mode');
+$mode=IAHWidgetManager::mode($modeConfig,$modeRules,true,true,'true','false');
+widgetCheck($mode['status']==='day'&&$mode['action0']&&$mode['action1']&&$mode['hash0']!==$mode['hash1'],'both independent mode commands');
+widgetCheck(!IAHWidgetManager::mode($modeConfig,$modeRules,false,true,'true','false')['action1'],'global block applies to mode');
+widgetCheck(!isset(IAHWidgetManager::slots()['WidgetRule_lights_MODE_0']),'mode limited to blinds package');
+$now=time();
+$controller=['schema'=>1,'mode'=>'analysis_only','at'=>$now,'catalogId'=>12,'catalogHash'=>'prod','houseMode'=>'night',
+    'items'=>[['floor'=>'EG','ids'=>['positionFeedback'=>201],'position'=>33,'reviewed'=>true,'issues'=>[]],
+        ['floor'=>'EG','ids'=>['positionFeedback'=>202],'position'=>99,'reviewed'=>false,'issues'=>['position_feedback_unverified']],
+        ['floor'=>'OG','ids'=>['positionFeedback'=>203],'position'=>42,'reviewed'=>false,'issues'=>[]]]];
+$selected=IAHWidgetManager::controllerReport(json_encode($controller),12,'prod',$now);
+widgetCheck($selected===$controller,'current matching controller selected');
+widgetCheck(IAHWidgetManager::controllerSummary($selected,'EG')==='33 % Ø Position · 1 unbekannt','actual direct position only');
+widgetCheck(IAHWidgetManager::controllerSummary($selected,'OG')==='42 % Ø Position (ungeprüft)','unreviewed candidate labeled');
+widgetCheck(IAHWidgetManager::controllerReport(json_encode($controller),12,'different',$now)===[],'catalog revision must match');
+widgetCheck(IAHWidgetManager::controllerReport(json_encode($controller),12,'prod',$now+181)===[],'stale controller rejected');
+widgetCheck(IAHWidgetManager::controllerSummary([],'EG')==='Status nicht aktuell','no silent old-catalog fallback');
+$skill='amzn1.ask.skill.test';
+$env=['context'=>['System'=>['application'=>['applicationId'=>$skill],'user'=>['userId'=>'amzn1.ask.account.user'],
+    'device'=>['deviceId'=>'amzn1.ask.device.test']]]];
+$id=IAHWidgetManager::identity($env,$skill);
+widgetCheck($id!==null&&$id['musicKey']===hash('sha256','amzn1.ask.device.test'),'device scope');
+widgetCheck(IAHWidgetManager::identity($env,'amzn1.ask.skill.other')===null,'wrong skill');
+$env['context']['System']['user']['userId']='amzn1.ask.account.other';
+widgetCheck(IAHWidgetManager::identity($env,$skill)['key']!==$id['key'],'other account requires explicit approval');
+widgetCheck(IAHWidgetManager::requestFresh(['requestId'=>'test','timestamp'=>gmdate('c')],time()),'valid request time');
+widgetCheck(!IAHWidgetManager::requestFresh(['requestId'=>'test','timestamp'=>gmdate('c',time()-999)],time()),'expired request');
+widgetCheck(!IAHWidgetManager::isEvent(['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['GetHaus','licht']]),'existing APL untouched');
+widgetCheck(IAHWidgetManager::isEvent(['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['iahWidgetV1','lights','refresh']]),'widget event isolated');
+$calls=[];
+$http=static function(string $url,string $body,array $headers)use(&$calls):array {
+    $calls[]=[$url,$body,$headers];
+    if(str_contains($url,'/auth/'))return ['status'=>200,'body'=>['access_token'=>'mock','expires_in'=>3600]];
+    return ['status'=>200,'body'=>['results'=>[['deviceId'=>'amzn1.ask.device.test','type'=>'DEVICE_UNAVAILABLE']]]];
+};
+$auth=IAHWidgetDataStore::token('id','secret',$http);
+widgetCheck($auth['token']==='mock'&&str_contains($calls[0][1],'alexa%3A%3Adatastore'),'LWA scope');
+$result=IAHWidgetDataStore::push($auth['token'],$id['device'],[IAHWidgetManager::command('lights',['rows'=>[]])],$http);
+$body=json_decode($calls[1][1],true,32,JSON_THROW_ON_ERROR);
+widgetCheck($body['target']===['type'=>'DEVICES','items'=>[$id['device']]]&&!isset($body['attemptDeliveryUntil']),'device only, no stale offline queue');
+widgetCheck(!IAHWidgetManager::delivered($result['body'],$id['device']),'HTTP 200 is not delivery');
+widgetCheck(IAHWidgetManager::delivered(['results'=>[['deviceId'=>$id['device'],'type'=>'SUCCESS']]],$id['device']),'actual successful delivery');
+$root=dirname(__DIR__);
+foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
+    $base=$root.'/integrations/alexa-widgets/skill-package/dataStorePackages/'.$package;
+    $manifest=json_decode(file_get_contents($base.'/manifest.json'),true,32,JSON_THROW_ON_ERROR);
+    $doc=json_decode(file_get_contents($base.'/documents/document.json'),true,64,JSON_THROW_ON_ERROR);
+    widgetCheck($manifest['manifest']['id']===$package&&$manifest['manifest']['installStateChanges']==='INFORM','manifest');
+    widgetCheck($doc['settings']['DataStore']['dataBindings'][0]['key']===$kind,'document binds exact server key');
+}
+echo "PASS Alexa widgets: feedback, rule approval/hash, device identity, stale request, isolated Data Store, package bindings\n";
+
+// Exercise the actual module trait in a fake Symcon runtime; no network or device writes.
+require __DIR__.'/../IPSAlexaHaussteuerung/src/VoiceRuleLiteralReader.php';
+require __DIR__.'/../IPSAlexaHaussteuerung/src/WidgetTrait.php';
+function IPS_SemaphoreEnter(string $name,int $wait): bool { return true; }
+function IPS_SemaphoreLeave(string $name): bool { return true; }
+function IPS_LogMessage(string $name,string $message): void {}
+function IPS_VariableExists(int $id): bool { return isset($GLOBALS['widgetValues'][$id]); }
+function GetValue(int $id): mixed { return $GLOBALS['widgetValues'][$id]??null; }
+function IPS_RunScriptEx(int $id,array $args): bool {
+    $GLOBALS['widgetScriptCalls'][]=[$id,$args];
+    return true;
+}
+final class FakeWidgets
+{
+    use IAHWidgetTrait;
+    public int $InstanceID=123;
+    public array $props=[],$attr=[],$buffers=[],$scripts=[];
+    public function __construct(array $catalog,array $rules) {
+        $this->props=['WidgetEnabled'=>true,'WidgetBlinds'=>true,'WidgetLights'=>true,
+            'WidgetMusic'=>true,'WidgetAllowActions'=>true,'WidgetSkillId'=>'amzn1.ask.skill.test',
+            'WidgetRule_blinds_EG_1'=>'eg_close'];
+        $this->scripts=[501=>'<?php return '.var_export($catalog,true).';',502=>'<?php return '.var_export($rules,true).';'];
+    }
+    private function ReadPropertyBoolean(string $n): bool{return (bool)($this->props[$n]??false);}
+    private function ReadPropertyString(string $n): string{return (string)($this->props[$n]??'');}
+    private function ReadPropertyInteger(string $n): int{return (int)($this->props[$n]??0);}
+    private function ReadAttributeString(string $n): string{return $this->attr[$n]??'{}';}
+    private function WriteAttributeString(string $n,string $v):void{$this->attr[$n]=$v;}
+    private function SetTimerInterval(string $n,int $v):void{}
+    private function SetBuffer(string $n,string $v):void{$this->buffers[$n]=$v;}
+    private function UpdateFormField(string $n,string $field,mixed $v):void{}
+    private function getObjectIDByIdentOrName(int $parent,string $ident,string $name):int{return $ident==='roomsCatalog'?501:500;}
+    private function systemConfigurationScriptIds(int $id):array{return ['prod'=>502,'edit'=>503,'backup'=>504];}
+    private function getScriptContent(int $id):?string{return $this->scripts[$id]??null;}
+    private function voiceRuleForbiddenScripts(array $ids,int $catalog):array{return array_merge(array_values($ids),[$catalog]);}
+}
+$fake=new FakeWidgets($catalog,$rules);
+$GLOBALS['widgetScriptCalls']=[];
+$env['context']['System']['user']['userId']='amzn1.ask.account.user';
+$req=static function(array $args,string $rid)use($env):string {
+    return json_encode($env+['request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>$args,
+        'requestId'=>$rid,'timestamp'=>gmdate('c')]],JSON_THROW_ON_ERROR);
+};
+$tap=['iahWidgetV1','blinds','rule','EG',1,$r['hash']];
+$fake->HandleWidgetEvent($req($tap,'before-refresh'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[],'unknown device denied');
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','refresh'],'refresh'));
+$registered=json_decode($fake->attr['WidgetDevices'],true);
+widgetCheck(count($registered)===1&&empty($registered[$id['key']]['approved']),'explicit pending registration');
+$fake->HandleWidgetEvent($req($tap,'before-approval'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[],'pending device denied');
+$fake->SetWidgetDevice($id['key'],'Echo Show 15 Wand',true);
+$fake->HandleWidgetEvent($req($tap,'actual'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[[601,['Richtung'=>'Zu']]],'approved verified rule dispatched exactly once');
+$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;
+$fake->attr['WidgetDevices']=json_encode($devices,JSON_THROW_ON_ERROR);
+$fake->HandleWidgetEvent($req($tap,'actual'));
+widgetCheck(count($GLOBALS['widgetScriptCalls'])===1,'duplicate request cannot repeat script action');
+$fake->props['WidgetAllowActions']=false;
+$fake->HandleWidgetEvent($req($tap,'globally-disabled'));
+widgetCheck(count($GLOBALS['widgetScriptCalls'])===1,'master switch blocks all device actions');
+$fake->SetWidgetDevice($id['key'],'',false);
+widgetCheck(empty(json_decode($fake->attr['WidgetDevices'],true)[$id['key']]['approved']),'device revocation');
+echo "PASS Alexa widgets: runtime registration, admin approval, action dispatch, replay and revoke\n";
+
+// Real UserEvent route: mode commands require their own current configured hash.
+$fake=new FakeWidgets($catalog,$modeRules);
+$fake->props+=$modeConfig+['WidgetModeStatusId'=>333,'WidgetModeDayValue'=>'true','WidgetModeNightValue'=>'false'];
+$GLOBALS['widgetValues']=[333=>true];
+$snapshot=new ReflectionMethod($fake,'widgetSnapshot');
+$ctx=['catalog'=>$catalog,'rules'=>$modeRules];
+widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='day','snapshot reads actual live day value');
+$GLOBALS['widgetValues'][333]=false;
+widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='night','snapshot observes changed actual mode');
+$GLOBALS['widgetScriptCalls']=[];
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','refresh'],'mode-refresh'));
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',1,$mode['hash1']],'mode-pending'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[],'pending device cannot change mode');
+$fake->SetWidgetDevice($id['key'],'Show 15',true);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',0,$mode['hash0']],'mode-day'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[[601,['Mode'=>'Tag']]],'mode day runs existing script rule');
+$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;
+$fake->attr['WidgetDevices']=json_encode($devices,JSON_THROW_ON_ERROR);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',1,$mode['hash0']],'mode-wrong-hash'));
+widgetCheck(count($GLOBALS['widgetScriptCalls'])===1,'wrong mode hash rejected');
+$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;
+$fake->attr['WidgetDevices']=json_encode($devices,JSON_THROW_ON_ERROR);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',1,$mode['hash1']],'mode-night'));
+widgetCheck($GLOBALS['widgetScriptCalls'][1]===[601,['Mode'=>'Nacht']],'mode night runs separate existing script rule');
+echo "PASS Alexa widgets: typed day/night state, independent existing PROD rules and device authorization\n";
+
+$fake->props['WidgetRule_blinds_EG_2']='eg_close';
+$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;
+$fake->attr['WidgetDevices']=json_encode($devices,JSON_THROW_ON_ERROR);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','EG',2,$r['hash']],'third-shade'));
+widgetCheck($GLOBALS['widgetScriptCalls'][2]===[601,['Richtung'=>'Zu']],'third shade button dispatches its own explicitly assigned PROD rule');
+echo "PASS Alexa widgets: separate shading slot and dispatch\n";
