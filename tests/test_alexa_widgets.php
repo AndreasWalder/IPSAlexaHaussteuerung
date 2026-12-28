@@ -75,3 +75,65 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
     widgetCheck($doc['settings']['DataStore']['dataBindings'][0]['key']===$kind,'document binds exact server key');
 }
 echo "PASS Alexa widgets: feedback, rule approval/hash, device identity, stale request, isolated Data Store, package bindings\n";
+
+// Exercise the actual module trait in a fake Symcon runtime; no network or device writes.
+require __DIR__.'/../IPSAlexaHaussteuerung/src/VoiceRuleLiteralReader.php';
+require __DIR__.'/../IPSAlexaHaussteuerung/src/WidgetTrait.php';
+function IPS_SemaphoreEnter(string $name,int $wait): bool { return true; }
+function IPS_SemaphoreLeave(string $name): bool { return true; }
+function IPS_LogMessage(string $name,string $message): void {}
+function IPS_RunScriptEx(int $id,array $args): bool {
+    $GLOBALS['widgetScriptCalls'][]=[$id,$args];
+    return true;
+}
+final class FakeWidgets
+{
+    use IAHWidgetTrait;
+    public int $InstanceID=123;
+    public array $props=[],$attr=[],$buffers=[],$scripts=[];
+    public function __construct(array $catalog,array $rules) {
+        $this->props=['WidgetEnabled'=>true,'WidgetBlinds'=>true,'WidgetLights'=>true,
+            'WidgetMusic'=>true,'WidgetAllowActions'=>true,'WidgetSkillId'=>'amzn1.ask.skill.test',
+            'WidgetRule_blinds_EG_1'=>'eg_close'];
+        $this->scripts=[501=>'<?php return '.var_export($catalog,true).';',502=>'<?php return '.var_export($rules,true).';'];
+    }
+    private function ReadPropertyBoolean(string $n): bool{return (bool)($this->props[$n]??false);}
+    private function ReadPropertyString(string $n): string{return (string)($this->props[$n]??'');}
+    private function ReadAttributeString(string $n): string{return $this->attr[$n]??'{}';}
+    private function WriteAttributeString(string $n,string $v):void{$this->attr[$n]=$v;}
+    private function SetTimerInterval(string $n,int $v):void{}
+    private function SetBuffer(string $n,string $v):void{$this->buffers[$n]=$v;}
+    private function UpdateFormField(string $n,string $field,mixed $v):void{}
+    private function getObjectIDByIdentOrName(int $parent,string $ident,string $name):int{return $ident==='roomsCatalog'?501:500;}
+    private function systemConfigurationScriptIds(int $id):array{return ['prod'=>502,'edit'=>503,'backup'=>504];}
+    private function getScriptContent(int $id):?string{return $this->scripts[$id]??null;}
+    private function voiceRuleForbiddenScripts(array $ids,int $catalog):array{return array_merge(array_values($ids),[$catalog]);}
+}
+$fake=new FakeWidgets($catalog,$rules);
+$GLOBALS['widgetScriptCalls']=[];
+$env['context']['System']['user']['userId']='amzn1.ask.account.user';
+$req=static function(array $args,string $rid)use($env):string {
+    return json_encode($env+['request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>$args,
+        'requestId'=>$rid,'timestamp'=>gmdate('c')]],JSON_THROW_ON_ERROR);
+};
+$tap=['iahWidgetV1','blinds','rule','EG',1,$r['hash']];
+$fake->HandleWidgetEvent($req($tap,'before-refresh'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[],'unknown device denied');
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','refresh'],'refresh'));
+$registered=json_decode($fake->attr['WidgetDevices'],true);
+widgetCheck(count($registered)===1&&empty($registered[$id['key']]['approved']),'explicit pending registration');
+$fake->HandleWidgetEvent($req($tap,'before-approval'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[],'pending device denied');
+$fake->SetWidgetDevice($id['key'],'Echo Show 15 Wand',true);
+$fake->HandleWidgetEvent($req($tap,'actual'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[[601,['Richtung'=>'Zu']]],'approved verified rule dispatched exactly once');
+$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;
+$fake->attr['WidgetDevices']=json_encode($devices,JSON_THROW_ON_ERROR);
+$fake->HandleWidgetEvent($req($tap,'actual'));
+widgetCheck(count($GLOBALS['widgetScriptCalls'])===1,'duplicate request cannot repeat script action');
+$fake->props['WidgetAllowActions']=false;
+$fake->HandleWidgetEvent($req($tap,'globally-disabled'));
+widgetCheck(count($GLOBALS['widgetScriptCalls'])===1,'master switch blocks all device actions');
+$fake->SetWidgetDevice($id['key'],'',false);
+widgetCheck(empty(json_decode($fake->attr['WidgetDevices'],true)[$id['key']]['approved']),'device revocation');
+echo "PASS Alexa widgets: runtime registration, admin approval, action dispatch, replay and revoke\n";

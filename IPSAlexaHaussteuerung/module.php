@@ -3636,7 +3636,7 @@ PHP;
     private function buildCookingForm(): array
     {
         return ['type'=>'ExpansionPanel', 'caption'=>'Kochen – Word-Kochmappe',
-            'expanded'=>true, 'items'=>[
+            'expanded'=>false, 'items'=>[
                 ['type'=>'Label', 'name'=>'CookingDocumentStatus', 'caption'=>$this->cookingDocumentStatus()],
                 ['type'=>'PopupButton', 'name'=>'CookingFilePicker', 'caption'=>'Word-Datei auswählen', 'popup'=>[
                     'caption'=>'Word-Kochmappe', 'closeCaption'=>'Abbrechen',
