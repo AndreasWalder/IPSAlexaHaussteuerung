@@ -569,6 +569,22 @@ class IPSAlexaHaussteuerung extends IPSModule
         $form['elements'][]=$this->buildAnnouncementPanel();
         $form['actions'][]=$this->buildAlexaIntentSyncForm();
 
+        // Keep every configuration section collapsed on initial load, including sections
+        // assembled dynamically by traits. Do not change values, actions or callbacks.
+        $collapsePanels = static function (array $items) use (&$collapsePanels): array {
+            foreach ($items as &$item) {
+                if (!is_array($item)) continue;
+                if (($item['type'] ?? '') === 'ExpansionPanel') $item['expanded'] = false;
+                if (isset($item['items']) && is_array($item['items'])) {
+                    $item['items'] = $collapsePanels($item['items']);
+                }
+            }
+            unset($item);
+            return $items;
+        };
+        $form['elements'] = $collapsePanels($form['elements']);
+        $form['actions'] = $collapsePanels($form['actions']);
+
         return json_encode($form, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
