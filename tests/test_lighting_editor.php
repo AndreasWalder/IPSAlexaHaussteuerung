@@ -18,7 +18,8 @@ class EditorHost {
     private function catalogBackupCurrentEdit(int $id,string $source,string $reason):int {$this->backups[]=$source;return 5;}
     private function reloadAllFromCatalog():void {}
     private function RefreshVisibleLists():void {}
-    public function UpdateFormField(string $name,string $field,mixed $value):void {}
+    public array $updates=[];
+    public function UpdateFormField(string $name,string $field,mixed $value):void {$this->updates[$name][$field]=$value;}
     public function formData():array {return $this->lightingFormData();}
     public function panel():array {return $this->lightingPanel();}
 }
@@ -85,6 +86,7 @@ $fixture=['wintergarten'=>['domains'=>['licht'=>['switches'=>[
 ]]]]];
 $scripts[1]=$scripts[2]=$base=IAHLightingCatalog::encode($fixture);
 $n=count($editor->backups);
+$editor->updates=[];
 ob_start();$editor->PrepareGlassCabinetStatus();$msg=ob_get_clean();
 verify(str_contains($msg,'EDIT gespeichert')&&$scripts[1]===$base,'EDIT only: '.$msg);
 $sw=IAHLightingCatalog::read(2)[0]['wintergarten']['domains']['licht']['switches'];
@@ -94,3 +96,11 @@ verify($g['lighting']===['statusMode'=>'all_on','statusSources'=>'21428,24925','
 ob_start();$editor->PrepareGlassCabinetStatus();ob_end_clean();
 verify(count($editor->backups)===$n+1,'idempotent');
 echo "Glass cabinet migration OK\n";
+
+verify(isset($editor->updates['LightingRows']['values'])&&str_contains($editor->updates['LightingRows']['values'],'21428,24925'),'Visible lighting sources refreshed');
+verify($editor->updates['LightingProposals']['values']==='[]','No stale proposals');
+$beforeReload=$scripts;
+$editor->updates=[];
+ob_start();$editor->ReloadLightingEditView();ob_end_clean();
+verify($beforeReload===$scripts&&$editor->updates['LightingRows']['values']===IAHLightingCatalog::json($editor->formData()[0]),'Reload current EDIT without writing');
+echo "Lighting EDIT refresh OK\n";
