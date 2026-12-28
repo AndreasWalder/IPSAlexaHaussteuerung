@@ -45,6 +45,37 @@ final class IAHWidgetManager
         return $result;
     }
 
+    /** Only a fresh controller snapshot matching this exact PROD catalog is consumed. */
+    public static function controllerReport(mixed $raw,int $catalogId,string $hash,int $now): array
+    {
+        if(!is_string($raw)||strlen($raw)>2*1024*1024||$catalogId<=0||$hash==='')return [];
+        $report=json_decode($raw,true);
+        if(!is_array($report)||($report['schema']??0)!==1||($report['catalogId']??0)!==$catalogId
+            ||($report['catalogHash']??'')!==$hash||!is_int($report['at']??null)
+            ||$report['at']>$now+60||$now-$report['at']>180
+            ||!in_array($report['mode']??'', ['analysis_only','manual'],true)||!is_array($report['items']??null))return [];
+        return $report;
+    }
+
+    /** Use the new controller's KNX position feedback, never its position command or old catalog reference. */
+    public static function controllerSummary(array $report,string $floor): string
+    {
+        if(!$report)return 'Status nicht aktuell';
+        $values=[];$unknown=0;$candidate=false;
+        foreach($report['items'] as $item){
+            if(!is_array($item)||($floor!=='ALL'&&self::floor((string)($item['floor']??''))!==$floor))continue;
+            $value=$item['position']??null;$id=$item['ids']['positionFeedback']??0;
+            if(!is_int($id)||$id<=0||(!is_int($value)&&!is_float($value))||$value<0||$value>100
+                ||in_array('position_feedback_unverified',$item['issues']??[],true)
+                ||in_array('feedback_command_same',$item['issues']??[],true)){++$unknown;continue;}
+            if(isset($values[$id]))continue;
+            $values[$id]=$value;
+            if(empty($item['reviewed'])||in_array('mapping_not_confirmed_or_changed',$item['activationBlockers']??[],true))$candidate=true;
+        }
+        if(!$values)return $unknown?'Status unbekannt':'Keine Rückmeldung';
+        return round(array_sum($values)/count($values)).' % Ø Position'.($candidate?' (ungeprüft)':'').($unknown?' · '.$unknown.' unbekannt':'');
+    }
+
     public static function floor(string $s): string
     {
         return match(strtoupper(trim($s))) {

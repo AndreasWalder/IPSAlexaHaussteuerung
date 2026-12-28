@@ -63,6 +63,18 @@ $mode=IAHWidgetManager::mode($modeConfig,$modeRules,true,true,'true','false');
 widgetCheck($mode['status']==='day'&&$mode['action0']&&$mode['action1']&&$mode['hash0']!==$mode['hash1'],'both independent mode commands');
 widgetCheck(!IAHWidgetManager::mode($modeConfig,$modeRules,false,true,'true','false')['action1'],'global block applies to mode');
 widgetCheck(!isset(IAHWidgetManager::slots()['WidgetRule_lights_MODE_0']),'mode limited to blinds package');
+$now=time();
+$controller=['schema'=>1,'mode'=>'analysis_only','at'=>$now,'catalogId'=>12,'catalogHash'=>'prod','houseMode'=>'night',
+    'items'=>[['floor'=>'EG','ids'=>['positionFeedback'=>201],'position'=>33,'reviewed'=>true,'issues'=>[]],
+        ['floor'=>'EG','ids'=>['positionFeedback'=>202],'position'=>99,'reviewed'=>false,'issues'=>['position_feedback_unverified']],
+        ['floor'=>'OG','ids'=>['positionFeedback'=>203],'position'=>42,'reviewed'=>false,'issues'=>[]]]];
+$selected=IAHWidgetManager::controllerReport(json_encode($controller),12,'prod',$now);
+widgetCheck($selected===$controller,'current matching controller selected');
+widgetCheck(IAHWidgetManager::controllerSummary($selected,'EG')==='33 % Ø Position · 1 unbekannt','actual direct position only');
+widgetCheck(IAHWidgetManager::controllerSummary($selected,'OG')==='42 % Ø Position (ungeprüft)','unreviewed candidate labeled');
+widgetCheck(IAHWidgetManager::controllerReport(json_encode($controller),12,'different',$now)===[],'catalog revision must match');
+widgetCheck(IAHWidgetManager::controllerReport(json_encode($controller),12,'prod',$now+181)===[],'stale controller rejected');
+widgetCheck(IAHWidgetManager::controllerSummary([],'EG')==='Status nicht aktuell','no silent old-catalog fallback');
 $skill='amzn1.ask.skill.test';
 $env=['context'=>['System'=>['application'=>['applicationId'=>$skill],'user'=>['userId'=>'amzn1.ask.account.user'],
     'device'=>['deviceId'=>'amzn1.ask.device.test']]]];
