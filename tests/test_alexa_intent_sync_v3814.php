@@ -108,7 +108,7 @@ ck3814($r['GetHaus']['result']==='Referenz' && $r['VisuIntent']['result']==='Pas
     && $r['HausWieIntent']['result']==='Anderes Skript' && $r['HausWasIntent']['result']==='Unverändert'
     && $r['HausBefehlIntent']['result']==='Fehlt' && $r['HausIstIntent']['result']==='Konflikt'
     && $r['HausWarumIntent']['result']==='Konflikt' && $r['HausWoIntent']['result']==='Konflikt'
-    && $r['AMAZON.FallbackIntent']['result']==='Fehlt' && $r['AMAZON.PauseIntent']['result']==='Übersprungen'
+    && $r['AMAZON.FallbackIntent']['result']==='Fehlt' && $r['AMAZON.PauseIntent']['result']==='Fehlt'
     && $r['Extra_Intent']['result']==='Übersprungen', 'plan distinguishes all relevant mappings');
 ck3814($baseline===$GLOBALS['intent3814Properties'] && empty($GLOBALS['intent3814Created']), 'preview has no instance writes');
 $module->ApplyAlexaIntentSync(52076,$json,true);
@@ -122,6 +122,12 @@ ck3814($r['HausBefehlIntent']['result']==='Angelegt' && IPS_GetInstance($created
 $standard = (int)$r['AMAZON.FallbackIntent']['id'];
 ck3814(IPS_GetProperty($standard,'StandardIntentName')==='AMAZON.FallbackIntent'
     && IPS_GetProperty($standard,SCRIPT3814)===46711, 'dotted standard name does not use Patami custom-name field');
+// Pause is now an explicitly supported house-music action built-in.
+$pause = (int)$r['AMAZON.PauseIntent']['id'];
+ck3814($r['AMAZON.PauseIntent']['result']==='Angelegt'
+    && IPS_GetProperty($pause,'StandardIntentName')==='AMAZON.PauseIntent'
+    && IPS_GetProperty($pause,SCRIPT3814)===46711 && IPS_GetInstance($pause)['ConnectionID']===800,
+    'supported music Pause intent attaches to the same webhook and action script');
 ck3814(IPS_GetProperty(811,SCRIPT3814)===46000, 'no existing remapping by default');
 
 $module->PreviewAlexaIntentSync(52076,$json,true);
@@ -141,7 +147,7 @@ ck3814($rows()['HausWieIntent']['id']==='811' && $rows()['HausWieIntent']['resul
     && IPS_GetProperty(811,SCRIPT3814)===46711 && IPS_GetProperty(812,'IntentType')===0,
     'approved remap only changes script on the same existing instance');
 $module->PreviewAlexaIntentSync(52076,$json);
-ck3814(str_contains($status(),'0 Änderung') && count($GLOBALS['intent3814Created'])===3
+ck3814(str_contains($status(),'0 Änderung') && count($GLOBALS['intent3814Created'])===4
     && $GLOBALS['intent3814Properties'][52076]===$baseline[52076], 'second run is idempotent and GetHaus untouched');
 $module->PreviewAlexaIntentSync(52076,$model(['GetHaus','HausTestIntent','haustestintent']));
 ck3814(str_contains($status(),'Doppelter Intent'), 'duplicate names rejected case-insensitively');

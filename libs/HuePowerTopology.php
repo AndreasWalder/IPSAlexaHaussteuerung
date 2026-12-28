@@ -62,7 +62,7 @@ final class IAHHuePowerTopology
         return IAHLightingBindings::role(IPS_GetName($id),(string)(IPS_GetObject($id)['ObjectIdent']??''),(int)(IPS_GetVariable($id)['VariableType']??-1));
     }
 
-    private static function knxPair(array $row): bool
+    public static function knxPair(array $row): bool
     {
         $command=(int)($row['ids']['command']??0);$status=(int)($row['ids']['status']??0);
         if(($row['group']??'')!=='switches'||$command===$status||!self::boolVariable($command)||!self::boolVariable($status)) return false;
@@ -245,7 +245,7 @@ final class IAHHuePowerTopology
     }
 
     /** Ordered hypothetical plan, never calls RequestAction, KNX or Hue. */
-    public static function plan(array $supply,string $period,int $brightness,string $color,string $scene): array
+    public static function plan(array $supply,string $period,int $brightness,string $color,string $scene,?int $temperature=null): array
     {
         if(!$supply['valid']||!empty($supply['legacyMappings'])||$supply['power']===null) return ['state'=>'blocked_review','steps'=>[]];
         $steps=[];
@@ -255,8 +255,9 @@ final class IAHHuePowerTopology
             $p=$device['profile'];$b=$p[$period.'Brightness']??$brightness;$c=$p[$period.'Color']??$color;
             $steps[]=['step'=>'wait_for_hue_reachability','instance'=>$device['instance'],'onlineId'=>$device['ids']['online']??null,'timeoutSeconds'=>$supply['startupSeconds']];
             $steps[]=['step'=>'hue_settings_if_reachable','instance'=>$device['instance'],'brightness'=>$b,'color'=>$c,'scene'=>$scene,
-                'statusId'=>$device['ids']['status'],'brightnessId'=>$device['ids']['brightness']??null,'colorId'=>$device['ids']['color']??null];
+                'statusId'=>$device['ids']['status'],'brightnessId'=>$device['ids']['brightness']??null,'colorId'=>$device['ids']['color']??null,'temperatureMired'=>$c===''?$temperature:null,'temperatureId'=>$device['ids']['colorTemperature']??null];
         }
         return ['state'=>'analysis_only','steps'=>$steps,'note'=>'Nur planbar. Bei fehlender Online-Bestätigung keine Einstellung senden. Ausschalten nur nach belegter Automatik-Sitzung.'];
     }
 }
+

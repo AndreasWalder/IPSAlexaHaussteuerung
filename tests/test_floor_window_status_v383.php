@@ -22,14 +22,18 @@ $GLOBALS['preview38Variables']=[
     824=>['VariableType'=>0],
     825=>['VariableType'=>0],
     826=>['VariableType'=>0],
-    827=>['VariableType'=>0]
+    827=>['VariableType'=>0],
+    828=>['VariableType'=>0]
 ];
 $GLOBALS['preview38Values']=[810=>true,811=>true,820=>false,821=>17,822=>99,
-    823=>true,824=>true,825=>false,826=>true,827=>false];
+    823=>true,824=>true,825=>false,826=>true,827=>false,828=>true];
 $window=static fn(string $name,array $variables,bool $enabled=true):array=>[
     'title'=>$name,'kiEnabled'=>$enabled,
     'ai'=>['version'=>1,'type'=>'window','variables'=>$variables]
 ];
+// The preceding single-room fixture reused variable 811. For floor-wide queries,
+// separate physical lights need separate feedback IDs.
+$catalog['buero']['domains']['licht']['switches']['og']['state']=828;
 $catalog['buero']['floor']='EG';
 $catalog['buero']['domains']['sensoren']['fenster']=[
     'status'=>$window('Bürofenster',['status'=>821]),
@@ -94,6 +98,13 @@ ck38($ask('Sind die Fenster im zweiten Obergeschoss geschlossen?')['questionScop
     'other floor aliases are normalized through the same resolver');
 ck38($ask('Welche Lichter sind im Erdgeschoss eingeschaltet?')['readQueries'][0]['result']['matchedReadings']===3,
     'the light path uses the same floor resolution, not a guessed room list');
+$aliasCatalog=$catalog;
+$aliasCatalog['buero']['domains']['licht']['switches']['og']['state']=811;
+$dedup=iah_ai_query_house(iah_rc_index_catalog($aliasCatalog),[
+    'domain'=>'licht','property'=>'activity','operation'=>'list','condition'=>'active','floor'=>'Erdgeschoss','group_by'=>'device'
+]);
+ck38($dedup['matchedReadings']===2&&$dedup['duplicateFeedbackSkipped']===1,
+    'duplicated physical feedback must never count as a third light');
 ck38($ask('Sind die Fenster im Büro geschlossen?')['questionScope']['rooms']===['buero'],
     'an explicit room is not broadened to the whole floor');
 ck38(IAHHouseQuestionContext::initialScope('Vergleiche im EG und OG die Temperaturen',$catalog)['type']==='multiple',

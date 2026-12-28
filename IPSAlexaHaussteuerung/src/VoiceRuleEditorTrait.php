@@ -1463,7 +1463,8 @@ trait IAHVoiceRuleEditorTrait
         }
         if ((int)($entry['awaitingLocationUntil']??0)>time()&&!IAHHouseQuestionContext::isNewQuestion($spoken)) {
             $detail=trim($spoken);
-            if ($detail!==''&&mb_strlen($detail)<=100&&!empty($entry['question'])
+            if (!IAHHouseQuestionContext::isLocationFollowUp($spoken,$dedicatedFollowup)
+                && $detail!==''&&mb_strlen($detail)<=100&&!empty($entry['question'])
                 && !preg_match('/^(?:schalte|oeffne|schliesse|starte|stoppe|zurueck|ende|hauptmenue|startseite)\b/',IAHHouseQuestionContext::normalize($detail))) {
                 $this->updateHouseQuestionContext($key,null);
                 return ['question'=>$entry['question'].' (Präzisierung: '.$detail.')'];

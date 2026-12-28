@@ -68,7 +68,12 @@ class IPSAdaptiveLighting extends IPSModule
             $value['proposal']=['disabled'=>'Nicht freigegeben','blocked'=>'Gesperrt','unknown'=>'Unklar','would_on'=>'Einschalten','keep'=>'Beibehalten','observe'=>'Beobachten','linked'=>'Siehe Haupteintrag'][$value['proposal']]??$value['proposal'];
             $value['day']=!empty($item['profiles']['day']['allowed'])?'Freigegeben':'Gesperrt';
             $value['night']=!empty($item['profiles']['night']['allowed'])?'Freigegeben':'Gesperrt';
-            $value['rotation']=($item['rotation']??'')==='activation'?'Bewegungssitzung':'Zeitintervall';
+            $value['rotation']=['activation'=>'Bewegungssitzung','time'=>'Zeitintervall','shuffle_time'=>'Zufällig nach Zeit','shuffle_activation'=>'Zufällig je Bewegung'][$item['rotation']??'']??'—';
+            $smart=$item['smartStatus']??null;
+            $value['smartStatus']=$smart===null?'—':(($smart['value']??null)===true?'EIN':(($smart['value']??null)===false?'AUS':'Unbekannt')).(!empty($smart['partial'])?' (teilweise)':'').(($smart['quality']??'')==='cached_feedback'?' (Cache)':'');
+            $value['protect']=!empty($item['neverAutoOff'])?'Nie automatisch AUS':'—';
+            $value['temperature']=$item['sceneProfile']['temperature']??null;
+            $value['effect']=$item['sceneProfile']['preset']??$item['sceneProfile']['effect']??null;
             $value['huePower']=isset($item['huePower'])?IAHHuePowerTopology::label($item['huePower']['state']):'—';
             $values[]=$value;
         }
@@ -76,7 +81,7 @@ class IPSAdaptiveLighting extends IPSModule
         $options=[['caption'=>'Alle Räume','value'=>'']];
         foreach($rooms as $key=>$name) $options[]=['caption'=>$name,'value'=>(string)$key];
         $columns=[];
-        foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','day'=>'Tag','night'=>'Nacht','rotation'=>'Szenenwechsel','proposal'=>'Vorschlag','reason'=>'Begruendung','huePower'=>'Hue / Versorgung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene'] as $name=>$caption)
+        foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','day'=>'Tag','night'=>'Nacht','rotation'=>'Szenenwechsel','proposal'=>'Vorschlag','reason'=>'Begruendung','huePower'=>'Hue / Versorgung','smartStatus'=>'Hue/WLED Lichtstatus','protect'=>'Ausschaltung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene','temperature'=>'Mired','effect'=>'Preset / Effekt'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
         return IAHLightingCatalog::json(['elements'=>[
             ['type'=>'Label','caption'=>'Ausschliesslich Analyse. Regeln werden nur im RoomsCatalog-Konfigurator (EDIT) gepflegt.'],
