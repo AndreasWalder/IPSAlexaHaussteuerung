@@ -68,6 +68,15 @@ $catalog=['kueche'=>['display'=>'Küche','floor'=>'EG','domains'=>['licht'=>[
         'hueStartupSeconds'=>$case==='startup_config'?90:($case==='invalid_startup'?0:45)]]],
     'dimmers'=>['theke_hue_dimmen'=>['title'=>'Theke dimmen','entityId'=>'dim.theke','pairedSwitch'=>'light.theke','value'=>22,'set'=>22,'state'=>11,'hueGroupInstance'=>203]]
 ]]]];
+if(in_array($case,['switch','switch_disabled','args1_dim'],true)){
+    $group=$case==='args1_dim'?'dimmers':'switches';
+    $sample=current($catalog['kueche']['domains']['licht'][$group]);
+    foreach(range(1,60) as $i){
+        $catalog['kueche']['domains']['licht'][$group]['extra'.$i]=array_replace($sample,[
+            'entityId'=>'extra.'.$i,'title'=>'Extra '.$i,'order'=>$i,'floor'=>$i<=30?'EG':'AA'
+        ]);
+    }
+}
 $in=['roomsCatalog'=>$catalog,'CFG'=>['actions_vars'=>['licht_switches'=>81,'licht_dimmers'=>82]],'aplSupported'=>true,'logBasic'=>false,'logVerbose'=>false];
 if(in_array($case,['switch','switch_disabled'],true)) {
     $in['action']='aus';$in['device']='light.theke';
@@ -88,6 +97,13 @@ $blocked=['off'=>'supply_off','starting'=>'startup_wait','offline'=>'not_connect
     'startup_config'=>'startup_wait','unknown_online'=>'not_connected','wrong_action'=>'invalid_brightness_action',
     'invalid_startup'=>'invalid_startup','unknown_target'=>'','dim_disabled'=>''];
 $ds=$r['apl']['ds']['imageListData']??null;
+if(in_array($case,['switch','switch_disabled','args1_dim'],true)){
+    $list=$ds[$case==='args1_dim'?'dimItems':'switchItems'];
+    $pos=$ds['focusIndex'];
+    checkRender($pos===62&&$list[$pos]['entityId']===($case==='args1_dim'?'dim.theke':'light.theke'),'Focus after sorting with two floor headings');
+} elseif(in_array($case,['display','unknown_target','tab_brightness'],true)){
+    checkRender($ds['focusIndex']===-1,'No jump without a resolved action');
+}
 if($case==='voice_only') {
     checkRender($writes===[['RequestAction',22,40]]&&$r['apl']===null,'Voice-only request stays voice-only');
 } elseif(in_array($case,['tab_brightness','tab_stale_slider'],true)){
