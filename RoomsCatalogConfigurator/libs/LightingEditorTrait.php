@@ -114,6 +114,9 @@ trait RCCLightingEditorTrait
                 ['type'=>'Label','caption'=>'WLED im vorhandenen Licht-Katalogeintrag auswählen. Nativ = dauerhaft versorgt; KNX = zu diesem Eintrag gehört die bestätigte separate physische Stromversorgung. Aktionslose Status-Spiegel entstehen in Lichtstatus; separate Smart Status-GA nur nach ETS-Prüfung.'],
                 ['type'=>'List','name'=>'UnassignedSmartLights','caption'=>'Gefundene Hue/WLED-Geräte ohne bestätigte Zuordnung (nur Fundliste)','rowCount'=>5,'add'=>false,'delete'=>false,'columns'=>[
                     ['name'=>'name','caption'=>'Gerät','width'=>'auto','save'=>false],['name'=>'module','caption'=>'Typ','width'=>'150px','save'=>false],['name'=>'instance','caption'=>'Instanz-ID','width'=>'100px','save'=>false],['name'=>'status','caption'=>'Status-ID','width'=>'100px','save'=>false]],'values'=>$unassigned],
+                ['type'=>'Button','caption'=>'Wintergarten – Glasschrank Gesamtstatus in EDIT einrichten',
+                    'confirm'=>'Eigene lokale Statusvariable anlegen und EDIT sichern? EIN nur wenn oben und unten EIN sind. PROD bleibt unverändert.',
+                    'onClick'=>'RCC_PrepareGlassCabinetStatus($id);'],
                 ['type'=>'Button','caption'=>'Hue / WLED / KNX, Lichtgruppen und Raumsensoren – Vorschläge suchen','onClick'=>'RCC_PreviewLightingBindings($id);'],
                 ['type'=>'List','name'=>'LightingProposals','caption'=>'Zuordnungsvorschläge – einzeln nach Prüfung übernehmen','rowCount'=>12,'add'=>false,'delete'=>false,
                     'columns'=>[
@@ -388,6 +391,63 @@ trait RCCLightingEditorTrait
      * Stage a set of explicitly selected status repairs in one EDIT backup.
      * No actions, variable writes, new device commands or PROD changes.
      */
+    /** One-time migration of the existing combined cabinet switch, never a KNX write. */
+    public function PrepareGlassCabinetStatus(): void
+    {
+        $lock='RCCGlassCabinetStatus';
+        if(!IPS_SemaphoreEnter($lock,500)){echo 'Bearbeitung läuft bereits.';return;}
+        try {
+            $edit=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');
+            $prod=$this->ReadPropertyInteger('RoomsCatalogScriptID');
+            if($edit===$prod||!IPS_ScriptExists($prod)||!IPS_ScriptExists($edit)) throw new RuntimeException('EDIT/PROD prüfen.');
+            $original=IPS_GetScriptContent($edit);
+            [$catalog,$hash]=IAHLightingCatalog::read($edit);
+            if(hash('sha256',$original)!==$hash) throw new RuntimeException('EDIT gleichzeitig geändert.');
+            $root=&$catalog;
+            if(isset($catalog['rooms'])) $root=&$catalog['rooms'];
+            if(!isset($root['wintergarten']['domains']['licht']['switches'])) throw new RuntimeException('Wintergarten fehlt.');
+            $lights=&$root['wintergarten']['domains']['licht']['switches'];
+            $key='spot_glasschrank_';
+            $top=21*1000+428; $bottom=24*1000+925; $command=33*1000;
+            foreach(['oben'=>$top,'unten'=>$bottom] as $part=>$source){
+                if(($lights[$key.$part]['state']??null)!==$source||!IPS_VariableExists($source)
+                    ||(IPS_GetVariable($source)['VariableType']??-1)!==0) throw new RuntimeException('Rückmeldung prüfen: '.$part);
+            }
+            $group=&$lights[$key.'oben_und_unten'];
+            if(($group['toggle']??null)!==$command||!IPS_VariableExists($command)
+                ||($group['entityId']??'')!=='light.eg_wintergarten_spot_glasschrank_oben_und_unten')
+                throw new RuntimeException('Gruppenschalter stimmt nicht überein.');
+            $ident='WintergartenGlasschrankGesamtstatus';
+            $parent=IPS_GetParent($edit);
+            $out=(int)@IPS_GetObjectIDByIdent($ident,$parent);
+            if($out>0&&($group['state']??0)===$out&&($group['lighting']['statusMode']??'')==='all_on'
+                &&($group['lighting']['statusSources']??'')===$top.','.$bottom&&($group['lighting']['statusOutputId']??0)===$out){
+                echo 'Bereits in EDIT eingerichtet. Keine Änderung.';return;
+            }
+            if($out>0||($group['state']??null)!==$top||($group['ai']['variables']['status']??null)!==$top
+                ||($group['ai']['variables']['power']??null)!==$top||($group['ai']['variables']['control']??null)!==$command
+                ||!empty($group['lighting'])) throw new RuntimeException('Bestehende Zuordnung oder Statusregel prüfen. Keine Änderung.');
+            if(IAHLightingCatalog::read($prod)[0]!==$catalog) throw new RuntimeException('Offene EDIT-Änderungen zuerst prüfen.');
+            $backup=$this->catalogBackupCurrentEdit($edit,$original,'before_cabinet_status');
+            if($backup<=0) throw new RuntimeException('Sicherung fehlgeschlagen.');
+            $out=IPS_CreateVariable(0);
+            if(!$out) throw new RuntimeException('Statusvariable konnte nicht angelegt werden.');
+            IPS_SetParent($out,$parent);
+            IPS_SetIdent($out,$ident);
+            IPS_SetName($out,'Wintergarten Glasschrank beide – Status');
+            if((int)IPS_GetObjectIDByIdent($ident,$parent)!==$out) throw new RuntimeException('Neue Variable prüfen: #'.$out);
+            $group['state']=$group['ai']['variables']['power']=$group['ai']['variables']['status']=$out;
+            $group['lighting']=['statusMode'=>'all_on','statusSources'=>$top.','.$bottom,'statusOutputId'=>$out,'statusPublishGA'=>''];
+            unset($group,$lights,$root);
+            $next=IAHLightingCatalog::encode($catalog);
+            if(IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT geändert. Neue Variable #'.$out.' prüfen.');
+            IPS_SetScriptContent($edit,$next);
+            if(IPS_GetScriptContent($edit)!==$next) throw new RuntimeException('EDIT prüfen. Backup #'.$backup);
+            echo 'EDIT gespeichert. Status #'.$out.', Backup #'.$backup.'. PROD unverändert. Neu öffnen, prüfen und EDIT nach PROD übernehmen.';
+        } catch(Throwable $e){echo $e->getMessage();}
+        finally { IPS_SemaphoreLeave($lock); }
+    }
+
     public function ConfigureLightingStatusBatch(string $json,bool $apply=false): void
     {
         try {
