@@ -6,7 +6,7 @@ require_once __DIR__.'/LightingCatalog.php';
 final class IAHUnifiedHouseDiagnostics
 {
     /** Strictly select current, explicitly matched cached reports; never tick another module. */
-    public static function snapshot(array $candidates,int $catalogId,string $hash,int $now,int $maxAge): array
+    public static function snapshot(array $candidates,int $catalogId,string $hash,int $now,int $maxAge,bool $controller=false): array
     {
         $active=array_values(array_filter($candidates,static fn($c)=>($c['active']??false)===true));
         if(count($active)!==1)return ['state'=>!$candidates?'missing':(!$active?'disabled':'ambiguous'),'instances'=>array_column($candidates,'instance')];
@@ -15,7 +15,7 @@ final class IAHUnifiedHouseDiagnostics
             !$at=>'unavailable',
             ($r['catalogId']??0)!==$catalogId||($r['catalogHash']??'')!==$hash=>'catalog_mismatch',
             $at>$now+60||$now-$at>$maxAge=>'stale',
-            ($r['deviceActions']??-1)!==0=>'unexpected_actions',
+            ($r['deviceActions']??-1)!==0&&(!$controller||($r['mode']??'')!=='manual'||!is_int($r['deviceActions']??null)||$r['deviceActions']<0)=>'unexpected_actions',
             default=>'current'
         };
         return ['state'=>$state,'instance'=>$candidate['instance'],'at'=>$at,'publishKNX'=>$candidate['publishKNX']??null,'report'=>$state==='current'?$r:null];

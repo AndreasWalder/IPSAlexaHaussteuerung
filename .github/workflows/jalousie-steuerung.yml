@@ -1,0 +1,32 @@
+name: Jalousiesteuerung
+on:
+  push:
+    paths:
+      - 'IPSJalousieSteuerung/**'
+      - 'IPSHomeDiagnostics/**'
+      - 'libs/Jalousie*.php'
+      - 'libs/UnifiedHouseDiagnostics.php'
+      - 'tests/test_jalousie_steuerung.php'
+      - '.github/workflows/jalousie-steuerung.yml'
+  pull_request:
+    paths:
+      - 'IPSJalousieSteuerung/**'
+      - 'IPSHomeDiagnostics/**'
+      - 'libs/Jalousie*.php'
+      - 'libs/UnifiedHouseDiagnostics.php'
+      - 'tests/test_jalousie_steuerung.php'
+      - '.github/workflows/jalousie-steuerung.yml'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          php -v
+          php -l IPSJalousieSteuerung/module.php
+          php -l IPSHomeDiagnostics/module.php
+          php -l libs/JalousieCore.php
+          php -l libs/JalousieRuntime.php
+          php -l libs/UnifiedHouseDiagnostics.php
+          php tests/test_jalousie_steuerung.php
+          python3 -m json.tool IPSJalousieSteuerung/module.json >/dev/null

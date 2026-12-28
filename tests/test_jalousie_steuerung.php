@@ -1,0 +1,101 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../libs/JalousieRuntime.php';
+require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
+
+$count=0;
+function check(bool $ok,string $label): void{
+    global $count;++$count;
+    if(!$ok)throw new RuntimeException('FAIL: '.$label);
+}
+$code= <<<'OLD'
+<?php
+$Position_schreiben = 201;
+$SchrittStop = 202;
+$Position_lesen = 203;
+$Lamelle_schreiben = 204;
+// $Position_lesen = 999;
+if ($_IPS['VALUE'] == 999) {
+    RequestAction($SchrittStop, true);
+    $Position_lesen = GetValueInteger($Position_lesen);
+    return;
+}elseif ($_IPS['VALUE'] == 0) {
+    RequestAction($Position_schreiben, 0);
+    return;
+}elseif ($_IPS['VALUE'] == 888) {
+    RequestAction($Position_schreiben, 100);
+    RequestAction($Lamelle_schreiben, 45);
+    return;
+}elseif ($_IPS['VALUE'] == 100) {
+    RequestAction($Position_schreiben, 100);
+    RequestAction($Lamelle_schreiben, 100);
+    return;
+}
+OLD;
+$scene= <<<'OLD'
+<?php
+if ($_IPS['VALUE'] == 1) {
+    RequestAction(1001,888);
+    RequestAction(1002,0);
+    // RequestAction(1003,888);
+    return;
+}
+if ($_IPS['VALUE'] == 2) {
+    RequestAction(1001,100);
+    RequestAction(1002,100);
+    RequestAction(1003,100);
+}
+OLD;
+$c=['buero'=>['display'=>'Büro','floor'=>'EG','domains'=>['jalousie'=>['fenster'=>['title'=>'Fenster','wert'=>1001,'ai'=>['variables'=>['action'=>1001,'position'=>205]]]]]],
+    'gang'=>['display'=>'Gang','floor'=>'OG','domains'=>['jalousie'=>['fenster'=>['title'=>'Treppe','wert'=>1002]]]]];
+$rows=IAHJalousieCore::catalogRows($c);check(count($rows)===2,'current flat catalog');
+$rows=array_values($rows);
+$roles=IAHJalousieCore::legacyRoles($code);check(($roles['positionFeedback']??0)===203,'static initial assignment');
+check($roles['shadePosition']===100&&$roles['shadeTilt']===45,'legacy 888 setpoints');
+check($roles['openPosition']===0&&$roles['closedPosition']===100&&$roles['closedTilt']===100,'legacy positions');
+$members=IAHJalousieCore::legacyShade($scene);check($members===[1001=>'shade',1002=>'open'],'legacy group exact, comments ignored');
+$m=IAHJalousieCore::defaults($rows[0],$roles,$members,500);
+$roller=IAHJalousieCore::defaults($rows[1],['openPosition'=>0,'closedPosition'=>100],$members,501);
+check($m['reviewed']===false&&$m['legacyRetired']===false&&$m['safetyVerified']===false,'import never approves');
+check(IAHJalousieCore::target($m,'ALL','shade')===['position'=>100,'tilt'=>45],'shade target');
+check(IAHJalousieCore::target($roller,'ALL','shade')===null,'roller not moved by normal shade');
+check(IAHJalousieCore::target($roller,'LEGACY_SHADE','shade')===['position'=>0,'tilt'=>null],'legacy staircase explicitly opens');
+check(IAHJalousieCore::target($roller,'LEGACY_SHADE','close')===['position'=>100,'tilt'=>null],'legacy close subset');
+check(IAHJalousieCore::target($m,'OG','open')===null,'floor scope');
+check(IAHJalousieCore::mode(true,false)==='day'&&IAHJalousieCore::mode(false,true)==='night','central complementary modes');
+check(IAHJalousieCore::mode(true,true)==='unknown'&&IAHJalousieCore::mode(false,false)==='unknown'&&IAHJalousieCore::mode(null,true)==='unknown','conflict fails closed');
+$meta=static function(int $id):array{
+    if(!in_array($id,[201,202,203,204,205,206],true))return [];
+    $bool=$id===202;
+    return ['parent'=>$id+1000,'module'=>$bool?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5,'type'=>$bool?0:1,'dimension'=>$bool?7:1,
+        'ga'=>'2/'.($id-200).'/1','receive'=>true,'write'=>true,'action'=>$id+1000,'customAction'=>0];
+};
+$read=static fn(int $id):array=>['available'=>true,'value'=>match($id){203=>100,205=>0,701=>3.0,702=>4.0,703=>false,704=>true,default=>45},'updated'=>time()-1];
+check(!IAHJalousieCore::mappingIssues($m,$meta),'direct separate KNX metadata');
+$bad=$m;$bad['positionSet']=203;check(in_array('feedback_command_same',IAHJalousieCore::mappingIssues($bad,$meta),true),'same feedback and command rejected');
+$bad=$m;$bad['positionSet']=0;check(in_array('position_command_unverified',IAHJalousieCore::mappingIssues($bad,$meta),true),'missing command rejected');
+$md=static function(int $id)use($meta):array{$v=$meta($id);if($id===201)$v['customAction']=800;return $v;};
+check(in_array('position_command_unverified',IAHJalousieCore::mappingIssues($m,$md),true),'custom actions forbidden');
+$report=IAHJalousieCore::report([$m],$meta,$read);
+check(in_array('jalousie_position_value_mismatch',array_column($report['findings'],'code'),true),'stored position discrepancy visible');
+check(in_array('jalousie_tilt_feedback_missing',array_column($report['findings'],'code'),true),'tilt not fake confirmed');
+$context=['control'=>true,'ownership'=>true,'windId'=>701,'gustId'=>702,'windMax'=>15.0,'gustMax'=>20.0,'weatherAge'=>180];
+check(IAHJalousieCore::safety($m,$context,$read,time())===['activation_missing'],'unreviewed blocked');
+$m['reviewed']=$m['legacyRetired']=$m['safetyVerified']=true;
+$m['doorPolicy']='contact';$m['door']=703;$m['doorClosed']=false;$m['lockPolicy']='feedback';$m['lock']=704;$m['lockClear']=true;
+check(!IAHJalousieCore::safety($m,$context,$read,time()),'safe reviewed context');
+$bad=$m;$bad['doorClosed']=true;check(in_array('door_open_or_unknown',IAHJalousieCore::safety($bad,$context,$read,time()),true),'open door blocks');
+$bad=$context;$bad['windMax']=2;check(in_array('wind_unsafe_or_unknown',IAHJalousieCore::safety($m,$bad,$read,time()),true),'wind blocks');
+$bad=$context;$bad['control']=false;check(IAHJalousieCore::safety($m,$bad,$read,time(),true)===['activation_missing'],'step/stop cannot bypass activation');
+$stale=static fn(int $id):array=>['available'=>true,'value'=>4.0,'updated'=>time()-1000];
+check(in_array('gust_unsafe_or_unknown',IAHJalousieCore::safety($m,$context,$stale,time()),true),'stale weather blocks');
+check(IAHJalousieCore::seal($m,$meta)!==IAHJalousieCore::seal($m,$md),'metadata changes revoke seal');
+$bad=$m;$bad['floor']='OG';check(IAHJalousieCore::seal($m,$meta)!==IAHJalousieCore::seal($bad,$meta),'scope change revokes seal');
+$duplicate=$m;$duplicate['ref']=$roller['ref'];check(count(IAHJalousieRuntime::duplicates([$m,$duplicate],$meta))===2,'duplicate actuator binding');
+$merged=IAHJalousieCore::merge([$m],[$m['ref']=>array_replace($m,['reviewed'=>false]),$roller['ref']=>$roller]);
+check(count($merged)===2&&$merged[0]['reviewed']===true,'import preserves existing mapping');
+check(IAHJalousieCore::solar($m,['auto'=>true,'mode'=>'unknown'],$read,time())==='hold','no central day no solar proposal');
+$now=time();$snapshot=[['instance'=>500,'active'=>true,'report'=>['at'=>$now,'catalogId'=>2,'catalogHash'=>'hash','mode'=>'manual','deviceActions'=>2]]];
+check(IAHUnifiedHouseDiagnostics::snapshot($snapshot,2,'hash',$now,90)['state']==='unexpected_actions','passive snapshot normal rule unchanged');
+check(IAHUnifiedHouseDiagnostics::snapshot($snapshot,2,'hash',$now,90,true)['state']==='current','controller cached data explicit');
+echo "Jalousiesteuerung: $count Prüfungen erfolgreich.\n";
