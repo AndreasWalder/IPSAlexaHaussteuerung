@@ -49,7 +49,7 @@ def blinds_doc():
         rowfont,dp(active_day+" ? '#FFD58C' : ("+active_night+" ? '#B6C9FF' : '#CBD5E1')"),
         width='100%',height=dp(h+' * 0.056'),fontWeight='bold',textAlignVertical='center')
     mode_controls={'type':'Container','direction':'row','width':'100%','height':dp(h+' * 0.109'),'justifyContent':'spaceBetween','alignItems':'center','items':[]}
-    for idx,(label,active,base,accent) in enumerate([('Tag',active_day,'#775324','#8C641C'),('Nacht',active_night,'#334E80','#4863A8')]):
+    for idx,(label,active,base,accent) in enumerate([('☀ Tag',active_day,'#775324','#8C641C'),('☾ Nacht',active_night,'#334E80','#4863A8')]):
         mode_controls['items'].append(button2(label,['iahWidgetV1','blinds','rule','MODE',idx,'${state.mode.hash'+str(idx)+'}'],
             mode+' && state.actions && state.mode.action'+str(idx),base,dp(w+' * 0.425'),dp(h+' * 0.10'),active,accent))
     mode_card=styled_card(dp(h+' * 0.196'),[mode_title,mode_controls],direction='column',alignItems='stretch')
@@ -66,7 +66,7 @@ def blinds_doc():
         cells=[left]
         for idx,(label,compact,color,description) in enumerate([
                 ('↑ Auf','↑','#18695E','Öffnen'),('↓ Zu','↓','#395772','Schließen'),('☀','☀','#865C23','Beschatten')]):
-            caption=dp(w+" < 300 ? '"+compact+"' : '"+label+"'") if idx<2 else label
+            caption=dp(w+" < 300 ? '"+compact+"' : '"+label+"'") if idx<2 else dp(w+" >= 600 ? '☀ Schatten' : '☀'")
             cells.append(button2(caption,['iahWidgetV1','blinds','rule',code,idx,'${'+path+'.hash'+str(idx)+'}'],
                 exists+' && state.actions && '+path+'.action'+str(idx),color,dp(w+' * 0.158'),dp(h+' * 0.101'),
                 accessibility=floor+' · '+description))
@@ -135,6 +135,6 @@ def main():
                 'name':title,'description':'IP-Symcon Haussteuerung – '+title,'keywords':['Haussteuerung',title],
                 'iconUri':'https://d3ozx4qyxcxwzd.cloudfront.net/default_icon.png',
                 'previews':['https://d3ozx4qyxcxwzd.cloudfront.net/default_preview.png']}}]}},
-            'manifest':{'id':package,'version':'1.2.0' if kind=='blinds' else '1.0.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
+            'manifest':{'id':package,'version':'1.3.0' if kind=='blinds' else '1.0.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
                 'presentationDefinitions':[{'url':'presentations/default.tpl'}],'appliesTo':"${viewport.mode == 'HUB'}"}})
 if __name__=='__main__':main()

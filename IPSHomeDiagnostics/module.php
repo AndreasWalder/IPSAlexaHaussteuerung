@@ -607,7 +607,7 @@ class IPSHomeDiagnostics extends IPSModule
             if($selected!==''&&$selected!==$item['room'])continue;
             $blindRows[]=['room'=>$item['roomLabel'],'device'=>$item['title'],
                 'position'=>$item['position']===null?'Unbekannt':$item['position'].' %',
-                'feedbackGA'=>$item['positionGA']??'—','commandGA'=>$item['commandGA']??'—',
+                'feedbackGA'=>$item['positionGA']??'—','commandGA'=>$item['commandGA']??'—','catalogGA'=>implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'channel'=>$item['channelAudit']['state']??'unknown','stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),
                 'note'=>implode('; ',array_map([IAHJalousieCore::class,'issueLabel'],$item['issues']))];
         }
         $patterns=[];
@@ -657,7 +657,7 @@ class IPSHomeDiagnostics extends IPSModule
                 'columns'=>$columns(['severity'=>'Bewertung','code'=>'Prüfung','room'=>'Raum','device'=>'Gerät','object'=>'Objekt-ID','note'=>'Hinweis']),'values'=>$findings],
             ['type'=>'Label','caption'=>'Jalousiesteuerung: '.($report['moduleSnapshots']['jalousieSteuerung']['state']??'nicht verfügbar').' | Hausmodus: '.($report['houseMode']['mode']??($report['jalousieController']['houseMode']??'unbekannt')).' (nur gelesen)'],
             ['type'=>'List','name'=>'JalousiePreview','caption'=>'Jalousien – passive Zuordnung und Istwerte','rowCount'=>10,'add'=>false,'delete'=>false,
-                'columns'=>$columns(['room'=>'Raum','device'=>'Jalousie','position'=>'Istwert','feedbackGA'=>'Positions-GA','commandGA'=>'Befehl-GA','note'=>'Prüfhinweise']),'values'=>$blindRows],
+                'columns'=>$columns(['room'=>'Raum','device'=>'Jalousie','position'=>'Istwert','feedbackGA'=>'Positions-GA','commandGA'=>'Befehl-GA','catalogGA'=>'Katalog-GA','channel'=>'Kanalabgleich','stop'=>'Stop-Prüfung','note'=>'Prüfhinweise']),'values'=>$blindRows],
             ['type'=>'List','name'=>'FeedbackPreview','caption'=>'Rückmeldung und Beobachtungsbasis','rowCount'=>10,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['room'=>'Raum','device'=>'Gerät','status'=>'Statusquelle','ga'=>'Quell-GA','value'=>'Wert','updated'=>'Aktualisiert','initialized'=>'Initialisiert']),'values'=>$feedback],
             ['type'=>'List','name'=>'CandidateEvidence','caption'=>'Status-Zuordnungsvorschläge (noch nicht übernommen)','rowCount'=>6,'add'=>false,'delete'=>false,

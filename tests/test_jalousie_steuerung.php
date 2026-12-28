@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../libs/JalousieRuntime.php';
+require_once __DIR__.'/../libs/JalousieMigration.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
 
 $count=0;
@@ -98,4 +99,28 @@ check(IAHJalousieCore::solar($m,['auto'=>true,'mode'=>'unknown'],$read,time())==
 $now=time();$snapshot=[['instance'=>500,'active'=>true,'report'=>['at'=>$now,'catalogId'=>2,'catalogHash'=>'hash','mode'=>'manual','deviceActions'=>2]]];
 check(IAHUnifiedHouseDiagnostics::snapshot($snapshot,2,'hash',$now,90)['state']==='unexpected_actions','passive snapshot normal rule unchanged');
 check(IAHUnifiedHouseDiagnostics::snapshot($snapshot,2,'hash',$now,90,true)['state']==='current','controller cached data explicit');
+// Two complete swapped shutter feedback bundles and an unresolved chain.
+$cat=['room'=>['domains'=>['jalousie'=>[]]]];
+foreach(['a'=>[501,601,602,603],'b'=>[502,611,612,613],'c'=>[503,621,622,623]] as $key=>$v){
+    $cat['room']['domains']['jalousie'][$key]=['title'=>$key,'wert'=>$v[0],'ai'=>['variables'=>['action'=>$v[0],'position'=>$v[1],'tilt'=>$v[2],'status'=>$v[3]]]];
+}
+$jr=IAHJalousieCore::catalogRows($cat);$jmeta=[];
+foreach([601=>[90,'2/5/2'],611=>[91,'2/5/1'],621=>[92,'2/5/4']] as $id=>$x){
+    foreach([$id,$id+1,$id+2] as $v)$jmeta[$v]=['parent'=>$x[0],'addresses'=>[$x[1]],'ga'=>''];
+}
+foreach($jr as &$row){$n=['a'=>1,'b'=>2,'c'=>3][$row['title']];$row['positionSet']=700+$n;$row['positionFeedback']=710+$n;$jmeta[700+$n]=['ga'=>'2/5/'.$n];$jmeta[710+$n]=['ga'=>'2/4/'.$n];}unset($row);
+$getMeta=static fn(int $id):array=>$jmeta[$id]??[];
+$plan=IAHJalousieMigration::preview($cat,$jr,$getMeta);
+check(count($plan['changes'])===2,'only complete swap proposed; unresolved third device excluded');
+check(count($plan['items'])===3&&$plan['deviceActions']===0,'migration read only');
+$changed=IAHJalousieMigration::apply($cat,$plan['changes']);
+check($changed['room']['domains']['jalousie']['a']['ai']['variables']===['action'=>501,'position'=>611,'tilt'=>612,'status'=>613],'whole feedback bundle swapped without action change');
+check($changed['room']['domains']['jalousie']['c']===$cat['room']['domains']['jalousie']['c'],'unresolved row untouched');
+$stale=$cat;$stale['room']['domains']['jalousie']['a']['ai']['variables']['position']=999;
+try{IAHJalousieMigration::apply($stale,$plan['changes']);check(false,'stale proposal denied');}catch(RuntimeException $e){check(true,'stale proposal denied');}
+$cp=array_values($jr)[0];$cp['catalogPosition']=$cp['positionFeedback'];
+check(IAHJalousieCore::channelAudit($cp,$getMeta)['state']==='same_variable','same direct variable');
+$cp['catalogPosition']=611;check(IAHJalousieCore::channelAudit($cp,$getMeta)['state']==='same_channel','different ID but same channel');
+$cp['catalogPosition']=601;check(IAHJalousieCore::channelAudit($cp,$getMeta)['state']==='channel_mismatch','different command channel');
+check(!empty(IAHJalousieCore::channelAudit($cp,$getMeta)['stop']['reasons']),'stop reason reported');
 echo "Jalousiesteuerung: $count Prüfungen erfolgreich.\n";
