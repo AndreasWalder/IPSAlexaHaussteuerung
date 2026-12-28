@@ -86,11 +86,17 @@ final class IAHJalousieRuntime
     /** Reject shared actuator bindings; a group GA must not be sent once per device. */
     public static function duplicates(array $rows,callable $metadata): array
     {
-        $seen=[];$bad=[];
+        $seen=[];$bad=[];$feedback=[];
+        foreach($rows as $m)foreach(['positionFeedback','tiltFeedback','door','lock'] as $role){
+            $id=IAHJalousieCore::id($m[$role]??0);if(!$id)continue;
+            $ga=$metadata($id)['ga']??'';
+            foreach(array_filter(['id:'.$id,$ga!==''?'ga:'.$ga:'']) as $key)$feedback[$key][$m['ref']]=true;
+        }
         foreach($rows as $m)foreach(['positionSet','tiltSet','stop'] as $role){
             $id=IAHJalousieCore::id($m[$role]??0);if(!$id)continue;
             $ga=$metadata($id)['ga']??'';
             foreach(array_filter(['id:'.$id,$ga!==''?'ga:'.$ga:'']) as $key){
+                if(isset($feedback[$key])){$bad[$m['ref']]=true;foreach($feedback[$key] as $ref=>$unused)$bad[$ref]=true;}
                 if(isset($seen[$key])){$bad[$m['ref']]=true;$bad[$seen[$key]]=true;}
                 else $seen[$key]=$m['ref'];
             }

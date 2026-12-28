@@ -38,6 +38,7 @@ class IPSJalousieSteuerung extends IPSModule
     {
         parent::ApplyChanges();
         $this->SetBuffer('Queue','[]');
+        $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
         $this->SetBuffer('Results','[]');
         $this->SetBuffer('DeviceActions','0');
         $this->SetTimerInterval('Dispatch',0);
@@ -160,7 +161,8 @@ class IPSJalousieSteuerung extends IPSModule
     {
         if(!isset(self::ACTIONS[$Ident])||!is_int($Value)||!isset(self::COMMANDS[$Value]))throw new InvalidArgumentException('Ungültiger Jalousieauftrag.');
         $this->SetValue($Ident,0);
-        $this->ExecuteScene(self::ACTIONS[$Ident],self::COMMANDS[$Value]);
+        $message=$this->ExecuteScene(self::ACTIONS[$Ident],self::COMMANDS[$Value]);
+        if(!str_ends_with($message,'Aufträge vorgemerkt (noch nicht bestätigt).'))throw new RuntimeException($message);
     }
 
     /** Explicit manual action only. All configured targets must pass preflight; no automatic sun movement. */
@@ -180,7 +182,8 @@ class IPSJalousieSteuerung extends IPSModule
                 $this->SetValue('LastCommand',$message);
                 return $message;
             }
-            $queue=json_decode($this->GetBuffer('Queue'),true)?:[];
+            $queue=$this->GetBuffer('QueueBoot')===(string)IPS_GetKernelStartTime()?(json_decode($this->GetBuffer('Queue'),true)?:[]):[];
+            $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
             // Replace pending commands for the same device, including a requested stop.
             foreach($ready as $p)$queue[$p['ref']]=$p+['stage'=>'send','queued'=>time(),'group'=>$group,'scene'=>$scene];
             $this->SetBuffer('Queue',IAHLightingCatalog::json($queue));
@@ -197,7 +200,7 @@ class IPSJalousieSteuerung extends IPSModule
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,100))return;
         try{
             $queue=json_decode($this->GetBuffer('Queue'),true)?:[];
-            if(!$queue||!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('ControlEnabled')){
+            if($this->GetBuffer('QueueBoot')!==(string)IPS_GetKernelStartTime()||!$queue||!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('ControlEnabled')){
                 $this->SetBuffer('Queue','[]');$this->SetTimerInterval('Dispatch',0);return;
             }
             [, $catalog]=$this->catalog();$live=IAHJalousieCore::catalogRows($catalog);$rows=$this->mappings();

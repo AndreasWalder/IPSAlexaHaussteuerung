@@ -6,7 +6,7 @@ on:
       - 'IPSHomeDiagnostics/**'
       - 'libs/Jalousie*.php'
       - 'libs/UnifiedHouseDiagnostics.php'
-      - 'tests/test_jalousie_steuerung.php'
+      - 'tests/test_jalousie_*.php'
       - '.github/workflows/jalousie-steuerung.yml'
   pull_request:
     paths:
@@ -14,7 +14,7 @@ on:
       - 'IPSHomeDiagnostics/**'
       - 'libs/Jalousie*.php'
       - 'libs/UnifiedHouseDiagnostics.php'
-      - 'tests/test_jalousie_steuerung.php'
+      - 'tests/test_jalousie_*.php'
       - '.github/workflows/jalousie-steuerung.yml'
 jobs:
   verify:
@@ -29,4 +29,5 @@ jobs:
           php -l libs/JalousieRuntime.php
           php -l libs/UnifiedHouseDiagnostics.php
           php tests/test_jalousie_steuerung.php
+          php tests/test_jalousie_runtime.php
           python3 -m json.tool IPSJalousieSteuerung/module.json >/dev/null
