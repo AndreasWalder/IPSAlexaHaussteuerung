@@ -9,7 +9,7 @@ $scripts=[1=>IAHLightingCatalog::encode($source),2=>IAHLightingCatalog::encode($
 function IPS_ScriptExists(int $id):bool {return isset($GLOBALS['scripts'][$id]);}
 function IPS_GetScriptContent(int $id):string {return $GLOBALS['scripts'][$id];}
 function IPS_SetScriptContent(int $id,string $source):void {$GLOBALS['scripts'][$id]=$source;}
-function IPS_VariableExists(int $id):bool {return in_array($id,[3,4,6],true);}
+function IPS_VariableExists(int $id):bool {return in_array($id,[3,4,6,21428,24925,33000,7],true);}
 function IPS_GetVariable(int $id):array {return ['VariableType'=>0];}
 class EditorHost {
     use RCCLightingEditorTrait;
@@ -68,3 +68,29 @@ $entry=IAHVoiceRuleLiteralReader::read($scripts[2])['gang']['domains']['licht'][
 verify($entry['lighting']['statusCommandReliable']===false&&$entry['toggle']===4&&$entry['kiReadOnly']===true,'command authority without permission change');
 echo "Lighting catalog EDIT inheritance, backup, permissions and stale form checks passed.\n";
 
+
+function IPS_SemaphoreEnter($name,$timeout){return true;}
+function IPS_SemaphoreLeave($name){}
+function IPS_GetParent($id){return 9;}
+function IPS_GetObjectIDByIdent($ident,$parent){return $GLOBALS['cabinetId']??false;}
+function IPS_CreateVariable($type){verify($type===0,'Boolean output');return 7;}
+function IPS_SetIdent($id,$ident){$GLOBALS['cabinetId']=$id;}
+function IPS_SetParent($id,$parent){}
+function IPS_SetName($id,$name){}
+$fixture=['wintergarten'=>['domains'=>['licht'=>['switches'=>[
+    'spot_glasschrank_oben'=>['state'=>21428],
+    'spot_glasschrank_unten'=>['state'=>24925],
+    'spot_glasschrank_oben_und_unten'=>['entityId'=>'light.eg_wintergarten_spot_glasschrank_oben_und_unten',
+        'toggle'=>33000,'state'=>21428,'ai'=>['variables'=>['power'=>21428,'status'=>21428,'control'=>33000]]]
+]]]]];
+$scripts[1]=$scripts[2]=$base=IAHLightingCatalog::encode($fixture);
+$n=count($editor->backups);
+ob_start();$editor->PrepareGlassCabinetStatus();$msg=ob_get_clean();
+verify(str_contains($msg,'EDIT gespeichert')&&$scripts[1]===$base,'EDIT only: '.$msg);
+$sw=IAHLightingCatalog::read(2)[0]['wintergarten']['domains']['licht']['switches'];
+$g=$sw['spot_glasschrank_oben_und_unten'];
+verify($g['state']===7&&$g['ai']['variables']['status']===7&&$g['toggle']===33000&&$sw['spot_glasschrank_oben']['state']===21428,'separate mirror');
+verify($g['lighting']===['statusMode'=>'all_on','statusSources'=>'21428,24925','statusOutputId'=>7,'statusPublishGA'=>''],'local all on');
+ob_start();$editor->PrepareGlassCabinetStatus();ob_end_clean();
+verify(count($editor->backups)===$n+1,'idempotent');
+echo "Glass cabinet migration OK\n";

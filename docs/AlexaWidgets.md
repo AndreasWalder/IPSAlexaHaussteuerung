@@ -81,7 +81,9 @@ Keine Geräteaktionen durch Installation, Diagnose oder Anmeldung. Die tatsächl
 - Update auf Symcon: IPSAlexaHaussteuerung aktualisieren, Widget-Instanz konfigurieren, Status aktualisieren. In der Alexa Developer Console das vorhandene IAHJalousien-Widget auf 1.5.0 aktualisieren (Dokument und Package-Version); Install/Send to Device auf dem Show 15 prüfen. Die grafische APL-Vorschau und die reale Bedienung müssen am Echo geprüft werden.
 
 
-## Jalousien-Widget 1.6.0 (Build 57, Patami 3.7 Build 6)
+## Jalousien-Widget 1.6.0 (gemeinsamer Build 58, Patami 3.7 Build 6)
+
+Build 58 führt den parallel veröffentlichten Build 57 (Lichteditor) mit der Jalousien-Widget-Erweiterung zusammen.
 
 - Auf, Zu, Beschatten, Mitte, Lüften und Stop auf Etage, Raum und Einzeljalousie. Alte Indizes 0–2 bleiben erhalten; neu 3–5. Aktualisiere Patami zuerst: Nur bei verfügbarer neuer Gateway-API werden die zusätzlichen Tasten serverseitig freigegeben.
 - Mitte fährt standardmäßig 50 %, Lüften 20 % des bestätigten Wegs von Auf nach Zu. Pro Jalousie können abweichende absolute KNX-Positionen im Modul eingetragen werden (-1 = Standard); geänderte Zuordnungen erfordern erneute Prüfung. Keine erfundene Lamellenstellung. Stop nutzt nur den geprüften Schritt/Stop-Kanal, ersetzt betroffene wartende Fahrbefehle und wird priorisiert; keine Not-Aus-Funktion.
