@@ -247,7 +247,7 @@ final class IAHUnifiedHouseDiagnostics
                 while(($line=fgets($h))!==false){
                     // Retain a separate bounded render trace even when other warnings fill the list.
                     // Only known diagnostics (not arbitrary request or renderer output).
-                    if(preg_match('/\\b(?:Render\\.error |ROUTE_ALL\\[[a-f0-9]+\\] (?:unknown route:|external\\.error)|ExternalHTML\\.(?:prepare|directive|probeDispatchError) )/i',$line))
+                    if(preg_match('/\\b(?:Render\\.error |HueDim\\.(?:ready|error) |ROUTE_ALL\\[[a-f0-9]+\\] (?:unknown route:|external\\.error)|ExternalHTML\\.(?:prepare|directive|probeDispatchError) )/i',$line))
                         $alexaRender=array_slice(array_merge($alexaRender,self::recentLogs($line,2)),-50);
                     if(!preg_match('/warning|warnung|fatal|error|fehler|konnte daten nicht konvertieren|timerpool/i',$line))continue;
                     $result=array_slice(array_merge($result,self::recentLogs($line,2)),-100);

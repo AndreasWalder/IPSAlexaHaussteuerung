@@ -250,9 +250,11 @@ foreach ($CATALOG as $roomKey => $def) {
             if (array_key_exists('hueGroupInstance',$meta)) {
                 $row['hueGroupInstance']=(int)$meta['hueGroupInstance'];
                 $row['hueConsumers']='';
+                $row['hueStartupSeconds']=45;
                 foreach ((array)($L['switches']??[]) as $candidate) {
                     if (($candidate['entityId']??null)===$row['pairedSwitch']&&($candidate['state']??null)===$stateId) {
                         $row['hueConsumers']=(string)($candidate['lighting']['hueConsumers']??'');
+                        $row['hueStartupSeconds']=$candidate['lighting']['hueStartupSeconds']??45;
                         break;
                     }
                 }
@@ -456,23 +458,32 @@ $findDimUniqueByRoom = static function(string $room) use ($dimFlat): ?array {
     return null;
 };
 
-// Only cached values: a manual group dim request is accepted after the independently
-// observed KNX power-up and a current connected report for every consumer.
-// No implicit power-on, sleep/retry, or telegram from this guard.
-$hueDimReady=static function(array $target):bool {
+// Manual Hue group dimming only. Keep the independent KNX supply and
+// validated device/group topology. Hue connectivity is change-based; an
+// unchanged positive report need not be emitted anew after every switch-on.
+// This is NOT a proof of reachability and does not change automatic plans.
+$hueDimReady=static function(array $target):array {
+    $result=static fn(bool $ok,string $reason):array=>['ok'=>$ok,'reason'=>$reason];
     try {
+        $now=time();
         $state=(int)$target['stateVarId'];$group=(int)$target['hueGroupInstance'];
-        if($state<=0||!IPS_VariableExists($state)||GetValue($state)!==true) return false;
+        if($state<=0||!IPS_VariableExists($state)) return $result(false,'supply_unknown');
         $status=IPS_GetVariable($state);$cycle=(int)($status['VariableChanged']??0);
-        if(($status['VariableType']??-1)!==0||$cycle<=0||$cycle>time()) return false;
-        if(!IPS_InstanceExists($group)||!IPS_VariableExists($target['setVarId'])||IPS_GetParent($target['setVarId'])!==$group) return false;
+        if(($status['VariableType']??-1)!==0||$cycle<=0||$cycle>$now) return $result(false,'supply_unknown');
+        if(GetValue($state)!==true) return $result(false,'supply_off');
+        $startup=$target['hueStartupSeconds']??45;
+        if(!is_int($startup)||$startup<5||$startup>300) return $result(false,'invalid_startup');
+        if(!IPS_InstanceExists($group)||!IPS_VariableExists($target['setVarId'])||IPS_GetParent($target['setVarId'])!==$group)
+            return $result(false,'invalid_group');
         $g=IPS_GetInstance($group);$bridge=(int)($g['ConnectionID']??0);
-        if($bridge<=0||strcasecmp((string)($g['ModuleInfo']['ModuleName']??''),'HUE Grouped Light')!==0) return false;
+        if($bridge<=0||strcasecmp((string)($g['ModuleInfo']['ModuleName']??''),'HUE Grouped Light')!==0)
+            return $result(false,'invalid_group');
         $dim=IPS_GetVariable($target['setVarId']);
         if(($dim['VariableAction']??0)!==$group||($dim['VariableCustomAction']??0)!==0||
-            !in_array($dim['VariableType']??-1,[1,2],true)||strtolower((string)(IPS_GetObject($target['setVarId'])['ObjectIdent']??''))!=='brightness') return false;
+            !in_array($dim['VariableType']??-1,[1,2],true)||strtolower((string)(IPS_GetObject($target['setVarId'])['ObjectIdent']??''))!=='brightness')
+            return $result(false,'invalid_brightness_action');
         $raw=(string)$target['hueConsumers'];
-        if($raw===''||strlen($raw)>1024) return false;
+        if($raw===''||strlen($raw)>1024) return $result(false,'invalid_consumers');
         $owners=[];
         foreach(IPS_GetInstanceListByModuleID('{88465699-1C57-429B-924A-CAA56F45762F}') as $id) {
             $i=IPS_GetInstance($id);
@@ -480,31 +491,55 @@ $hueDimReady=static function(array $target):bool {
             $c=json_decode((string)IPS_GetConfiguration($id),true);$key=strtolower((string)($c['DeviceID']??''));
             if($key!=='') $owners[$key][]=$id;
         }
-        $seen=[];$parts=explode(',',$raw);
-        if(count($parts)>24) return false;
+        $seen=[];$seenOnline=[];$parts=explode(',',$raw);$cachedAfterStartup=false;$nativeFeedback=false;
+        if(count($parts)>24) return $result(false,'invalid_consumers');
         foreach($parts as $entry) {
-            if(!preg_match('/^\s*([1-9][0-9]{0,4})(?:\s*:\s*([1-9][0-9]{0,4}))?\s*$/D',$entry,$m)) return false;
+            if(!preg_match('/^\s*([1-9][0-9]{0,4})(?:\s*:\s*([1-9][0-9]{0,4}))?\s*$/D',$entry,$m))
+                return $result(false,'invalid_consumers');
             $id=(int)$m[1];$explicit=(int)($m[2]??0);
-            if(isset($seen[$id])||!IPS_InstanceExists($id)) return false;
+            if(isset($seen[$id])||!IPS_InstanceExists($id)) return $result(false,'invalid_consumers');
             $seen[$id]=true;$i=IPS_GetInstance($id);
-            if(($i['ConnectionID']??0)!==$bridge||strcasecmp((string)($i['ModuleInfo']['ModuleName']??''),'HUE Light')!==0) return false;
+            if(($i['ConnectionID']??0)!==$bridge||strcasecmp((string)($i['ModuleInfo']['ModuleName']??''),'HUE Light')!==0)
+                return $result(false,'invalid_consumer_bridge');
             $c=json_decode((string)IPS_GetConfiguration($id),true);$key=strtolower((string)($c['DeviceID']??''));
-            $connect=$owners[$key]??[];$matches=[];
+            $connect=$owners[$key]??[];$matches=[];$hasFeedback=false;
             foreach(array_merge([$id],count($connect)===1?$connect:[]) as $owner) foreach(IPS_GetChildrenIDs($owner) as $v) {
                 if(!IPS_VariableExists($v)) continue;
                 $ident=strtolower((string)(IPS_GetObject($v)['ObjectIdent']??''));
                 $meta=IPS_GetVariable($v);$type=$meta['VariableType']??-1;
                 if(($type===3&&$owner!==$id&&$ident==='state')||
                     ($type===0&&in_array($ident,['online','reachable','connected','erreichbar'],true))) $matches[]=$v;
+                // A native property CHANGED since this power cycle is activity
+                // from this consumer, not a new connectivity confirmation.
+                // Do not use another lamp, group, custom action or an unchanged
+                // update to skip the startup delay.
+                $changed=(int)($meta['VariableChanged']??0);$update=(int)($meta['VariableUpdated']??0);
+                if($owner===$id&&($meta['VariableAction']??0)===$id&&($meta['VariableCustomAction']??0)===0&&
+                    (($ident==='on'&&$type===0)||($ident==='brightness'&&in_array($type,[1,2],true))||
+                     (in_array($ident,['color','color_temperature'],true)&&$type===1))&&
+                    $changed>=$cycle&&$update>=$changed&&$update<=$now) $hasFeedback=true;
             }
             if($explicit>0) $matches=array_values(array_filter($matches,static fn($v)=>$v===$explicit));
-            if(count($matches)!==1) return false;
-            $v=$matches[0];$updated=(int)(IPS_GetVariable($v)['VariableUpdated']??0);
-            if($updated<$cycle||$updated>time()||!in_array(GetValue($v),[true,'connected'],true)) return false;
+            if(count($matches)!==1||isset($seenOnline[$matches[0]])) return $result(false,'connectivity_mapping');
+            $v=$matches[0];$seenOnline[$v]=true;
+            $updated=(int)(IPS_GetVariable($v)['VariableUpdated']??0);
+            $online=GetValue($v);
+            if($updated<=0||$updated>$now) return $result(false,'connectivity_unknown');
+            if(!in_array($online,[true,'connected'],true)) return $result(false,'not_connected');
+            if($updated>=$cycle) continue;
+            if($hasFeedback) {$nativeFeedback=true;continue;}
+            if($now-$cycle<$startup) return $result(false,'startup_wait');
+            // Manual native brightness request only. Cached positive connectivity
+            // after the full startup delay is sufficient to attempt it; the
+            // bridge may still be unable to apply it. Never upgrade passive status.
+            $cachedAfterStartup=true;
         }
-        // Recheck the supply after reading metadata in case it was switched off in parallel.
-        return GetValue($state)===true&&(int)(IPS_GetVariable($state)['VariableChanged']??0)===$cycle;
-    } catch (Throwable $e) {return false;}
+        // Recheck the supply after reading metadata in case it changed in parallel.
+        if(GetValue($state)!==true||(int)(IPS_GetVariable($state)['VariableChanged']??0)!==$cycle)
+            return $result(false,'supply_changed');
+        return $result(true,$cachedAfterStartup?'cached_connected_after_startup':
+            ($nativeFeedback?'cached_connected_with_light_activity':'current_connectivity'));
+    } catch (Throwable $e) {return $result(false,'metadata_error');}
 };
 
 /* =========================
@@ -592,15 +627,27 @@ if ($number !== null) {
         }
     
         if (isset($target['hueGroupInstance'])) {
-            if (!$hueDimReady($target)) {
-                $fail('Bitte zuerst die Lichtversorgung einschalten und warten, bis die Hue-Lampen erreichbar sind. Es wurde nichts gedimmt.');
+            $ready=$hueDimReady($target);
+            $hueLog=['group'=>(int)$target['hueGroupInstance'],'brightnessId'=>$setVarId,'supplyStatusId'=>(int)$target['stateVarId'],'reason'=>$ready['reason']];
+            if (!$ready['ok']) {
+                IPS_LogMessage('Alexa','HueDim.error '.json_encode($hueLog,$JFLAGS));
+                $fail(match($ready['reason']) {
+                    'supply_off'=>'Bitte zuerst die Lichtversorgung einschalten. Es wurde nichts gedimmt.',
+                    'supply_unknown','supply_changed'=>'Die KNX-Rückmeldung der Lichtversorgung ist nicht eindeutig. Es wurde nichts gedimmt.',
+                    'startup_wait'=>'Die Lichtversorgung ist eingeschaltet. Die Hue-Lampen starten noch. Bitte kurz warten.',
+                    'not_connected','connectivity_unknown'=>'Die Lichtversorgung ist eingeschaltet, aber die Hue-Lampen sind noch nicht erreichbar.',
+                    default=>'Die Hue-Dimmer-Zuordnung konnte nicht geprüft werden. Es wurde nichts gedimmt.'
+                });
                 return;
             }
             $hueValue=(IPS_GetVariable($setVarId)['VariableType']??-1)===1?(int)round($valClamped):$valClamped;
             if (@$iahDispatch('RequestAction', $setVarId, $hueValue)!==true) {
+                $hueLog['reason']='brightness_dispatch_failed';
+                IPS_LogMessage('Alexa','HueDim.error '.json_encode($hueLog,$JFLAGS));
                 $fail('Die Hue-Helligkeit konnte nicht übermittelt werden.');
                 return;
             }
+            IPS_LogMessage('Alexa','HueDim.ready '.json_encode($hueLog,$JFLAGS));
         } else @$iahDispatch('RequestAction', $setVarId, $valClamped);
         $didAction     = true;
         $lastDimEntity = (string)$target['entityId'];

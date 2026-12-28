@@ -316,11 +316,14 @@ try {
     $logFile=$dir.DIRECTORY_SEPARATOR.'messages.log';
     file_put_contents($logFile,"28.12.2026 20:54:30 | Alexa | Render.error {\"route\":\"external\",\"externalKey\":\"kamera\",\"reason\":\"missing_page_mapping\"}\n"
         ."28.12.2026 20:54:31 | Alexa | ExternalHTML.directive {\"type\":\"Alexa.Presentation.HTML.Start\"}\n"
+        ."28.12.2026 20:54:32 | Alexa | HueDim.ready {\"reason\":\"cached_connected_after_startup\"}\n"
+        ."28.12.2026 20:54:33 | Alexa | HueDim.error {\"reason\":\"startup_wait\"}\n"
         .str_repeat("Other Warning\n",110));
     $report=IAHUnifiedHouseDiagnostics::systemWarnings($dir);
     $renderLog=implode("\n",$report['alexaRenderMessages']??[]);
     hd(str_contains($renderLog,'missing_page_mapping')&&str_contains($renderLog,'ExternalHTML.directive'),
         'Unified export retains render cause and directive despite warning flood');
+    hd(str_contains($renderLog,'HueDim.ready')&&str_contains($renderLog,'HueDim.error'),'Unified export preserves manual Hue readiness and refusal');
     hd(count($report['messages'])===100,'General warning limit preserved');
 } finally { @unlink($logFile); @rmdir($dir); }
 
