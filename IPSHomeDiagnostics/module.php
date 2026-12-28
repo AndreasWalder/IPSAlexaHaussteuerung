@@ -4,6 +4,7 @@ require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
+require_once __DIR__.'/../libs/HouseMode.php';
 
 class IPSHomeDiagnostics extends IPSModule
 {
@@ -232,6 +233,7 @@ class IPSHomeDiagnostics extends IPSModule
             $state=$journal->aggregate($state,time(),(bool)($knxData['gap']??false),1024*1024,$scope);
             $this->WriteAttributeString('AggregateState',IAHLightingCatalog::json(['hash'=>$scopeHash,'state'=>$state]));
             $result['statistics']=IAHDiagnosticJournal::statistics($state,time());
+            $result['knxTrafficHotspots']=IAHUnifiedHouseDiagnostics::trafficHotspots($result['statistics'],$samples['knx'],$now);
             $this->SetValue('Statistics',IAHLightingCatalog::json($result['statistics']));
             $feedback=IAHHomeDiagnosticsCore::feedback($result['items'],$knx['instances'],$samples['knx']);
             $result['feedback']=$feedback['byRef'];
@@ -335,13 +337,20 @@ class IPSHomeDiagnostics extends IPSModule
             $state=json_decode($this->ReadAttributeString('ReviewExportState'),true)?:[];
             // Compare against the exact report being written, even if a passive timer ran in between.
             $state=IAHUnifiedHouseDiagnostics::observe($state,$report['findings']??[],(int)$report['at'],$hash);
+            $warnings=IAHUnifiedHouseDiagnostics::systemWarnings(IPS_GetLogDir());
+            $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
+            $houseMode=IAHHouseMode::current();
+            if(isset($houseMode['instance'])){
+                $raw=IAHUnifiedHouseDiagnostics::variable((int)$houseMode['instance'],'Report');
+                $houseMode['report']=is_string($raw)?json_decode($raw,true):null;
+            }
             $result=['schema'=>'IAH-house-diagnostics-1','generatedAt'=>date(DATE_ATOM),'catalogId'=>$catalogId,'catalogHash'=>$hash,
                 'deviceActions'=>0,'scope'=>'Lokale Diagnose: alle Katalog-Domänen, Licht, KNX/Hue/WLED, Alexa, Heizungsanalyse soweit verfügbar. Keine Roh-Zugangsdaten.',
                 'houseDiagnostics'=>$report,'selectedRoomDiagnostics'=>$roomReport,'reviewChanges'=>IAHUnifiedHouseDiagnostics::changes($state),
                 'roomsCatalog'=>['prod'=>['id'=>$catalogId,'hash'=>$hash,'catalog'=>IAHUnifiedHouseDiagnostics::redact($catalog)],
                     'edit'=>$edit,'sameContent'=>isset($edit['hash'])?$edit['hash']===$hash:null,'bindings'=>IAHUnifiedHouseDiagnostics::catalogVariables($catalog)],
                 'alexaHaussteuerung'=>$alexa,'adaptiveHeating'=>$heating,
-                'symconWarnings'=>IAHUnifiedHouseDiagnostics::systemWarnings(IPS_GetLogDir())];
+                'houseMode'=>$houseMode,'symconWarnings'=>$warnings];
             $json=json_encode(IAHUnifiedHouseDiagnostics::redact($result),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
             $media=IAHUnifiedHouseDiagnostics::child($this->InstanceID,'CompleteDiagnosticFile');
             $file='media/Hausanalyse-'.$this->InstanceID.'.txt';

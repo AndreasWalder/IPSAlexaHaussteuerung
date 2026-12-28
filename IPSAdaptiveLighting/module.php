@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../libs/AdaptiveLightingCore.php';
+require_once __DIR__.'/../libs/HouseMode.php';
 
 class IPSAdaptiveLighting extends IPSModule
 {
@@ -36,7 +37,7 @@ class IPSAdaptiveLighting extends IPSModule
             [$catalog,$hash]=IAHLightingCatalog::read($id);
             $stored=json_decode($this->ReadAttributeString('Memory'),true)?:[];
             $result=IAHAdaptiveLightingCore::evaluate(IAHLightingCatalog::rows($catalog),
-                [IAHLightingCatalog::class,'value'],time(),($stored['hash']??'')===$hash?($stored['memory']??[]):[]);
+                [IAHLightingCatalog::class,'value'],time(),($stored['hash']??'')===$hash?($stored['memory']??[]):[],IAHHouseMode::current());
             $this->WriteAttributeString('Memory',IAHLightingCatalog::json(['hash'=>$hash,'memory'=>$result['memory']]));
             unset($result['memory']);
             $counts=array_count_values(array_column($result['items'],'proposal'));
@@ -62,7 +63,7 @@ class IPSAdaptiveLighting extends IPSModule
         foreach (($report['items']??[]) as $item) {
             $rooms[$item['room']]=$item['roomLabel']??$item['room'];
             if($selected!==''&&$selected!==$item['room']) continue;
-            $value=array_intersect_key($item,array_flip(['room','title','period','proposal','reason','brightness','color','scene']));
+            $value=array_intersect_key($item,array_flip(['room','title','period','scenePhase','proposal','reason','brightness','color','scene']));
             $value['room']=$rooms[$item['room']];
             $value['period']=['day'=>'Tag','night'=>'Nacht','linked'=>'Verknüpft','unknown'=>'Unbekannt'][$value['period']]??$value['period'];
             $value['proposal']=['disabled'=>'Nicht freigegeben','blocked'=>'Gesperrt','unknown'=>'Unklar','would_on'=>'Einschalten','keep'=>'Beibehalten','observe'=>'Beobachten','linked'=>'Siehe Haupteintrag'][$value['proposal']]??$value['proposal'];
@@ -71,6 +72,7 @@ class IPSAdaptiveLighting extends IPSModule
             $value['rotation']=['activation'=>'Bewegungssitzung','time'=>'Zeitintervall','shuffle_time'=>'Zufällig nach Zeit','shuffle_activation'=>'Zufällig je Bewegung'][$item['rotation']??'']??'—';
             $smart=$item['smartStatus']??null;
             $value['smartStatus']=$smart===null?'—':(($smart['value']??null)===true?'EIN':(($smart['value']??null)===false?'AUS':'Unbekannt')).(!empty($smart['partial'])?' (teilweise)':'').(($smart['quality']??'')==='cached_feedback'?' (Cache)':'');
+            if($smart!==null&&is_bool($smart['candidateValue']??null)&&!$smart['available'])$value['smartStatus'].=' (Hue meldet '.($smart['candidateValue']?'EIN':'AUS').', unbestätigt)';
             $value['protect']=!empty($item['neverAutoOff'])?'Nie automatisch AUS':'—';
             $value['temperature']=$item['sceneProfile']['temperature']??null;
             $value['effect']=$item['sceneProfile']['preset']??$item['sceneProfile']['effect']??null;
@@ -81,7 +83,7 @@ class IPSAdaptiveLighting extends IPSModule
         $options=[['caption'=>'Alle Räume','value'=>'']];
         foreach($rooms as $key=>$name) $options[]=['caption'=>$name,'value'=>(string)$key];
         $columns=[];
-        foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','day'=>'Tag','night'=>'Nacht','rotation'=>'Szenenwechsel','proposal'=>'Vorschlag','reason'=>'Begruendung','huePower'=>'Hue / Versorgung','smartStatus'=>'Hue/WLED Lichtstatus','protect'=>'Ausschaltung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene','temperature'=>'Mired','effect'=>'Preset / Effekt'] as $name=>$caption)
+        foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','scenePhase'=>'Szenenphase','day'=>'Tag','night'=>'Nacht','rotation'=>'Szenenwechsel','proposal'=>'Vorschlag','reason'=>'Begruendung','huePower'=>'Hue / Versorgung','smartStatus'=>'Hue/WLED Lichtstatus','protect'=>'Ausschaltung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene','temperature'=>'Mired','effect'=>'Preset / Effekt'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
         return IAHLightingCatalog::json(['elements'=>[
             ['type'=>'Label','caption'=>'Ausschliesslich Analyse. Regeln werden nur im RoomsCatalog-Konfigurator (EDIT) gepflegt.'],
@@ -92,6 +94,7 @@ class IPSAdaptiveLighting extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id); echo "Analyse abgeschlossen. Neu laden.";'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
+            ['type'=>'Label','caption'=>'Hausbetriebsart: '.($report['houseMode']['mode']??'Zeitprofil (kein Zentralmodul)').' – '.($report['houseMode']['reason']??'')],
             ['type'=>'List','name'=>'LightingAnalysisRows','caption'=>'Lichtanalyse','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>$columns,'values'=>$values]
         ]]);
     }

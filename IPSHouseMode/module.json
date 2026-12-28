@@ -1,0 +1,13 @@
+{
+  "id": "{94A75C96-A3C9-4FC9-93F8-99A407B7E6DE}",
+  "name": "IPSHouseMode",
+  "type": 3,
+  "vendor": "Andreas Walder",
+  "aliases": [
+    "Hausbetriebsart Tag/Nacht"
+  ],
+  "parentRequirements": [],
+  "childRequirements": [],
+  "implemented": [],
+  "prefix": "IHM"
+}

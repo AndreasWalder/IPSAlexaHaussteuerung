@@ -182,6 +182,57 @@ final class IAHUnifiedHouseDiagnostics
         return $result;
     }
 
+    /** Bounded 24-hour counts are historical, never a proof of a current loop. */
+    public static function trafficHotspots(array $statistics,array $events,int $now): array
+    {
+        $recent=[];
+        foreach($events as $e){
+            if(($e['kind']??'')!=='knx'||!isset($e['ga'],$e['time'])||(float)$e['time']<$now-15*60||(float)$e['time']>$now+5)continue;
+            $ga=(string)$e['ga'];$key=implode('|',[$e['pa']??'', $e['apci']??'', $e['payload']??'']);
+            $recent[$ga][$key][]=(int)$e['time'];
+        }
+        $out=[];
+        foreach($statistics['topKeys']??[] as $key=>$count){
+            if(!str_starts_with($key,'knx:')||(int)$count<1000)continue;
+            $ga=substr($key,4);$sources=[];$recentCount=0;
+            foreach($recent[$ga]??[] as $k=>$times){
+                [$pa,$apci,$payload]=explode('|',$k,3);
+                sort($times,SORT_NUMERIC);$distinct=array_values(array_unique($times));$n=count($distinct);
+                $sources[]=['pa'=>$pa,'apci'=>$apci,'payload'=>$payload,'rows'=>count($times),'distinctSeconds'=>$n,
+                    'first'=>$times[0],'last'=>end($times),'meanIntervalSeconds'=>$n>1?($distinct[$n-1]-$distinct[0])/($n-1):null];
+                $recentCount+=count($times);
+            }
+            usort($sources,static fn($a,$b)=>$b['rows']<=>$a['rows']);
+            $out[]=['ga'=>$ga,'retained24hRows'=>(int)$count,'recentSampleRows'=>$recentCount,'sources'=>array_slice($sources,0,8),
+                'state'=>$recentCount?'seen_in_recent_sample':'historical_only','note'=>'Häufige erfasste Zeilen, keine vollständige Busstatistik und kein Schleifennachweis.'];
+        }
+        return array_slice($out,0,30);
+    }
+
+    /** Retain log timestamps, including undated continuation lines, and distinguish baseline age. */
+    public static function warningSummary(array $messages,int $baseline,int $now): array
+    {
+        $rows=[];$at=0;
+        foreach($messages as $line){
+            if(!is_string($line)||trim($line)==='')continue;
+            if(preg_match('/^(\d{2}\.\d{2}\.\d{4})[ ,]+(\d{2}:\d{2}:\d{2})/',$line,$m)){
+                $d=DateTimeImmutable::createFromFormat('!d.m.Y H:i:s',$m[1].' '.$m[2]);
+                $at=$d?$d->getTimestamp():0;
+            }else{
+                // A line without its own timestamp may be an independent truncated entry.
+                $at=0;
+            }
+            $signature=preg_replace('/^\d{2}\.\d{2}\.\d{4}[ ,]+\d{2}:\d{2}:\d{2}\s*/','',$line)??$line;
+            $key=hash('sha256',$signature);
+            $r=$rows[$key]??['message'=>$signature,'rows'=>0,'firstSeen'=>null,'lastSeen'=>null,'undatedRows'=>0,'sincePreviousExport'=>0];
+            $r['rows']++;
+            if(!$at||$at>$now+60)$r['undatedRows']++;
+            else{$r['firstSeen']=$r['firstSeen']===null?$at:min($r['firstSeen'],$at);$r['lastSeen']=max($r['lastSeen']??0,$at);if($baseline>0&&$at>$baseline)$r['sincePreviousExport']++;}
+            $rows[$key]=$r;
+        }
+        return ['baselineAt'=>$baseline?:null,'groups'=>array_values($rows),'note'=>'Zeilen aus begrenztem Logausschnitt; undatierte Meldungen nicht sicher neu, Dopplungen möglich.'];
+    }
+
     public static function systemWarnings(string $dir): array
     {
         $files=array_merge(glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.log')?:[],glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.txt')?:[]);

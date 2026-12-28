@@ -62,9 +62,16 @@ final class IAHSmartLightingStatus
         foreach($s['devices'] as $d){
             $status=$d['states']['status']??[];
             $value=$s['power']===false?false:($d['state']==='online'&&self::known($status,$now,$since)?$status['value']:null);
-            $values[]=['instance'=>$d['instance'],'name'=>$d['name'],'statusId'=>$d['ids']['status'],'value'=>$value,'onlineState'=>$d['state'],'updated'=>$status['updated']??0];
+            $values[]=['instance'=>$d['instance'],'name'=>$d['name'],'statusId'=>$d['ids']['status'],'value'=>$value,'onlineState'=>$d['state'],'updated'=>$status['updated']??0,'reportedValue'=>self::known($status,$now,$since)?$status['value']:null,'onlineUpdated'=>$d['states']['online']['updated']??0,'onlineReported'=>$d['states']['online']['value']??null];
         }
-        return self::group($values,$mode,$s['power'],'derived_feedback',$s['power']===false?'KNX AUS: alle Verbraucher stromlos':'KNX-Versorgung und aktuelle Hue-Rückmeldungen seit Einschalten');
+        $result=self::group($values,$mode,$s['power'],'derived_feedback',$s['power']===false?'KNX AUS: alle Verbraucher stromlos':'KNX-Versorgung und aktuelle Hue-Rückmeldungen seit Einschalten');
+        if($s['power']===true&&!$result['available']){
+            $reported=array_column($values,'reportedValue');
+            $result['candidateValue']=$reported&&count(array_filter($reported,'is_bool'))===count($values)?($mode==='any_on'?in_array(true,$reported,true):!in_array(false,$reported,true)):null;
+            $result['candidateQuality']='unconfirmed_native_report';
+            $result['reason']='Hue meldet Status, Erreichbarkeit seit KNX-Einschalten nicht vollständig bestätigt. Kandidat nicht als Status publizieren.';
+        }
+        return $result;
     }
 
     public static function wled(array $topology,callable $read,int $now): array

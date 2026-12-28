@@ -16,6 +16,7 @@ final class IAHHomeDiagnosticsVoice
         $q=self::norm($question);
         $q=preg_replace('/^frage(?: die haussteuerung)? /','',$q)??$q;
         if(!preg_match('/^(?:gibt es|wie|was|welche|wo|warum|ist|sind)\b/',$q))return null;
+        if(preg_match('/^(?:welche hausbetriebsart ist aktiv|wie ist die hausbetriebsart|ist tag oder nacht|ist nachtmodus aktiv|ist tagmodus aktiv|was ist die hausbetriebsart)$/D',$q))return 'houseMode';
         if(preg_match('/\b(?:adaptive heizungsanalyse|heizungsanalyse|heizungsdiagnose|heizkurvenanalyse|heizkurvenempfehlung|heizkurvenstudie|danfoss analyse|danfoss diagnose)\b/',$q))return 'heating';
         // Narrow, observed Alexa DE transcription; never use fuzzy device/action matching.
         if(preg_match('/^was meldet (?:die )?(?:allergie fuer )?lichtsteuerung$/D',$q))return 'lighting';
@@ -145,6 +146,18 @@ final class IAHHomeDiagnosticsVoice
         $kind=self::kind($question);
         if($kind===null||$catalogId<=0)return null;
         if($kind==='heating')return self::heating($question);
+        if($kind==='houseMode'){
+            $title='Hausbetriebsart';$instances=function_exists('IPS_GetInstanceListByModuleID')?IPS_GetInstanceListByModuleID('{94A75C96-A3C9-4FC9-93F8-99A407B7E6DE}'):[];
+            if(count($instances)===1)try{
+                $id=@IPS_GetObjectIDByIdent('Report',$instances[0]);
+                $r=$id?json_decode((string)GetValue($id),true):null;
+                if(is_array($r)&&!empty($r['known'])&&in_array($r['mode']??'',['day','night'],true)&&time()-(int)($r['at']??0)<=30&&($r['at']??0)<=time()+5){
+                    $label=$r['mode']==='night'?'Nacht':'Tag';
+                    return self::reply($title,'Die Hausbetriebsart ist '.$label.'.',[['label'=>'Hausbetriebsart','value'=>$label]]);
+                }
+            }catch(Throwable $e){}
+            return self::reply($title,'Die zentrale Tag-Nacht-Rückmeldung ist nicht eindeutig oder nicht aktuell.',[],'partial');
+        }
         $summary=[];
         if(function_exists('IHD_GetVoiceSummary')&&function_exists('IPS_GetInstanceListByModuleID')){
             $matches=[];
