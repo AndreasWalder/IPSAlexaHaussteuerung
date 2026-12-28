@@ -7,7 +7,7 @@ $raw=json_decode($module->QueryAlexaHouseReadOnly('welche fenster sind offen',50
 ck38(!empty($raw['handled']) && str_contains($raw['answer'],'offen')
     && $raw['answerSource']==='house_status' && !empty($raw['localHouseQuery']) && !empty($raw['displayRows'])
     && !empty($raw['readQueries'][0]['result']['closureCoverage']),
-    'live read-only module endpoint resolves the window question and returns verified display facts');
+    'live read-only module endpoint resolves the window question and returns verified display facts: '.json_encode(array_intersect_key($raw,array_flip(['handled','answer','answerSource','localHouseQuery','displayRows','readQueries','error','dataStatus'])),JSON_UNESCAPED_UNICODE));
 ck38(json_decode($module->QueryAlexaHouseReadOnly('welche fenster sind offen',801,'null'),true)['error']
     ==='house_query_catalog_not_available','module read path cannot include an unrelated script');
 $oldNoApi=$raw['answer'];
