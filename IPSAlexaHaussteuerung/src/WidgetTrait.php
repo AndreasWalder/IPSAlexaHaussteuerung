@@ -59,6 +59,7 @@ trait IAHWidgetTrait
         $echoes=[];foreach($devices as $key=>$d)$echoes[]=['echo'=>substr((string)$key,0,8),'approved'=>!empty($d['approved']),'seen'=>(int)($d['seen']??0),'packages'=>array_values(array_intersect((array)($d['packages']??[]),IAHWidgetManager::PACKAGES)),'delivery'=>$delivery[$key]['code']??'not_sent'];
         return json_encode(['generatedAt'=>date(DATE_ATOM),'widgetEnabled'=>$this->ReadPropertyBoolean('WidgetEnabled'),'actionsEnabled'=>$this->ReadPropertyBoolean('WidgetAllowActions'),
             'skillIdConfigured'=>str_starts_with(trim($this->ReadPropertyString('WidgetSkillId')),'amzn1.ask.skill.'),'clientConfigured'=>trim($this->ReadPropertyString('WidgetClientId'))!=='','secretConfigured'=>$this->ReadPropertyString('WidgetClientSecret')!=='',
+            'patamiWidgetApiAvailable'=>function_exists('ACSWebHook_GetWidgetEventIntentId'),
             'registered'=>count($devices),'echoes'=>$echoes,'events'=>$recent,'diagnosticDeviceActions'=>0],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     }
 
@@ -178,6 +179,7 @@ trait IAHWidgetTrait
     {
         $items=[
             ['type'=>'Label','caption'=>'APL-Widgets für Echo Show 15 (Widget-Panel) und Show 8/10 (geräteseitige Widget-Ansicht). Erst Amazon-Pakete installieren, dann Echos einzeln freigeben. Kein zusätzlicher RoomsCatalog.'],
+            ['type'=>'Label','caption'=>'Patami 3.7 erforderlich: Im Alexa WebHook unter Alexa – optionale Erweiterungen den Haus-Widget-Ereignis-Intent auf den bestehenden Skript-Intent mit dem Haussteuerungs-Action-Skript setzen. Bei fehlenden Echos zusätzlich die Patami Gateway-Diagnose prüfen.'],
             ['type'=>'CheckBox','name'=>'WidgetEnabled','caption'=>'Widget-System aktivieren'],
             ['type'=>'CheckBox','name'=>'WidgetAllowActions','caption'=>'Schaltbefehle auf freigegebenen Echos erlauben (standardmäßig aus)'],
             ['type'=>'ValidationTextBox','name'=>'WidgetSkillId','caption'=>'Alexa Skill ID (amzn1.ask.skill.… )'],
