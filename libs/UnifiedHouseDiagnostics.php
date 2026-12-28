@@ -236,7 +236,7 @@ final class IAHUnifiedHouseDiagnostics
     public static function systemWarnings(string $dir): array
     {
         $files=array_merge(glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.log')?:[],glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.txt')?:[]);
-        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];
+        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];$alexaRender=[];
         foreach(array_reverse(array_slice($files,0,3)) as $path){
             if(!is_file($path)||!is_readable($path))continue;
             $h=@fopen($path,'rb');if(!$h)continue;
@@ -245,11 +245,15 @@ final class IAHUnifiedHouseDiagnostics
                 if(fseek($h,$offset)!==0)continue;
                 if($offset)fgets($h);
                 while(($line=fgets($h))!==false){
+                    // Retain a separate bounded render trace even when other warnings fill the list.
+                    // Only known diagnostics (not arbitrary request or renderer output).
+                    if(preg_match('/\\b(?:Render\\.error |ROUTE_ALL\\[[a-f0-9]+\\] (?:unknown route:|external\\.error)|ExternalHTML\\.(?:prepare|directive|probeDispatchError) )/i',$line))
+                        $alexaRender=array_slice(array_merge($alexaRender,self::recentLogs($line,2)),-50);
                     if(!preg_match('/warning|warnung|fatal|error|fehler|konnte daten nicht konvertieren|timerpool/i',$line))continue;
                     $result=array_slice(array_merge($result,self::recentLogs($line,2)),-100);
                 }
             }finally{fclose($h);}
         }
-        return ['state'=>$files?'bounded_local_log':'not_available','messages'=>$result,'note'=>'Bis zu 100 relevante lokale Warnungen, zuletzt gelesene Dateien; keine vollständige Meldungshistorie.'];
+        return ['state'=>$files?'bounded_local_log':'not_available','messages'=>$result,'alexaRenderMessages'=>array_values(array_unique($alexaRender)),'note'=>'Bis zu 100 relevante lokale Warnungen und separat bis zu 50 Alexa-Renderzeilen, zuletzt gelesene Dateien; keine vollständige Meldungshistorie.'];
     }
 }

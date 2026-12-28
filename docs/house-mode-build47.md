@@ -21,3 +21,9 @@ Zuerst nur beobachten. Die native KNX-Rückmeldung wird zweimal auf Konsistenz g
 - Szenensatz Tagesverlauf: vor 09:00 Morgen, 09:00–17:00 Tag, danach Abend; separater Nacht-Szenensatz Orientierungslicht. Nur Vorschau. Bei beobachtetem AUS während Belegung wird erneutes Einschalten vorsorglich 900 Sekunden gesperrt (konfigurierbar), keine behauptete Herkunftserkennung.
 - Hue: Kandidatenwert/Onlinezeit zusätzlich sichtbar, ohne unbestätigten Status auf KNX zu publizieren. Keine aktiven Netzwerkabfragen. Ein bekannter Betriebsartwechsel löst keine neue Lichtaktion aus.
 - Hausanalyse enthält zentrale Betriebsart, letzte Aufträge, historische KNX-Häufungen mit aktuellen Absender/Stichproben und datierte/undatierte Warnungsgruppen; weder Lücken noch Doppelzeilen gelten als Defektbeweis.
+
+## Alexa Kamera-/Energie-Visualisierung
+- Späte APL-/Sprach-Routen zu konfigurierten externen Seiten verwenden wieder den External-Renderer samt Seitenschlüssel. Die vorhandenen pageMappings bleiben maßgeblich; interne Renderer und Sonderrouten bleiben erhalten.
+- Der Renderer akzeptiert auch die direkten Seitenschlüssel von älteren Action-Skripten. Bestehende individualisierte Action-Skripte werden anhand eindeutiger Marker gesichert und gezielt migriert. Kein Überschreiben des vollständigen Action-Skripts.
+- `symconWarnings.alexaRenderMessages` enthält zusätzlich einen begrenzten Auszug der Render-Ursachen und HTML.Start-Diagnosen. Keine Ausgabe von rohen Renderer-Ergebnissen, URLs oder Zugangsdaten.
+- Nach Modulaktualisierung und Übernehmen der Alexa-Instanz Kamera und Energie am Echo öffnen und zurück zum Hauptmenü wechseln. Die serverseitigen Tests decken das Routing und die erzeugte HTML.Start-Direktive ab; die tatsächliche Alexa-Browser-/WebFront-Anzeige muss vor Ort geprüft werden.
