@@ -65,7 +65,7 @@ trait RCCLightingEditorTrait
                 'temperatureFeedbackId'=>'Farbtemperatur-ID','effectFeedbackId'=>'Effekt-ID','presetFeedbackId'=>'Preset-ID','sceneFeedbackId'=>'Szenenstatus-ID',
                 'statusMode'=>'Statusquelle','statusSources'=>'Quellvariablen (IDs)','statusThreshold'=>'EIN über %','statusSharedValue'=>'Dimmwert gemeinsam','statusCommandReliable'=>'Befehlswert zuverlässig','statusOutputId'=>'Status-Ausgabe (ID)','statusPublishGA'=>'KNX-Status-GA','statusOnly'=>'Nur Status','hueConsumers'=>'Hue-Instanzen / Online-ID','hueStartupSeconds'=>'Hue Start s','hueProfiles'=>'Hue Einzelprofile (JSON)',
                 'daySceneSet'=>'Szenenauswahl Tag','nightSceneSet'=>'Szenenauswahl Nacht','dayRotation'=>'Wechsel Tag','nightRotation'=>'Wechsel Nacht',
-                'daySceneProfiles'=>'Eigene Szenen Tag (JSON)','nightSceneProfiles'=>'Eigene Szenen Nacht (JSON)','neverAutoOff'=>'Nie automatisch AUS',
+                'daySceneProfiles'=>'Eigene Szenen Tag (JSON)','nightSceneProfiles'=>'Eigene Szenen Nacht (JSON)','neverAutoOff'=>'Nie automatisch AUS','manualHoldSeconds'=>'Sperre nach beobachtetem AUS (s)',
                 'wledInstance'=>'WLED-Instanz','wledPowerMode'=>'WLED-Versorgung','wledFreshSeconds'=>'WLED Statusalter (s)','smartStatusMode'=>'Hue Gruppenstatus',
                 'smartStatusOutputId'=>'Smart Status-Ausgabe','smartStatusPublishGA'=>'Separate Smart Status-GA'];
             foreach ($this->lightingDefaults() as $name=>$default) {
@@ -76,7 +76,7 @@ trait RCCLightingEditorTrait
                     if($name!=='sceneRotation')array_unshift($opts,['caption'=>'Gemeinsamer Szenenwechsel','value'=>'inherit']);
                     $edit=['type'=>'Select','options'=>$opts];
                 }
-                if(in_array($name,['daySceneSet','nightSceneSet'],true))$edit=['type'=>'Select','options'=>[['caption'=>'Eigene Szenen / Palette','value'=>'custom'],['caption'=>'Tageslicht abwechslungsreich','value'=>'varied'],['caption'=>'Ruhig / warm','value'=>'calm'],['caption'=>'Farbig / lebendig','value'=>'colorful']]];
+                if(in_array($name,['daySceneSet','nightSceneSet'],true))$edit=['type'=>'Select','options'=>[['caption'=>'Eigene Szenen / Palette','value'=>'custom'],['caption'=>'Tageslicht abwechslungsreich','value'=>'varied'],['caption'=>'Ruhig / warm','value'=>'calm'],['caption'=>'Farbig / lebendig','value'=>'colorful'],['caption'=>'Tagesverlauf (Morgen/Tag/Abend)','value'=>'daytime'],['caption'=>'Orientierungslicht','value'=>'orientation']]];
                 if($name==='wledPowerMode')$edit=['type'=>'Select','options'=>[['caption'=>'Nativ, dauerhaft versorgt','value'=>'native'],['caption'=>'Getrennte KNX-Versorgung','value'=>'knx']]];
                 if($name==='smartStatusMode')$edit=['type'=>'Select','options'=>[['caption'=>'Alle EIN','value'=>'all_on'],['caption'=>'Mindestens eine EIN','value'=>'any_on']]];
                 if($name==='wledInstance')$edit=['type'=>'SelectInstance'];
@@ -110,7 +110,7 @@ trait RCCLightingEditorTrait
                     'columns'=>$columns,'values'=>$values,'onEdit'=>$callback('LightingRows',false,$fields)],
                 ['type'=>'Label','caption'=>'Verknüpfte Zeilen nutzen die Lichtregel des gewählten Haupteintrags im selben Raum. Die ursprünglichen Schalt-/Dimmeinträge und Alexa-Befehle bleiben bestehen. Die Analyse bleibt passiv. Optionale Status-Ausgaben werden ausschließlich durch die separate Instanz IPSLightingStatus aktualisiert; KNX nur explizit freigegebene Status-GA. Statusquelle und Quellvariablen (IDs kommagetrennt) gemeinsam ändern. Letzter Schaltwert ist immer unbestätigt; er löst keinen Automatikvorschlag aus.'],
                 ['type'=>'Label','caption'=>'KNX-gespeiste Hue: Im bestehenden KNX-Schalteintrag Hue-Instanz-IDs kommagetrennt eintragen; optional Instanz-ID:Online-ID. Zigbee Connectivity wird über Hue-DeviceID und Bridge zugeordnet; deren Statusvariable muss aktiviert sein. Der Lampenstatus ist keine Erreichbarkeit. Einzelprofile sind optionales JSON je Instanz-ID mit dayBrightness, nightBrightness, dayColor, nightColor. Keine neue Geräteliste.'],
-                ['type'=>'Label','caption'=>'Szenensätze: Tageslicht, ruhig/warm oder farbig. Tag und Nacht separat wählen; Zufallswechsel vermeidet direkte Wiederholung. Eigene JSON-Szenen mit name, brightness, color (#RRGGBB), alternativ temperature (mired), optional WLED effect oder allein preset. Bad/Dusche/Whirlpool immer vor automatischem AUS geschützt.'],
+                ['type'=>'Label','caption'=>'Szenensätze: Tageslicht, ruhig/warm, farbig, Tagesverlauf oder Orientierungslicht. Zentrale Hausbetriebsart hat Vorrang vor lokalen Zeitgrenzen. Tag und Nacht separat wählen; Zufallswechsel vermeidet direkte Wiederholung. Eigene JSON-Szenen mit name, brightness, color (#RRGGBB), alternativ temperature (mired), optional WLED effect oder allein preset. Bad/Dusche/Whirlpool immer vor automatischem AUS geschützt.'],
                 ['type'=>'Label','caption'=>'WLED im vorhandenen Licht-Katalogeintrag auswählen. Nativ = dauerhaft versorgt; KNX = zu diesem Eintrag gehört die bestätigte separate physische Stromversorgung. Aktionslose Status-Spiegel entstehen in Lichtstatus; separate Smart Status-GA nur nach ETS-Prüfung.'],
                 ['type'=>'List','name'=>'UnassignedSmartLights','caption'=>'Gefundene Hue/WLED-Geräte ohne bestätigte Zuordnung (nur Fundliste)','rowCount'=>5,'add'=>false,'delete'=>false,'columns'=>[
                     ['name'=>'name','caption'=>'Gerät','width'=>'auto','save'=>false],['name'=>'module','caption'=>'Typ','width'=>'150px','save'=>false],['name'=>'instance','caption'=>'Instanz-ID','width'=>'100px','save'=>false],['name'=>'status','caption'=>'Status-ID','width'=>'100px','save'=>false]],'values'=>$unassigned],
@@ -127,6 +127,14 @@ trait RCCLightingEditorTrait
                         ['name'=>'note','caption'=>'Prüfhinweis','width'=>'auto','save'=>false],
                         ['name'=>'token','caption'=>'Referenz','width'=>'0px','save'=>false],
                     ],'values'=>[],'onEdit'=>'if (($LightingProposals["accept"] ?? false) === true) RCC_ApplyLightingProposal($id, (string)($LightingProposals["token"] ?? ""));'],
+                ['type'=>'Button','caption'=>'Nicht zugeordnete Hue-/WLED-Instanzen anzeigen','onClick'=>'RCC_PreviewSmartLightingInventory($id);'],
+                ['type'=>'List','name'=>'SmartLightingInventory','caption'=>'Smart-Licht-Inventar (lesend; physisch prüfen, danach im bestehenden Lichteintrag auswählen)','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>[
+                    ['name'=>'instance','caption'=>'Instanz','width'=>'85px','save'=>false],
+                    ['name'=>'name','caption'=>'Gerät','width'=>'200px','save'=>false],
+                    ['name'=>'module','caption'=>'Typ','width'=>'130px','save'=>false],
+                    ['name'=>'properties','caption'=>'Rückmeldungen','width'=>'auto','save'=>false]],'values'=>[]],
+                ['type'=>'Button','caption'=>'Eindeutige Statuszuordnungen als Batch prüfen','onClick'=>'RCC_ApplySuggestedFeedbackBatch($id, false);'],
+                ['type'=>'Button','caption'=>'Geprüfte Statuszuordnungen in EDIT übernehmen','onClick'=>'RCC_ApplySuggestedFeedbackBatch($id, true);'],
                 ['type'=>'Label','name'=>'LightingProposalNotice','caption'=>'Vorschläge prüfen. Keine automatische Zuordnung oder Zusammenlegung. Szenen und optionale Palettenfarben kommagetrennt (z.B. #FFAA66,#FFDD99). Wechsel nach Zeit oder neuer Bewegungssitzung; keine Geräteaktion.']
             ]];
         } catch(Throwable $e) {
@@ -153,6 +161,46 @@ trait RCCLightingEditorTrait
         }
         unset($p);
         return $proposals;
+    }
+
+    public function ApplySuggestedFeedbackBatch(bool $apply=false): void
+    {
+        try {
+            $edit=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');
+            [$catalog,$hash]=IAHLightingCatalog::read($edit);$rows=IAHLightingCatalog::rows($catalog);
+            $patches=[];$seen=[];
+            foreach($this->lightingBindingProposals() as $p){
+                if($p['field']!=='statusFeedbackId')continue;
+                $r=$rows[$p['ref']]??[];$id=(int)$p['variableId'];$command=(int)($r['ids']['command']??0);
+                if(!$command||isset($seen[$command])||!IPS_VariableExists($id)||(IPS_GetVariable($id)['VariableType']??-1)!==0)continue;
+                $seen[$command]=true;
+                $patch=['commandId'=>$command,'expectedStatusId'=>(int)$r['ids']['status'],'rule'=>['statusFeedbackId'=>$id]];
+                if(($r['group']??'')==='dimmers')$patch['readStatusId']=$id;
+                $patches[]=$patch;
+            }
+            if(!$patches){echo 'Keine eindeutigen Boolean-Rückmeldungen vorgeschlagen.';return;}
+            $json=IAHLightingCatalog::json(array_slice($patches,0,20));
+            $signature=hash('sha256',$hash.$json);
+            if($apply&&$this->GetBuffer('LightingFeedbackBatch')!==$signature)throw new RuntimeException('Bitte denselben Batch zuerst prüfen; EDIT oder Vorschläge geändert.');
+            if(!$apply)$this->SetBuffer('LightingFeedbackBatch',$signature);
+            $this->ConfigureLightingStatusBatch($json,$apply);
+            if($apply)$this->SetBuffer('LightingFeedbackBatch','');
+        }catch(Throwable $e){echo $e->getMessage();}
+    }
+
+    public function PreviewSmartLightingInventory(): void
+    {
+        try {
+            [$catalog,$hash]=IAHLightingCatalog::read($this->ReadPropertyInteger('RoomsCatalogEditScriptID'));
+            $inventory=IAHLightingBindings::inventory();$rows=IAHLightingCatalog::rows($catalog);
+            $smart=IAHSmartLightingStatus::evaluate($rows,[IAHLightingCatalog::class,'value'],time(),$inventory);
+            $values=[];
+            foreach($smart['unassigned'] as $d){
+                $fields=[];foreach($d['properties']??[] as $role=>$matches)foreach($matches as $v)$fields[]=$role.': #'.$v['id'];
+                $values[]=['instance'=>$d['instance'],'name'=>$d['name'],'module'=>$d['module'],'properties'=>implode(', ',$fields)];
+            }
+            $this->UpdateFormField('SmartLightingInventory','values',IAHLightingCatalog::json($values));
+        }catch(Throwable $e){echo $e->getMessage();}
     }
 
     public function PreviewLightingBindings(): void
@@ -460,7 +508,7 @@ trait RCCLightingEditorTrait
                     if(!is_numeric($value)||floor((float)$value)!==(float)$value) throw new RuntimeException('Ganzzahl erwartet.');
                     $value=(int)$value;
                     $min=['sceneMinutes'=>15,'holdSeconds'=>5,'hueStartupSeconds'=>5,'wledFreshSeconds'=>30][$key]??0;
-                    $max=['dayBrightness'=>100,'nightBrightness'=>100,'sceneMinutes'=>240,'holdSeconds'=>3600,'luxLimit'=>100*1000,'hueStartupSeconds'=>300,'statusThreshold'=>99,'wledFreshSeconds'=>3600][$key]??(100*1000);
+                    $max=['dayBrightness'=>100,'nightBrightness'=>100,'sceneMinutes'=>240,'holdSeconds'=>3600,'luxLimit'=>100*1000,'hueStartupSeconds'=>300,'statusThreshold'=>99,'wledFreshSeconds'=>3600,'manualHoldSeconds'=>3600][$key]??(100*1000);
                     if($value<$min||$value>$max) throw new RuntimeException('Wert ausserhalb des Bereichs: '.$key);
                     if(array_key_exists($key,IAHLightingBindings::FIELDS)&&$value>0&&$value!==($effective[$key]??null)) {
                         if(!IPS_VariableExists($value)||!IAHLightingBindings::validType(IAHLightingBindings::FIELDS[$key],(int)(IPS_GetVariable($value)['VariableType']??-1)))
@@ -472,7 +520,7 @@ trait RCCLightingEditorTrait
                     if(in_array($key,['dayColor','nightColor'],true)&&$value!==''&&!preg_match('/^#[a-fA-F0-9]{6}$/D',$value)) throw new RuntimeException('Farbe als #RRGGBB eingeben.');
                     if(in_array($key,['dayColors','nightColors'],true))IAHAdaptiveLightingCore::palette($value);
                     if(in_array($key,['sceneRotation','dayRotation','nightRotation'],true)&&!in_array($value,$key==='sceneRotation'?['time','activation','shuffle_time','shuffle_activation']:['inherit','time','activation','shuffle_time','shuffle_activation'],true))throw new RuntimeException('Ungültiger Szenenwechsel.');
-                    if(in_array($key,['daySceneSet','nightSceneSet'],true)&&!in_array($value,['custom','varied','calm','colorful'],true))throw new RuntimeException('Ungültiger Szenensatz.');
+                    if(in_array($key,['daySceneSet','nightSceneSet'],true)&&!in_array($value,['custom','varied','calm','colorful','daytime','orientation'],true))throw new RuntimeException('Ungültiger Szenensatz.');
                     if(in_array($key,['daySceneProfiles','nightSceneProfiles'],true))IAHLightingScenes::custom($value);
                     if($key==='wledPowerMode'&&!in_array($value,['native','knx'],true))throw new RuntimeException('Ungültige WLED-Versorgung.');
                     if($key==='smartStatusMode'&&!in_array($value,['all_on','any_on'],true))throw new RuntimeException('Ungültiger Gruppenstatus.');

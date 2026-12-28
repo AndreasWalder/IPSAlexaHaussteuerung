@@ -1,0 +1,230 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../libs/HouseMode.php';
+
+class IPSHouseMode extends IPSModule
+{
+    public function Create()
+    {
+        parent::Create();
+        $this->RegisterPropertyBoolean('Active',true);
+        $this->RegisterPropertyBoolean('PublishKNX',false);
+        $this->RegisterPropertyBoolean('LegacyReviewed',false);
+        $this->RegisterPropertyInteger('NightVariableID',IAHHouseMode::NIGHT_ID);
+        $this->RegisterPropertyInteger('DayVariableID',IAHHouseMode::DAY_ID);
+        $this->RegisterPropertyBoolean('RulesEnabled',false);
+        $this->RegisterPropertyString('ModeRules','[]');
+        $this->RegisterAttributeString('StableMode','');
+        $this->RegisterAttributeString('Candidate','');
+        $this->RegisterAttributeString('LastCommand','{}');
+        $this->RegisterAttributeString('LastRules','[]');
+        $this->RegisterVariableString('Mode','Hausbetriebsart','',0);
+        $this->RegisterVariableBoolean('Known','Tag/Nacht gültig','',1);
+        $this->RegisterVariableBoolean('NightMode','Nacht','~Switch',2);
+        $this->RegisterVariableBoolean('DayMode','Tag','~Switch',3);
+        $this->RegisterVariableString('Report','Hausbetriebsart Diagnose','',4);
+        $this->RegisterTimer('Observe',0,'IHM_Tick($_IPS["TARGET"]);');
+    }
+
+    public function ApplyChanges()
+    {
+        parent::ApplyChanges();
+        $this->WriteAttributeString('StableMode','');
+        $this->WriteAttributeString('Candidate','');
+        $can=$this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('PublishKNX')&&$this->ReadPropertyBoolean('LegacyReviewed');
+        foreach(['NightMode','DayMode'] as $ident){if($can)$this->EnableAction($ident);else $this->DisableAction($ident);}
+        $this->SetTimerInterval('Observe',$this->ReadPropertyBoolean('Active')?5*1000:0);
+        $this->SetValue('Known',false);
+        $this->SetValue('Mode','unknown');
+    }
+
+    private function ids(): array
+    {
+        return [$this->ReadPropertyInteger('NightVariableID'),$this->ReadPropertyInteger('DayVariableID')];
+    }
+
+    private function readMode(): array
+    {
+        [$n,$d]=$this->ids();
+        if(count(IPS_GetInstanceListByModuleID(IAHHouseMode::MODULE))!==1||!$this->ReadPropertyBoolean('Active')||$n<=0||$d<=0||$n===$d)
+            return ['mode'=>'unknown','known'=>false,'reason'=>'Deaktiviert oder ungültige Zuordnung','source'=>'central_knx'];
+        return IAHHouseMode::observe(IAHLightingCatalog::value($n),IAHLightingCatalog::value($d));
+    }
+
+    /** Native actions only, never invoke a custom script on a KNX mode output. */
+    private function target(int $id,string $ga,int $expectedParent): array
+    {
+        if(!IPS_VariableExists($id))throw new RuntimeException('KNX-Variable fehlt: '.$id);
+        $m=IPS_GetVariable($id);$p=IPS_GetParent($id);
+        if(($m['VariableType']??-1)!==0||!IPS_InstanceExists($p)||!HasAction($id)
+            ||(int)($m['VariableCustomAction']??-1)!==0||(int)($m['VariableAction']??0)!==$p)
+            throw new RuntimeException('Boolean mit nativer KNX-Aktion erforderlich: '.$id);
+        $module=(string)(IPS_GetInstance($p)['ModuleInfo']['ModuleName']??'');
+        $cfg=json_decode(IPS_GetConfiguration($p),true,512,JSON_THROW_ON_ERROR);
+        if(!is_array($cfg)||!preg_match('/^KNX (?:DPT 1|EIS (?:Group|Gruppe))$/i',$module))
+            throw new RuntimeException('Keine KNX-DPT-1/EIS-Instanz: '.$p);
+        $actual=isset($cfg['Address1'],$cfg['Address2'],$cfg['Address3'])?implode('/',[$cfg['Address1'],$cfg['Address2'],$cfg['Address3']]):null;
+        if($actual===null)foreach(['GroupAddress','Address'] as $key){
+            $a=$cfg[$key]??null;
+            if(is_string($a)&&preg_match('~^\d+/\d+/\d+$~D',$a)){$actual=$a;break;}
+        }
+        // Old EIS may not expose the three-level address. Only the exact user-confirmed
+        // legacy instance is accepted in that case, never an arbitrary boolean.
+        if($actual!==$ga&&!(str_contains(strtolower($module),'eis')&&$actual===null&&$p===$expectedParent
+            &&$id===IAHHouseMode::DAY_ID))
+            throw new RuntimeException('Gruppenadresse stimmt nicht mit '.$ga.' überein.');
+        if(isset($cfg['CapabilityWrite'])&&$cfg['CapabilityWrite']!==true)throw new RuntimeException('KNX Schreiben ist deaktiviert.');
+        return ['id'=>$id,'instance'=>$p,'ga'=>$ga,'module'=>$module,'gaVerified'=>$actual===$ga];
+    }
+
+    public function SetMode(string $mode): bool
+    {
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('PublishKNX')||!$this->ReadPropertyBoolean('LegacyReviewed'))
+            throw new RuntimeException('KNX-Schreiben erst nach Prüfung der Alt-Skripte freigeben.');
+        if(count(IPS_GetInstanceListByModuleID(IAHHouseMode::MODULE))!==1)throw new RuntimeException('Nur eine zentrale Instanz zulässig.');
+        $lock='IHM_'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,1000))throw new RuntimeException('Hausbetriebsart beschäftigt.');
+        $done=[];$plan=[];
+        try{
+            [$n,$d]=$this->ids();
+            if($n===$d)throw new RuntimeException('Tag und Nacht müssen getrennte Variablen sein.');
+            $this->target($n,'5/0/3',41*1000+815);$this->target($d,'5/0/2',38*1000+400);
+            $old=json_decode($this->ReadAttributeString('LastCommand'),true)?:[];
+            if(!empty($old['at'])&&time()-(int)$old['at']<5)throw new RuntimeException('Vorherigen Auftrag abwarten.');
+            $plan=IAHHouseMode::plan($mode,$n,$d,IAHLightingCatalog::value($n),IAHLightingCatalog::value($d));
+            foreach($plan as $step){
+                if(!RequestAction($step['id'],$step['value']))throw new RuntimeException('KNX-Aktion fehlgeschlagen: '.$step['id']);
+                $done[]=$step;
+            }
+            $this->WriteAttributeString('LastCommand',IAHLightingCatalog::json(['at'=>time(),'mode'=>$mode,'sent'=>$done,'state'=>$plan?'sent_pending_feedback':'already_matches']));
+            return true;
+        }catch(Throwable $e){
+            $this->WriteAttributeString('LastCommand',IAHLightingCatalog::json(['at'=>time(),'mode'=>$mode,'sent'=>$done,'state'=>'error','reason'=>$e->getMessage()]));
+            throw $e;
+        }finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    public function RequestAction($Ident,$Value)
+    {
+        if(!in_array($Ident,['NightMode','DayMode'],true)||!is_bool($Value))throw new RuntimeException('Ungültige Betriebsart.');
+        $this->SetMode(($Ident==='NightMode'?$Value:!$Value)?'night':'day');
+    }
+
+    private function rules(): array
+    {
+        $r=json_decode($this->ReadPropertyString('ModeRules'),true,12,JSON_THROW_ON_ERROR);
+        if(!is_array($r)||!array_is_list($r)||count($r)>40)throw new RuntimeException('Maximal 40 Regeln.');
+        return $r;
+    }
+
+    /** A confirmed new mode may run explicitly enabled rules, once; no retries. */
+    private function runRules(string $mode): array
+    {
+        if(!$this->ReadPropertyBoolean('RulesEnabled')||!$this->ReadPropertyBoolean('LegacyReviewed'))return [];
+        $out=[];[$n,$d]=$this->ids();$seen=[];
+        foreach($this->rules() as $r){
+            if(empty($r['enabled'])||($r['mode']??'')!==$mode)continue;
+            $kind=(string)($r['kind']??'variable');$id=(int)($kind==='script'?($r['script']??0):($r['variable']??0));
+            try{
+                if(!$id||in_array($id,[$n,$d,$this->InstanceID],true)||isset($seen[$kind.':'.$id]))throw new RuntimeException('Ziel fehlt, doppelt oder ist eine Betriebsart-Quelle.');
+                $seen[$kind.':'.$id]=true;
+                if($kind==='script'){
+                    if(!IPS_ScriptExists($id)||IPS_GetParent($id)===$this->InstanceID)throw new RuntimeException('Skript nicht verfügbar.');
+                    if(!IPS_RunScriptEx($id,['HOUSE_MODE'=>$mode,'SOURCE'=>'IPSHouseMode']))throw new RuntimeException('Skriptstart fehlgeschlagen.');
+                }elseif($kind==='variable'){
+                    if(!IPS_VariableExists($id)||IPS_GetParent($id)===$this->InstanceID||!HasAction($id))throw new RuntimeException('Variable mit Aktion erforderlich.');
+                    $v=IAHHouseMode::typedValue((string)($r['value']??''),(int)IPS_GetVariable($id)['VariableType']);
+                    if(GetValue($id)!==$v&&!RequestAction($id,$v))throw new RuntimeException('Variablenaktion fehlgeschlagen.');
+                }else{throw new RuntimeException('Unbekannter Regeltyp.');}
+                $out[]=['id'=>$id,'kind'=>$kind,'result'=>'accepted'];
+            }catch(Throwable $e){$out[]=['id'=>$id,'kind'=>$kind,'result'=>'error','reason'=>$e->getMessage()];}
+        }
+        return $out;
+    }
+
+    public function Tick(): void
+    {
+        if(!$this->ReadPropertyBoolean('Active'))return;
+        $lock='IHM_'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,100))return;
+        try{
+            $r=$this->readMode();
+            $candidate=$this->ReadAttributeString('Candidate');
+            $prev=$this->ReadAttributeString('StableMode');
+            if(!$r['known']){
+                $this->WriteAttributeString('Candidate','');
+                if($this->GetValue('Known'))$this->SetValue('Known',false);
+                if($this->GetValue('Mode')!=='unknown')$this->SetValue('Mode','unknown');
+            }else{
+                $mode=$r['mode'];
+                if($candidate===$mode){
+                    $change=IAHHouseMode::transition($prev,$r);
+                    // Commit the transition before invoking any asynchronous external script.
+                    $this->WriteAttributeString('StableMode',$mode);
+                    foreach(['NightMode'=>$mode==='night','DayMode'=>$mode==='day','Mode'=>$mode,'Known'=>true] as $ident=>$value)
+                        if($this->GetValue($ident)!==$value)$this->SetValue($ident,$value);
+                    if($change!==null)$this->WriteAttributeString('LastRules',IAHLightingCatalog::json($this->runRules($change)));
+                }else{
+                    $this->WriteAttributeString('Candidate',$mode);
+                    $r['known']=false;$r['mode']='unknown';$r['reason']='Warte auf stabile Werte';
+                    if($this->GetValue('Known'))$this->SetValue('Known',false);
+                    if($this->GetValue('Mode')!=='unknown')$this->SetValue('Mode','unknown');
+                }
+            }
+            $last=json_decode($this->ReadAttributeString('LastCommand'),true)?:[];
+            if(($last['state']??'')==='sent_pending_feedback'){
+                if($r['known']&&$r['mode']===($last['mode']??null))$last['state']='local_feedback_matches';
+                elseif(time()-(int)($last['at']??0)>30)$last['state']='feedback_timeout';
+                $this->WriteAttributeString('LastCommand',IAHLightingCatalog::json($last));
+            }
+            $r+=['at'=>time(),'instance'=>$this->InstanceID,'ids'=>$this->ids(),'publishKNX'=>$this->ReadPropertyBoolean('PublishKNX'),
+                'rulesEnabled'=>$this->ReadPropertyBoolean('RulesEnabled'),'legacyReviewed'=>$this->ReadPropertyBoolean('LegacyReviewed'),'legacyInventory'=>$this->legacyInventory(),'lastCommand'=>$last,'lastRules'=>json_decode($this->ReadAttributeString('LastRules'),true)];
+            $this->SetValue('Report',IAHLightingCatalog::json($r));
+        }catch(Throwable $e){$this->SetValue('Known',false);$this->SetValue('Mode','unknown');$this->SetValue('Report',IAHLightingCatalog::json(['mode'=>'unknown','known'=>false,'reason'=>$e->getMessage(),'at'=>time()]));}
+        finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    public function GetReport(): string {return (string)$this->GetValue('Report');}
+
+    private function legacyInventory(): array
+    {
+        $legacy=[];
+        foreach($this->ids() as $id)if(IPS_VariableExists($id)){
+            $entries=[];
+            foreach(function_exists('IPS_GetVariableEventList')?IPS_GetVariableEventList($id):[] as $e)if(IPS_EventExists($e))$entries[]=['id'=>$e,'name'=>IPS_GetName($e),'active'=>IPS_GetEvent($e)['EventActive']??false];
+            foreach(IPS_GetChildrenIDs(IPS_GetParent($id)) as $child)if(IPS_ScriptExists($child))$entries[]=['id'=>$child,'name'=>IPS_GetName($child),'type'=>'script'];
+            $legacy[]=['id'=>$id,'name'=>IPS_GetName($id),'eventsAndScripts'=>$entries];
+        }
+        return $legacy;
+    }
+
+    public function GetConfigurationForm(): string
+    {
+        $legacy=$this->legacyInventory();
+        $r=json_decode((string)$this->GetValue('Report'),true)?:[];
+        return IAHLightingCatalog::json(['elements'=>[
+            ['type'=>'Label','caption'=>'Eine zentrale, komplementäre KNX-Hausbetriebsart. Keine Uhrzeit überschreibt Tag/Nacht.'],
+            ['type'=>'CheckBox','name'=>'Active','caption'=>'Beobachten'],
+            ['type'=>'SelectVariable','name'=>'NightVariableID','caption'=>'Nacht=1 / Tag=0 (5/0/3)'],
+            ['type'=>'SelectVariable','name'=>'DayVariableID','caption'=>'Tag=1 / Nacht=0 (5/0/2)'],
+            ['type'=>'Label','caption'=>'Vor Freigabe konkurrierende Alt-Skripte, Alexa-Aktionen und Zeitereignisse prüfen.'],
+            ['type'=>'CheckBox','name'=>'LegacyReviewed','caption'=>'Alt-Steuerung geprüft, konkurrierende Schreiber deaktiviert'],
+            ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Manuelle/Alexa-Tag-Nacht-Befehle auf KNX freigeben'],
+            ['type'=>'CheckBox','name'=>'RulesEnabled','caption'=>'Zusatzregeln bei eindeutigem Wechsel freigeben (standardmäßig aus)'],
+            ['type'=>'List','name'=>'ModeRules','caption'=>'Optionale Aktionen bei bestätigtem Moduswechsel','rowCount'=>10,'add'=>true,'delete'=>true,'columns'=>[
+                ['name'=>'enabled','caption'=>'Aktiv','width'=>'65px','add'=>false,'edit'=>['type'=>'CheckBox']],
+                ['name'=>'mode','caption'=>'Bei','width'=>'90px','add'=>'night','edit'=>['type'=>'Select','options'=>[['caption'=>'Tag','value'=>'day'],['caption'=>'Nacht','value'=>'night']]]],
+                ['name'=>'kind','caption'=>'Aktion','width'=>'110px','add'=>'variable','edit'=>['type'=>'Select','options'=>[['caption'=>'Variable','value'=>'variable'],['caption'=>'Skript','value'=>'script']]]],
+                ['name'=>'variable','caption'=>'Variable','width'=>'200px','add'=>0,'edit'=>['type'=>'SelectVariable']],
+                ['name'=>'value','caption'=>'Wert (JSON)','width'=>'120px','add'=>'true','edit'=>['type'=>'ValidationTextBox']],
+                ['name'=>'script','caption'=>'Skript','width'=>'200px','add'=>0,'edit'=>['type'=>'SelectScript']]
+            ]]
+        ],'actions'=>[
+            ['type'=>'Label','caption'=>'Aktueller Modus: '.($r['mode']??'unknown').' – '.($r['reason']??'Noch nicht beobachtet')],
+            ['type'=>'Button','caption'=>'Tag anfordern','onClick'=>'IHM_SetMode($id, "day");'],
+            ['type'=>'Button','caption'=>'Nacht anfordern','onClick'=>'IHM_SetMode($id, "night");'],
+            ['type'=>'Label','caption'=>'Alexa: vorhandene Sprachregeln auf die aktionsfähige Variable Nacht (true/false) dieser Instanz umstellen.'],
+            ['type'=>'Label','caption'=>'Altbestand (nur lesend): '.IAHLightingCatalog::json($legacy)]
+        ]]);
+    }
+}

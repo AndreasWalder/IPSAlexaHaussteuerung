@@ -6,7 +6,7 @@ declare(strict_types=1);
 final class IAHLightingScenes
 {
     public const FIELDS=['daySceneSet'=>'custom','nightSceneSet'=>'custom','dayRotation'=>'inherit','nightRotation'=>'inherit',
-        'daySceneProfiles'=>'','nightSceneProfiles'=>'','neverAutoOff'=>false];
+        'daySceneProfiles'=>'','nightSceneProfiles'=>'','neverAutoOff'=>false,'manualHoldSeconds'=>900];
 
     public static function custom(string $raw): array
     {
@@ -36,7 +36,7 @@ final class IAHLightingScenes
         return $data;
     }
 
-    public static function pool(array $rule,string $period,array $legacy): array
+    public static function pool(array $rule,string $period,array $legacy,string $phase='day'): array
     {
         $custom=self::custom((string)($rule[$period.'SceneProfiles']??''));
         if($custom)return $custom;
@@ -44,6 +44,12 @@ final class IAHLightingScenes
         $base=(int)$legacy['brightness'];
         $profile=static fn(string $name,string $color,int $scale)=>['name'=>$name,'brightness'=>max(1,min(100,(int)round($base*$scale/100))),'color'=>$color];
         return match($set){
+            'daytime'=>match($phase){
+                'morning'=>[$profile('Morgenlicht','#FFE0BB',70),$profile('Sonnenaufgang','#FFC28E',60),$profile('Sanfter Start','#FFEDD9',80)],
+                'evening'=>[$profile('Abendgold','#FFB36B',65),$profile('Rosé','#DB779A',55),$profile('Lagune','#619FAD',55)],
+                default=>[$profile('Tageslicht','#FFF4DD',100),$profile('Neutralweiß','#F7F9FF',100),$profile('Sonnenschein','#FFDDAD',90)]
+            },
+            'orientation'=>[$profile('Bernstein','#AC6033',60),$profile('Nachtwarm','#A74524',45),$profile('Gold','#E2A15F',70)],
             'varied'=>[$profile('Sonnenlicht','#FFF2D6',100),$profile('Goldener Tag','#FFDDAD',90),$profile('Neutralweiß','#F7F9FF',100),$profile('Sanfter Nachmittag','#FFD2AB',80)],
             'calm'=>[$profile('Warmweiß','#FFD8A8',100),$profile('Kerzenlicht','#FFB36B',70),$profile('Bernstein','#FF993D',60)],
             'colorful'=>[$profile('Pfirsich','#FFC0A0',90),$profile('Lagune','#76D7E8',85),$profile('Lavendel','#CAB8FF',85),$profile('Rosé','#FFB5CF',85),$profile('Gold','#FFD084',90)],
