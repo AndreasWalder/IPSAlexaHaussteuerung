@@ -6,7 +6,8 @@ require __DIR__.'/test_house_question_retry_v387.php';
 $raw=json_decode($module->QueryAlexaHouseReadOnly('welche fenster sind offen',502,'null'),true,512,JSON_THROW_ON_ERROR);
 ck38(!empty($raw['handled']) && str_contains($raw['answer'],'offen')
     && $raw['answerSource']==='house_status' && !empty($raw['localHouseQuery']) && !empty($raw['displayRows'])
-    && !empty($raw['readQueries'][0]['result']['closureCoverage']),
+    && in_array(['label'=>'Bürofenster · Büro','value'=>'offen'],$raw['displayRows'],true)
+    && str_contains($raw['answer'],'3 unbekannt'),
     'live read-only module endpoint resolves the window question and returns verified display facts: '.json_encode(array_intersect_key($raw,array_flip(['handled','answer','answerSource','localHouseQuery','displayRows','readQueries','error','dataStatus'])),JSON_UNESCAPED_UNICODE));
 ck38(json_decode($module->QueryAlexaHouseReadOnly('welche fenster sind offen',801,'null'),true)['error']
     ==='house_query_catalog_not_available','module read path cannot include an unrelated script');
