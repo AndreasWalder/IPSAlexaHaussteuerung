@@ -41,6 +41,24 @@ widgetCheck(IAHWidgetManager::rule($changed,'eg_close')['hash']!==$r['hash'],'st
 $unconfirmed=$rules;
 $unconfirmed['voiceRules']['items']['eg_close']['confirmed']=false;
 widgetCheck(IAHWidgetManager::rule($unconfirmed,'eg_close')===null,'unconfirmed rule denied');
+// The mode reuses two existing, independently approved rules and a typed live status.
+$modeRule=['title'=>'Haus Tag','aliases'=>['Haus Tag'],'kind'=>'script','scriptId'=>601,
+    'scriptParams'=>['Mode'=>'Tag'],'answer'=>'','enabled'=>true,'confirmed'=>true,'steps'=>[]];
+$modeRules=IAHVoiceRuleEngine::change($rules,'day_mode',$modeRule);
+$modeRule['title']='Haus Nacht';$modeRule['aliases']=['Haus Nacht'];$modeRule['scriptParams']=['Mode'=>'Nacht'];
+$modeRules=IAHVoiceRuleEngine::change($modeRules,'night_mode',$modeRule);
+$modeConfig=['WidgetRule_blinds_MODE_0'=>'day_mode','WidgetRule_blinds_MODE_1'=>'night_mode'];
+widgetCheck(IAHWidgetManager::modeStatus(true,'true','false')==='day','boolean day status');
+widgetCheck(IAHWidgetManager::modeStatus(false,'true','false')==='night','boolean night status');
+widgetCheck(IAHWidgetManager::modeStatus(0,'0','1')==='day','inverted integer mode');
+widgetCheck(IAHWidgetManager::modeStatus('Nacht','"Tag"','"Nacht"')==='night','string status');
+widgetCheck(IAHWidgetManager::modeStatus(1,'true','false')==='unknown','do not coerce numeric mode to bool');
+widgetCheck(IAHWidgetManager::modeStatus(true,'true','true')==='unknown','ambiguous configured mode');
+widgetCheck(IAHWidgetManager::modeStatus(null,'true','false')==='unknown','missing actual mode');
+$mode=IAHWidgetManager::mode($modeConfig,$modeRules,true,true,'true','false');
+widgetCheck($mode['status']==='day'&&$mode['action0']&&$mode['action1']&&$mode['hash0']!==$mode['hash1'],'both independent mode commands');
+widgetCheck(!IAHWidgetManager::mode($modeConfig,$modeRules,false,true,'true','false')['action1'],'global block applies to mode');
+widgetCheck(!isset(IAHWidgetManager::slots()['WidgetRule_lights_MODE_0']),'mode limited to blinds package');
 $skill='amzn1.ask.skill.test';
 $env=['context'=>['System'=>['application'=>['applicationId'=>$skill],'user'=>['userId'=>'amzn1.ask.account.user'],
     'device'=>['deviceId'=>'amzn1.ask.device.test']]]];
@@ -82,6 +100,8 @@ require __DIR__.'/../IPSAlexaHaussteuerung/src/WidgetTrait.php';
 function IPS_SemaphoreEnter(string $name,int $wait): bool { return true; }
 function IPS_SemaphoreLeave(string $name): bool { return true; }
 function IPS_LogMessage(string $name,string $message): void {}
+function IPS_VariableExists(int $id): bool { return isset($GLOBALS['widgetValues'][$id]); }
+function GetValue(int $id): mixed { return $GLOBALS['widgetValues'][$id]??null; }
 function IPS_RunScriptEx(int $id,array $args): bool {
     $GLOBALS['widgetScriptCalls'][]=[$id,$args];
     return true;
@@ -99,6 +119,7 @@ final class FakeWidgets
     }
     private function ReadPropertyBoolean(string $n): bool{return (bool)($this->props[$n]??false);}
     private function ReadPropertyString(string $n): string{return (string)($this->props[$n]??'');}
+    private function ReadPropertyInteger(string $n): int{return (int)($this->props[$n]??0);}
     private function ReadAttributeString(string $n): string{return $this->attr[$n]??'{}';}
     private function WriteAttributeString(string $n,string $v):void{$this->attr[$n]=$v;}
     private function SetTimerInterval(string $n,int $v):void{}
@@ -137,3 +158,29 @@ widgetCheck(count($GLOBALS['widgetScriptCalls'])===1,'master switch blocks all d
 $fake->SetWidgetDevice($id['key'],'',false);
 widgetCheck(empty(json_decode($fake->attr['WidgetDevices'],true)[$id['key']]['approved']),'device revocation');
 echo "PASS Alexa widgets: runtime registration, admin approval, action dispatch, replay and revoke\n";
+
+// Real UserEvent route: mode commands require their own current configured hash.
+$fake=new FakeWidgets($catalog,$modeRules);
+$fake->props+=$modeConfig+['WidgetModeStatusId'=>333,'WidgetModeDayValue'=>'true','WidgetModeNightValue'=>'false'];
+$GLOBALS['widgetValues']=[333=>true];
+$snapshot=new ReflectionMethod($fake,'widgetSnapshot');
+$ctx=['catalog'=>$catalog,'rules'=>$modeRules];
+widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='day','snapshot reads actual live day value');
+$GLOBALS['widgetValues'][333]=false;
+widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='night','snapshot observes changed actual mode');
+$GLOBALS['widgetScriptCalls']=[];
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','refresh'],'mode-refresh'));
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',1,$mode['hash1']],'mode-pending'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[],'pending device cannot change mode');
+$fake->SetWidgetDevice($id['key'],'Show 15',true);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',0,$mode['hash0']],'mode-day'));
+widgetCheck($GLOBALS['widgetScriptCalls']===[[601,['Mode'=>'Tag']]],'mode day runs existing script rule');
+$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;
+$fake->attr['WidgetDevices']=json_encode($devices,JSON_THROW_ON_ERROR);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',1,$mode['hash0']],'mode-wrong-hash'));
+widgetCheck(count($GLOBALS['widgetScriptCalls'])===1,'wrong mode hash rejected');
+$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;
+$fake->attr['WidgetDevices']=json_encode($devices,JSON_THROW_ON_ERROR);
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','MODE',1,$mode['hash1']],'mode-night'));
+widgetCheck($GLOBALS['widgetScriptCalls'][1]===[601,['Mode'=>'Nacht']],'mode night runs separate existing script rule');
+echo "PASS Alexa widgets: typed day/night state, independent existing PROD rules and device authorization\n";

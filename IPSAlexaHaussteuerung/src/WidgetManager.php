@@ -16,7 +16,33 @@ final class IAHWidgetManager
             foreach(self::FLOORS as $floor=>$label)
                 foreach($actions as $i=>$action)
                     $slots['WidgetRule_'.$kind.'_'.$floor.'_'.$i]=[$kind,$floor,$label,$action];
+        // House mode is available in the blinds widget, separate from floor commands.
+        $slots['WidgetRule_blinds_MODE_0']=['blinds','MODE','Hausmodus','Tag'];
+        $slots['WidgetRule_blinds_MODE_1']=['blinds','MODE','Hausmodus','Nacht'];
         return $slots;
+    }
+
+    /** A mode status must match a deliberately selected, typed actual value. */
+    public static function modeStatus(mixed $actual,string $dayJson,string $nightJson): string
+    {
+        if(!is_bool($actual)&&!is_int($actual)&&!is_string($actual))return 'unknown';
+        try {
+            $day=json_decode($dayJson,true,8,JSON_THROW_ON_ERROR);
+            $night=json_decode($nightJson,true,8,JSON_THROW_ON_ERROR);
+        } catch(Throwable $e){return 'unknown';}
+        if(gettype($day)!==gettype($night)||$day===$night||gettype($actual)!==gettype($day))return 'unknown';
+        return $actual===$day?'day':($actual===$night?'night':'unknown');
+    }
+
+    public static function mode(array $config,array $rules,bool $allow,mixed $actual,string $dayJson,string $nightJson): array
+    {
+        $result=['status'=>self::modeStatus($actual,$dayJson,$nightJson)];
+        foreach([0,1] as $i) {
+            $r=$allow?self::rule($rules,(string)($config['WidgetRule_blinds_MODE_'.$i]??'')):null;
+            $result['action'.$i]=$r!==null;
+            $result['hash'.$i]=$r['hash']??'';
+        }
+        return $result;
     }
 
     public static function floor(string $s): string

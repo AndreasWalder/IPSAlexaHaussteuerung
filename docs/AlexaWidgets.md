@@ -10,6 +10,12 @@ Jalousien, Licht und Hausmusik als drei getrennte, installierbare APL-Medium-Wid
 4. Für jede Etage OG, EG, KG bzw. Ganzes Haus im Widget-Konfigurator die gewünschte bereits bestätigte PROD-Sprachregel auswählen. Bei Bedarf vorher unter „Szenen und eigene Alexa-Befehle“ passende Regeln erstellen, prüfen und EDIT → PROD veröffentlichen; vorhandene Gruppenbefehle/Skripte mit den KNX/Hue/WLED-Schutzlogiken verwenden (Bad/Dusche und Hue-Netzversorgung beachten). Keine automatische Gruppen-Schaltung, keine KI und keine unbestätigten Geräteaktionen. Ohne Zuordnung bleiben die Tasten gesperrt.
 5. Nachdem das Widget auf einem Echo installiert ist, dort ↻ antippen. Im Modul die Konfiguration neu öffnen. Das bekannte Echo anhand Zeitpunkt/Fingerprint auswählen, z. B. „Show 15 Wand“ nennen und einzeln freigeben. Alle anderen Echos bleiben gesperrt. Wiederhole einzeln für Show 10 und 8. Widget-Aktualisierung anklicken bzw. Timer abwarten. Erst danach Schaltfreigabe einschalten und übernehmen.
 
+### Hausmodus Tag/Nacht (Jalousien 1.1)
+
+Im Konfigurator unter Jalousien → Hausmodus die zwei **vorhandenen bestätigten PROD-Sprachregeln** wählen (Tag und Nacht), die bisher als Sprachbefehl verwendet werden. Keine automatische neue Schaltlogik. SelectVariable auf die tatsächliche Modus-Rückmeldevariable setzen. Für Boolean sind die Vorgaben `true` für Tag und `false` für Nacht; bei umgekehrter Zuordnung die Werte tauschen. Für Integer z. B. `1`/`0`; für String z. B. `"Tag"`/`"Nacht"`. Werte sind typisierte JSON-Skalare. Ungültige, gleiche, fehlende oder nicht passende Werte ergeben „unbekannt“. Die Auswahl ist read-only; der Status wird auf VM_UPDATE aktualisiert. Nur das vorhandene freigegebene Sprachregel-Skript führt die Umschaltung aus. Die Tasten des Modus bleiben ohne zugeordnete bestätigte Regel gesperrt.
+
+Jalousien-APL verwendet Version 1.1.0, dasselbe Paket `IAHJalousien` und denselben Data-Store-Key. Im bestehenden Widget in der Amazon-Konsole das neue `documents/document.json` importieren, speichern und zur Vorschau bzw. auf dem Show 15 erneut testen. Das Layout ist für die schmalen WIDGET_M-Viewports dimensioniert.
+
 ## 2. Amazon – einmaliger Einbau
 
 Im gewohnten Custom Skill (nicht Alexa Smart Home Skill):

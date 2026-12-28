@@ -12,6 +12,9 @@ trait IAHWidgetTrait
             $this->RegisterPropertyBoolean($name,in_array($name,['WidgetBlinds','WidgetLights','WidgetMusic'],true));
         foreach(['WidgetSkillId','WidgetClientId','WidgetClientSecret'] as $name)$this->RegisterPropertyString($name,'');
         foreach(IAHWidgetManager::slots() as $name=>$slot)$this->RegisterPropertyString($name,'');
+        $this->RegisterPropertyInteger('WidgetModeStatusId',0);
+        $this->RegisterPropertyString('WidgetModeDayValue','true');
+        $this->RegisterPropertyString('WidgetModeNightValue','false');
         foreach(['WidgetDevices'=>'{}','WidgetDelivery'=>'{}','WidgetRequests'=>'{}','WidgetSubscriptions'=>'[]'] as $name=>$value)
             $this->RegisterAttributeString($name,$value);
         $this->RegisterTimer('WidgetRefresh',0,self::timerScript('IAH_RefreshWidgets($_IPS["TARGET"]);'));
@@ -68,12 +71,21 @@ trait IAHWidgetTrait
         foreach(['blinds'=>'Jalousien','lights'=>'Licht'] as $kind=>$label) {
             $panel=[['type'=>'CheckBox','name'=>$kind==='blinds'?'WidgetBlinds':'WidgetLights','caption'=>$label.' aktivieren'],
                 ['type'=>'Label','caption'=>'Status aus expliziten Rückmeldungen im PROD-RoomsCatalog. Aktionen werden aus bestätigten PROD-Sprachregeln gewählt. Ohne Zuordnung bleibt die Taste gesperrt.']];
+            $modeItems=[];
             foreach(IAHWidgetManager::slots() as $name=>$slot) {
                 if($slot[0]!==$kind)continue;
                 $opts=$options;$saved=$this->ReadPropertyString($name);
                 if($saved!==''&&!in_array($saved,array_column($opts,'value'),true))
                     $opts[]=['caption'=>'Nicht mehr freigegeben: '.$saved,'value'=>$saved];
-                $panel[]=['type'=>'Select','name'=>$name,'caption'=>$slot[2].' · '.$slot[3],'options'=>$opts];
+                $selector=['type'=>'Select','name'=>$name,'caption'=>$slot[2].' · '.$slot[3],'options'=>$opts];
+                if($slot[1]==='MODE')$modeItems[]=$selector;else $panel[]=$selector;
+            }
+            if($kind==='blinds') {
+                $modeItems[]=['type'=>'SelectVariable','name'=>'WidgetModeStatusId','caption'=>'Tatsächlicher Tag-/Nacht-Status (vorhandene Variable)'];
+                $modeItems[]=['type'=>'Label','caption'=>'Werte passend zur Variable angeben: true/false (Boolean), 1/0 (Integer) oder „Tag“/„Nacht“ als JSON-Strings mit Anführungszeichen. Nicht aus der Uhrzeit oder dem letzten Befehl ableiten.'];
+                $modeItems[]=['type'=>'ValidationTextBox','name'=>'WidgetModeDayValue','caption'=>'Statuswert Tag (JSON)'];
+                $modeItems[]=['type'=>'ValidationTextBox','name'=>'WidgetModeNightValue','caption'=>'Statuswert Nacht (JSON)'];
+                $panel[]=['type'=>'ExpansionPanel','caption'=>'Hausmodus – bestehende Sprachbefehle Tag / Nacht','expanded'=>false,'items'=>$modeItems];
             }
             $items[]=['type'=>'ExpansionPanel','caption'=>$label,'items'=>$panel,'expanded'=>false];
         }
@@ -117,7 +129,12 @@ trait IAHWidgetTrait
     private function widgetSubscribe(array $statusIds): void
     {
         if(!defined('VM_UPDATE'))return;
-        $ids=array_values(array_unique(array_merge(array_keys($statusIds['lights']??[]),array_keys($statusIds['blinds']??[]))));
+        $ids=array_merge(array_keys($statusIds['lights']??[]),array_keys($statusIds['blinds']??[]));
+        if($this->widgetEnabled('blinds')) {
+            $modeId=$this->ReadPropertyInteger('WidgetModeStatusId');
+            if($modeId>0)$ids[]=$modeId;
+        }
+        $ids=array_values(array_unique($ids));
         $ids=array_values(array_filter($ids,static fn($id)=>IPS_VariableExists((int)$id)));
         $announcements=$this->widgetRead('AnnouncementSubscriptions');
         foreach($this->widgetRead('WidgetSubscriptions') as $id)
@@ -180,8 +197,16 @@ trait IAHWidgetTrait
         $read=static function(int $id) {
             try{return IPS_VariableExists($id)?GetValue($id):null;}catch(Throwable $e){return null;}
         };
-        return $base+['rows'=>IAHWidgetManager::rows($kind,$ids,$this->widgetConfig(),(array)($ctx['rules']??[]),$allow&&is_array($ctx['catalog']??null),$read),
+        $config=$this->widgetConfig();
+        $rules=(array)($ctx['rules']??[]);
+        $commandsAllowed=$allow&&is_array($ctx['catalog']??null);
+        $data=$base+['rows'=>IAHWidgetManager::rows($kind,$ids,$config,$rules,$commandsAllowed,$read),
             'status'=>is_array($ctx['catalog']??null)?'':'RoomsCatalog PROD nicht lesbar'];
+        if($kind==='blinds') {
+            $data['mode']=IAHWidgetManager::mode($config,$rules,$commandsAllowed,$read($this->ReadPropertyInteger('WidgetModeStatusId')),
+                $this->ReadPropertyString('WidgetModeDayValue'),$this->ReadPropertyString('WidgetModeNightValue'));
+        }
+        return $data;
     }
 
     /** Push only changed snapshots (heartbeat every 5 min); retry with bounded backoff. */
@@ -310,11 +335,12 @@ trait IAHWidgetTrait
                 $result=json_decode($this->HausmusikAplEvent($identity['musicKey'],$reply($musicArgs),'iah-hausmusik'),true);
                 return $reply(['music'=>is_array($result)?$result:[]]);
             }
-            if(count($args)!==6||$args[2]!=='rule'||!is_string($args[3])||!isset(IAHWidgetManager::FLOORS[$args[3]])
+            if(count($args)!==6||$args[2]!=='rule'||!is_string($args[3])
                 ||!in_array($args[4],[0,1],true)||!is_string($args[5]))return '{}';
+            $property='WidgetRule_'.$kind.'_'.$args[3].'_'.$args[4];
+            if(!isset(IAHWidgetManager::slots()[$property]))return '{}';
             $ctx=$this->widgetContext();
             if(!is_array($ctx['rules'])||!is_array($ctx['catalog']))return '{}';
-            $property='WidgetRule_'.$kind.'_'.$args[3].'_'.$args[4];
             $r=IAHWidgetManager::rule($ctx['rules'],$this->ReadPropertyString($property));
             if($r===null||!hash_equals($r['hash'],$args[5]))return '{}';
             $result=IAHVoiceRuleEngine::run($ctx['rules'],$ctx['catalog'],$r['alias'],[
