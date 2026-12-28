@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__.'/../IPSAlexaHaussteuerung/src/VoiceRuleEngine.php';
 require __DIR__.'/../IPSAlexaHaussteuerung/src/WidgetManager.php';
 require __DIR__.'/../IPSAlexaHaussteuerung/src/WidgetDataStore.php';
-function IPS_ScriptExists(int $id): bool { return $id===601; }
+function IPS_ScriptExists(int $id): bool { return in_array($id,[601,19010,19011,19012,19110],true); }
 function widgetCheck(bool $ok,string $label): void {
     if(!$ok)throw new RuntimeException($label);
 }
@@ -124,7 +124,7 @@ function IPS_SemaphoreLeave(string $name): bool { return true; }
 function IPS_LogMessage(string $name,string $message): void {}
 function IPS_VariableExists(int $id): bool { return isset($GLOBALS['widgetValues'][$id]); }
 function GetValue(int $id): mixed { return $GLOBALS['widgetValues'][$id]??null; }
-function IPS_GetInstanceListByModuleID(string $id): array{return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):($id==='{441A16EE-8215-43C5-B11A-6BAE0FCB1635}'?($GLOBALS['widgetBlindInstances']??[]):[]);}
+function IPS_GetInstanceListByModuleID(string $id): array{if($id==='{F528D4D0-5729-4315-AE88-9BBABDBD0392}')return $GLOBALS['widgetGatewayOwners']??[];return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):($id==='{441A16EE-8215-43C5-B11A-6BAE0FCB1635}'?($GLOBALS['widgetBlindInstances']??[]):[]);}
 function IPS_GetConfiguration(int $id): string{return json_encode($id===800?($GLOBALS['widgetBlindConfig']??[]):($GLOBALS['widgetCentralConfig']??[]));}
 function IPS_InstanceExists(int $id): bool{return $id===800;}
 function IPS_GetInstance(int $id): array{return ['InstanceStatus'=>$GLOBALS['widgetControllerStatus']??102,'ModuleInfo'=>['ModuleID'=>'{441A16EE-8215-43C5-B11A-6BAE0FCB1635}']];}
@@ -134,7 +134,11 @@ function IPS_SetProperty(int $id,string $name,mixed $value): void{$GLOBALS['prep
 function IPS_ApplyChanges(int $id): void{}
 function IJS_ExecuteScene(int $id,string $group,string $scene): string{$GLOBALS['nativeWidgetCalls'][]=[$id,$group,$scene];return '1 Aufträge vorgemerkt (noch nicht bestätigt).';}
 function IHM_SetMode(int $id,string $scene): bool{$GLOBALS['nativeWidgetCalls'][]=[$id,$scene];return true;}
-function IPS_GetObjectIDByIdent(string $ident,int $id){return $id===744&&$ident==='Report'?745:false;}
+function IPS_GetObjectIDByIdent(string $ident,int $id){
+    if($ident==='iahRenderers')return [19000=>19020,19100=>19120][$id]??false;
+    if($ident==='iahActionEntry')return [19020=>19010,19120=>19110][$id]??false;
+    return $id===744&&$ident==='Report'?745:false;
+}
 function IPS_GetVariable(int $id): array{return ['VariableType'=>0,'VariableUpdated'=>time(),'VariableChanged'=>time()];}
 
 function IPS_RunScriptEx(int $id,array $args): bool {
@@ -280,3 +284,36 @@ $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','OG',0,$binding['ha
 widgetCheck(count($GLOBALS['nativeWidgetCalls'])===1,'old widget command blocked after module disarm');
 $GLOBALS['widgetCentralInstances']=[];$GLOBALS['widgetBlindInstances']=[];
 echo "PASS Alexa widgets: pairing, safe diagnostics, native module preparation and disarm\n";
+
+ 
+// Evaluate the actual deployed Action block, not a duplicate implementation.
+const IAH_MODULE_GUID='{F528D4D0-5729-4315-AE88-9BBABDBD0392}';
+function iah_resolve_instance_from_object(int $objectId): int {
+    return [19010=>19000,19011=>19000,19012=>19999,19110=>19100][$objectId]??0;
+}
+function IAH_HandleWidgetEvent(int $id,string $json):string {
+    $GLOBALS['gatewayWidgetCalls'][]=[$id,json_decode($json,true)];return '{}';
+}
+class TestVerifiedWidgetRequest {
+    public function __construct(private int $id){}
+    public function GetWidgetActionScriptId():int{return $this->id;}
+}
+$actionSource=file_get_contents(__DIR__.'/../IPSAlexaHaussteuerung/resources/action_entry.php');
+$begin='// IAH_WIDGET_V1_BEGIN';$end='// IAH_WIDGET_V1_END';
+$start=strpos($actionSource,$begin);$finish=strpos($actionSource,$end);
+widgetCheck($start!==false&&$finish>$start,'deployed widget block located');
+$block=substr($actionSource,$start,$finish-$start);
+$ingress=static function($request,$rawData,$instanceId)use($block){return eval($block);};
+$GLOBALS['widgetGatewayOwners']=[19000,19100];$GLOBALS['gatewayWidgetCalls']=[];
+$pairEnvelope=['request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>['iahWidgetV1','blinds','pair']]];
+$installEnvelope=['request'=>['type'=>'Alexa.DataStore.PackageManager.UsagesInstalled']];
+$ingress(new stdClass(),$pairEnvelope,19000);
+$ingress(new TestVerifiedWidgetRequest(0),$pairEnvelope,19000);
+$ingress(new TestVerifiedWidgetRequest(19011),$pairEnvelope,19000);
+$ingress(new TestVerifiedWidgetRequest(19012),$pairEnvelope,19000);
+widgetCheck($GLOBALS['gatewayWidgetCalls']===[],'missing provenance, unrelated local script and foreign owner denied');
+$ingress(new TestVerifiedWidgetRequest(19010),$installEnvelope,0);
+$ingress(new TestVerifiedWidgetRequest(19110),$pairEnvelope,19000);
+widgetCheck($GLOBALS['gatewayWidgetCalls']===[[19000,$installEnvelope],[19100,$pairEnvelope]],'sessionless install/pair routed to exact verified owner even with two instances');
+widgetCheck(str_contains(file_get_contents(__DIR__.'/../IPSAlexaHaussteuerung/module.php'),'2099c1d81722b7fe133864bf51eda17667a08cdd825d46f4cad61bafe202a2ba'),'Build 52/53 block allowed for managed migration');
+echo "PASS Patami verified action routing: sessionless callbacks, exact module owner, offline denial\n";

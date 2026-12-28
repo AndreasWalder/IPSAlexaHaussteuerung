@@ -1559,13 +1559,28 @@ function Execute($request = null)
             || ($iahWidgetType==='Alexa.Presentation.APL.UserEvent'&&($iahWidgetArgs[0]??null)==='iahWidgetV1')) {
             $widgetResult=[];
             try {
-                $direct=iah_resolve_instance_from_object((int)($_IPS['SELF']??0));
+                // Patami 3.7 supplies the local script ID only during a verified widget callback.
+                // SELF and the generic voice instance resolver are not trusted for widget routing.
+                $scriptId=is_object($request)&&method_exists($request,'GetWidgetActionScriptId')?$request->GetWidgetActionScriptId():0;
+                if(!is_int($scriptId)||$scriptId<=0||!IPS_ScriptExists($scriptId)){
+                    IPS_LogMessage('AlexaWidgets','gateway_widget_provenance_missing');return null;
+                }
+                $owner=iah_resolve_instance_from_object($scriptId);
+                $owners=array_map('intval',IPS_GetInstanceListByModuleID(IAH_MODULE_GUID));
+                if($owner<=0||!in_array($owner,$owners,true)){
+                    IPS_LogMessage('AlexaWidgets','gateway_action_route_missing');return null;
+                }
+                $renderer=(int)@IPS_GetObjectIDByIdent('iahRenderers',$owner);
+                $expected=$renderer>0?(int)@IPS_GetObjectIDByIdent('iahActionEntry',$renderer):0;
+                if($expected<=0)$expected=(int)@IPS_GetObjectIDByIdent('iahActionEntry',$owner);
+                if($expected!==$scriptId||!function_exists('IAH_HandleWidgetEvent')){
+                    IPS_LogMessage('AlexaWidgets','gateway_action_route_missing');return null;
+                }
+                $instanceId=$owner;
+                IPS_LogMessage('AlexaWidgets','gateway_action_owner_verified');
                 $sessionData=(array)($iahWidgetEnvelope['session']??[]);
                 $hasSession=is_string($sessionData['sessionId']??null)&&$sessionData['sessionId']!=='';
                 IPS_LogMessage('AlexaWidgets','gateway_action_ingress session='.($hasSession?'yes':'no'));
-                if($instanceId<=0||$direct!==$instanceId||!function_exists('IAH_HandleWidgetEvent')){
-                    IPS_LogMessage('AlexaWidgets','gateway_action_route_missing');return null;
-                }
                 $widgetResult=json_decode(IAH_HandleWidgetEvent($instanceId,json_encode($iahWidgetEnvelope,JSON_THROW_ON_ERROR)),true);
                 if($hasSession&&($iahWidgetArgs[2]??null)==='pair'&&isset($widgetResult['pair'])){
                     return TellResponse::CreatePlainText($widgetResult['pair']==='approved'?'Echo ist bereits freigegeben.':'Echo ist angemeldet. Bitte in IP-Symcon freigeben.');

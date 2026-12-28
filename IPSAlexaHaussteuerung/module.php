@@ -1610,13 +1610,13 @@ class IPSAlexaHaussteuerung extends IPSModule
             $old=substr($current,$a,$b+strlen($end)-$a);
             $canonical=static fn(string $s)=>str_replace("\r\n","\n",$s);
             if($canonical($old)===$canonical($block))return;
-            if(hash('sha256',$canonical($old))!=='7ea3e791a0bc86a1ea3e5634edf9f612a257aff7702b8afd601c7ae401cc7d5b'){IPS_LogMessage('AlexaWidgets','widget_patch_custom_block_preserved');return;}
+            if(!in_array(hash('sha256',$canonical($old)),['7ea3e791a0bc86a1ea3e5634edf9f612a257aff7702b8afd601c7ae401cc7d5b','2099c1d81722b7fe133864bf51eda17667a08cdd825d46f4cad61bafe202a2ba'],true)){IPS_LogMessage('AlexaWidgets','widget_patch_custom_block_preserved');return;}
             $next=IAHSymconScriptSource::normalize(substr_replace($current,$block,$a,strlen($old)));
         }elseif($nBegin===0&&$nEnd===0&&substr_count($current,$anchor)===1){
             $next=IAHSymconScriptSource::normalize(str_replace($anchor,$block."\n".$anchor,$current));
         }else{IPS_LogMessage('AlexaWidgets','widget_patch_anchor_invalid');return;}
         try{
-            $this->createNavigationCatalogBackup($scriptId,'BeforeWidgetsV2',$current);
+            $this->createNavigationCatalogBackup($scriptId,'BeforeWidgetsV3',$current);
             IPS_SetScriptContent($scriptId,$next);
             if($this->getScriptContent($scriptId)!==$next){IPS_SetScriptContent($scriptId,$current);IPS_LogMessage('AlexaWidgets','widget_patch_verification_failed');}
             else IPS_LogMessage('AlexaWidgets','widget_patch_updated');
