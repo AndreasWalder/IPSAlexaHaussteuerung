@@ -1,0 +1,11 @@
+{
+  "id": "{441A16EE-8215-43C5-B11A-6BAE0FCB1635}",
+  "name": "IPSJalousieSteuerung",
+  "type": 3,
+  "vendor": "Andreas Walder",
+  "aliases": ["Jalousie- und Beschattungssteuerung"],
+  "parentRequirements": [],
+  "childRequirements": [],
+  "implemented": [],
+  "prefix": "IJS"
+}

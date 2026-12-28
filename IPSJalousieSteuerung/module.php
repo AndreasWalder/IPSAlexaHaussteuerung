@@ -1,0 +1,367 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../libs/JalousieRuntime.php';
+require_once __DIR__.'/../libs/HouseMode.php';
+
+class IPSJalousieSteuerung extends IPSModule
+{
+    private const PREFIX='IJS';
+    private const ACTIONS=['SceneOG'=>'OG','SceneEG'=>'EG','SceneKG'=>'KG','SceneALL'=>'ALL','SceneLegacyShade'=>'LEGACY_SHADE'];
+    private const COMMANDS=[1=>'open',2=>'close',3=>'shade',4=>'stop'];
+
+    public function Create()
+    {
+        parent::Create();
+        foreach(['Active','ControlEnabled','OwnershipConfirmed','SolarAnalysis'] as $name)$this->RegisterPropertyBoolean($name,false);
+        foreach(['CatalogScriptID'=>0,'LegacyShadeVariableID'=>0,'DayStatusID'=>0,'NightStatusID'=>0,'WindID'=>0,'GustID'=>0,'SolarID'=>0,'SunAzimuthID'=>0,'SunElevationID'=>0,'Interval'=>10,'WeatherAge'=>180,'SolarAge'=>600,'TravelTimeout'=>90] as $name=>$value)$this->RegisterPropertyInteger($name,$value);
+        foreach(['WindMax'=>0.0,'GustMax'=>0.0,'SolarOn'=>0.0,'SolarOff'=>0.0,'TemperatureOn'=>23.0,'SunAngle'=>70.0,'MinElevation'=>5.0] as $name=>$value)$this->RegisterPropertyFloat($name,$value);
+        $this->RegisterPropertyString('Mappings','[]');
+        $this->RegisterAttributeString('MappingBackups','[]');
+        $this->RegisterAttributeString('Approvals','{}');
+        $this->RegisterVariableString('Summary','Jalousien Übersicht','',0);
+        $this->RegisterVariableString('Report','Diagnose JSON','',1);
+        $this->RegisterVariableString('HouseMode','Hausmodus (nur Rückmeldung)','',2);
+        $this->RegisterVariableString('LastCommand','Letzter Auftrag','',3);
+        if(!IPS_VariableProfileExists('IJS.Scene')){
+            IPS_CreateVariableProfile('IJS.Scene',1);
+            IPS_SetVariableProfileValues('IJS.Scene',0,4,1);
+            foreach([0=>'Bereit',1=>'Auf',2=>'Zu',3=>'Beschatten',4=>'Stop'] as $value=>$label)IPS_SetVariableProfileAssociation('IJS.Scene',$value,$label,'',-1);
+        }
+        foreach(self::ACTIONS as $ident=>$group){
+            $this->RegisterVariableInteger($ident,IAHJalousieCore::GROUPS[$group],'IJS.Scene',10+array_search($ident,array_keys(self::ACTIONS),true));
+            $this->EnableAction($ident);
+        }
+        $this->RegisterTimer('Observe',0,'IJS_Tick($_IPS["TARGET"]);');
+        $this->RegisterTimer('Dispatch',0,'IJS_Dispatch($_IPS["TARGET"]);');
+    }
+
+    public function ApplyChanges()
+    {
+        parent::ApplyChanges();
+        $this->SetBuffer('Queue','[]');
+        $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
+        $this->SetBuffer('Results','[]');
+        $this->SetBuffer('DeviceActions','0');
+        $this->SetTimerInterval('Dispatch',0);
+        $this->SetTimerInterval('Observe',$this->ReadPropertyBoolean('Active')?max(5,min(60,$this->ReadPropertyInteger('Interval')))*1000:0);
+        if($this->ReadPropertyBoolean('Active'))$this->Tick();
+        else{
+            $this->SetValue('Summary','Deaktiviert – keine Geräteaktionen.');
+            $this->SetValue('Report','{}');
+            $this->SetValue('HouseMode','Unbekannt');
+        }
+    }
+
+    private function mappings(): array
+    {
+        $rows=json_decode($this->ReadPropertyString('Mappings'),true)?:[];
+        $out=[];
+        foreach($rows as $m){
+            if(!is_array($m)||!is_string($m['ref']??null)||!preg_match('/^[a-f0-9]{64}$/D',$m['ref']))continue;
+            foreach(['legacyAction','legacyScript','positionFeedback','positionSet','tiltFeedback','tiltSet','stop','lock','door','temperature','catalogPosition','catalogTilt','catalogStatus'] as $k)$m[$k]=IAHJalousieCore::id($m[$k]??0);
+            foreach(['openPosition','closedPosition','closedTilt','shadePosition','shadeTilt','azimuth'] as $k)$m[$k]=is_numeric($m[$k]??null)?(int)$m[$k]:-1;
+            foreach(['reviewed','legacyRetired','safetyVerified','auto','lockClear','doorClosed'] as $k)$m[$k]=($m[$k]??false)===true;
+            $m['exterior']=($m['exterior']??true)!==false;
+            $out[$m['ref']]=$m;
+        }
+        return $out;
+    }
+
+    private function catalog(): array
+    {
+        $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
+        [$catalog,$hash]=IAHLightingCatalog::read($id);
+        return [$id,$catalog,$hash];
+    }
+
+    private function context(): array
+    {
+        // One authority: a present central instance, including an unknown/invalid state,
+        // always wins. The old explicitly selected pair is read-only compatibility
+        // for installations without IPSHouseMode, never a fallback for invalid central data.
+        $central=IAHHouseMode::current();
+        if($central!==null){
+            $mode=!empty($central['known'])&&in_array($central['mode']??null,['day','night'],true)?$central['mode']:'unknown';
+            $dayId=(int)($central['dayId']??0);$nightId=(int)($central['nightId']??0);
+            $day=$central['day']??[];$night=$central['night']??[];
+            $source='central_knx';$reason=(string)($central['reason']??'');$instance=(int)($central['instance']??0);
+        }else{
+            $dayId=$this->ReadPropertyInteger('DayStatusID');$nightId=$this->ReadPropertyInteger('NightStatusID');
+            $day=IAHJalousieRuntime::read($dayId);$night=IAHJalousieRuntime::read($nightId);
+            $mode=$dayId>0&&$nightId>0&&$dayId!==$nightId?IAHJalousieCore::mode($day['value']??null,$night['value']??null):'unknown';
+            $source='legacy_readonly';$reason=$mode==='unknown'?'Keine gültige Tag/Nacht-Rückmeldung':'Explizite Alt-Zuordnung ohne zentrale Instanz';$instance=0;
+        }
+        $c=['control'=>$this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('ControlEnabled'),
+            'ownership'=>$this->ReadPropertyBoolean('OwnershipConfirmed'),'auto'=>$this->ReadPropertyBoolean('SolarAnalysis'),
+            'mode'=>$mode,'modeSource'=>$source,'modeReason'=>$reason,'modeInstance'=>$instance,
+            'dayId'=>$dayId,'nightId'=>$nightId,'day'=>$day,'night'=>$night];
+        foreach(['WindID'=>'windId','GustID'=>'gustId','SolarID'=>'solarId','SunAzimuthID'=>'sunAzimuthId','SunElevationID'=>'sunElevationId','WeatherAge'=>'weatherAge','SolarAge'=>'solarAge'] as $prop=>$key)$c[$key]=$this->ReadPropertyInteger($prop);
+        foreach(['WindMax'=>'windMax','GustMax'=>'gustMax','SolarOn'=>'solarOn','SolarOff'=>'solarOff','TemperatureOn'=>'temperatureOn','SunAngle'=>'sunAngle','MinElevation'=>'minElevation'] as $prop=>$key)$c[$key]=$this->ReadPropertyFloat($prop);
+        return $c;
+    }
+
+    /** Explicit import; writes only this instance's configuration. Existing mappings remain intact. */
+    public function ImportLegacy(): string
+    {
+        [$id,$catalog,$hash]=$this->catalog();
+        $discovered=IAHJalousieRuntime::discover($catalog,$this->ReadPropertyInteger('LegacyShadeVariableID'));
+        $old=$this->mappings();$rows=IAHJalousieCore::merge($old,$discovered['rows']);
+        $backup=json_decode($this->ReadAttributeString('MappingBackups'),true)?:[];
+        $backup[]=['at'=>date(DATE_ATOM),'catalogHash'=>$hash,'mappings'=>array_values($old)];
+        $this->WriteAttributeString('MappingBackups',IAHLightingCatalog::json(array_slice($backup,-5)));
+        IPS_SetProperty($this->InstanceID,'Mappings',IAHLightingCatalog::json($rows));
+        if($discovered['shadeVariable'])IPS_SetProperty($this->InstanceID,'LegacyShadeVariableID',$discovered['shadeVariable']);
+        // Import always returns to observation; never switch on merely by importing.
+        IPS_SetProperty($this->InstanceID,'ControlEnabled',false);
+        IPS_SetProperty($this->InstanceID,'OwnershipConfirmed',false);
+        IPS_ApplyChanges($this->InstanceID);
+        return count($discovered['rows']).' Kandidaten, '.(count($rows)-count($old)).' neu, '.$discovered['legacyShadeCount'].' Mitglieder der bisherigen Beschattung. Steuerung deaktiviert.';
+    }
+
+    /** Explicitly capture binding metadata. This does not certify external hardware safety. */
+    public function ReviewMappings(): string
+    {
+        [, $catalog]=$this->catalog();$live=IAHJalousieCore::catalogRows($catalog);
+        $rows=$this->mappings();$metadata=[IAHJalousieRuntime::class,'metadata'];
+        $duplicates=IAHJalousieRuntime::duplicates($rows,$metadata);$approved=[];
+        foreach($rows as $ref=>$m){
+            if(empty($m['reviewed'])||isset($duplicates[$ref])||!isset($live[$ref])||$live[$ref]['legacyAction']!==$m['legacyAction']||IAHJalousieCore::mappingIssues($m,$metadata))continue;
+            $approved[$ref]=IAHJalousieCore::seal($m,$metadata);
+        }
+        $this->WriteAttributeString('Approvals',IAHLightingCatalog::json($approved));
+        return count($approved).' technische Zuordnungen bestätigt. Alte Steuerung und Hardware-Schutz getrennt prüfen.';
+    }
+
+    private function blockers(array $m,array $live,array $duplicates,array $approved,array $c,bool $stop): array
+    {
+        $metadata=[IAHJalousieRuntime::class,'metadata'];$ref=$m['ref'];
+        $issues=IAHJalousieCore::mappingIssues($m,$metadata);
+        if(!isset($live[$ref])||$live[$ref]['legacyAction']!==$m['legacyAction'])$issues[]='catalog_mapping_changed';
+        if(isset($duplicates[$ref]))$issues[]='shared_actuator_binding';
+        if(!isset($approved[$ref])||$approved[$ref]!==IAHJalousieCore::seal($m,$metadata))$issues[]='mapping_not_confirmed_or_changed';
+        foreach(IPS_GetInstanceListByModuleID(IAHJalousieCore::MODULE) as $other){
+            if($other!==$this->InstanceID&&IPS_GetProperty($other,'Active')&&IPS_GetProperty($other,'ControlEnabled')){$issues[]='other_controller_active';break;}
+        }
+        return array_values(array_unique(array_merge($issues,IAHJalousieCore::safety($m,$c,[IAHJalousieRuntime::class,'read'],time(),$stop))));
+    }
+
+    private function plan(string $group,string $scene): array
+    {
+        [, $catalog]=$this->catalog();$live=IAHJalousieCore::catalogRows($catalog);
+        $rows=$this->mappings();$metadata=[IAHJalousieRuntime::class,'metadata'];
+        $duplicates=IAHJalousieRuntime::duplicates($rows,$metadata);
+        $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];$c=$this->context();$plan=[];
+        $discovered=IAHJalousieRuntime::discover($catalog,$this->ReadPropertyInteger('LegacyShadeVariableID'),false);
+        foreach($discovered['rows'] as $ref=>$candidate)if(!isset($rows[$ref])&&IAHJalousieCore::selected($candidate,$group))
+            $plan[]=['ref'=>$ref,'title'=>$candidate['title'],'target'=>null,'blockers'=>['not_imported']];
+        foreach($rows as $ref=>$m){
+            if(!IAHJalousieCore::selected($m,$group))continue;
+            $target=IAHJalousieCore::target($m,$group,$scene);
+            if($target===null){$skip=$scene==='shade'&&($group==='LEGACY_SHADE'?($m['legacyShadePolicy']??'none'):($m['shadePolicy']??'none'))==='none';$plan[]=['ref'=>$ref,'title'=>$m['title']??$ref,'target'=>null,'blockers'=>[$skip?'shade_not_applicable':'scene_not_configured']];continue;}
+            $issues=$this->blockers($m,$live,$duplicates,$approved,$c,$scene==='stop');
+            if(isset($target['tilt'])&&!$m['tiltSet'])$issues[]='tilt_command_missing';
+            $plan[]=['ref'=>$ref,'title'=>$m['title']??$ref,'target'=>$target,'blockers'=>$issues,'seal'=>$approved[$ref]??''];
+        }
+        return $plan;
+    }
+
+    public function PlanScene(string $group,string $scene): string
+    {
+        try{return IAHLightingCatalog::json(['group'=>$group,'scene'=>$scene,'deviceActions'=>0,'plan'=>$this->plan($group,$scene)]);}
+        catch(Throwable $e){return IAHLightingCatalog::json(['state'=>'unavailable','message'=>$e->getMessage(),'deviceActions'=>0]);}
+    }
+
+    public function RequestAction($Ident,$Value)
+    {
+        if(!isset(self::ACTIONS[$Ident])||!is_int($Value)||!isset(self::COMMANDS[$Value]))throw new InvalidArgumentException('Ungültiger Jalousieauftrag.');
+        $this->SetValue($Ident,0);
+        $message=$this->ExecuteScene(self::ACTIONS[$Ident],self::COMMANDS[$Value]);
+        if(!str_ends_with($message,'Aufträge vorgemerkt (noch nicht bestätigt).'))throw new RuntimeException($message);
+    }
+
+    /** Explicit manual action only. All configured targets must pass preflight; no automatic sun movement. */
+    public function ExecuteScene(string $group,string $scene): string
+    {
+        if(!isset(IAHJalousieCore::SCENES[$scene]))return 'Unbekannter Auftrag.';
+        if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
+        try{
+            $plan=$this->plan($group,$scene);$ready=[];$blocked=[];
+            foreach($plan as $p){
+                // Rollers without a shade preset are intentionally not moved by a shade command.
+                if($p['target']===null&&$scene==='shade'&&$p['blockers']===['shade_not_applicable'])continue;
+                if($p['blockers'])$blocked[]=$p;else $ready[]=$p;
+            }
+            if($blocked||!$ready){
+                $message='Kein Auftrag ausgeführt: '.count($blocked).' blockiert, '.count($ready).' bereit.';
+                $this->SetValue('LastCommand',$message);
+                return $message;
+            }
+            $queue=$this->GetBuffer('QueueBoot')===(string)IPS_GetKernelStartTime()?(json_decode($this->GetBuffer('Queue'),true)?:[]):[];
+            $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
+            // Replace pending commands for the same device, including a requested stop.
+            foreach($ready as $p)$queue[$p['ref']]=$p+['stage'=>'send','queued'=>time(),'group'=>$group,'scene'=>$scene];
+            $this->SetBuffer('Queue',IAHLightingCatalog::json($queue));
+            $this->SetTimerInterval('Dispatch',1000);
+            $message=count($ready).' Aufträge vorgemerkt (noch nicht bestätigt).';
+            $this->SetValue('LastCommand',$message);return $message;
+        }catch(Throwable $e){return 'Auftrag abgelehnt: '.$e->getMessage();}
+        finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+    }
+
+    /** Revalidate every write. At most one bus command per timer tick. */
+    public function Dispatch(): void
+    {
+        if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,100))return;
+        try{
+            $queue=json_decode($this->GetBuffer('Queue'),true)?:[];
+            if($this->GetBuffer('QueueBoot')!==(string)IPS_GetKernelStartTime()||!$queue||!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('ControlEnabled')){
+                $this->SetBuffer('Queue','[]');$this->SetTimerInterval('Dispatch',0);return;
+            }
+            [, $catalog]=$this->catalog();$live=IAHJalousieCore::catalogRows($catalog);$rows=$this->mappings();
+            $meta=[IAHJalousieRuntime::class,'metadata'];$duplicates=IAHJalousieRuntime::duplicates($rows,$meta);
+            $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
+            $ctx=$this->context();$now=time();$timeout=max(15,min(300,$this->ReadPropertyInteger('TravelTimeout')));
+            $results=json_decode($this->GetBuffer('Results'),true)?:[];$sent=false;
+            foreach($queue as $ref=>&$p){
+                $m=$rows[$ref]??null;$stage=$p['stage'];$target=$p['target'];
+                $reason=null;
+                if(!$m||$p['seal']!==($approved[$ref]??null)||IAHJalousieCore::target($m,$p['group'],$p['scene'])!==$target)$reason='mapping_changed';
+                elseif($now-$p['queued']>300)$reason='queue_expired';
+                elseif($bad=$this->blockers($m,$live,$duplicates,$approved,$ctx,!empty($target['stop'])))$reason=implode(', ',$bad);
+                elseif($stage==='wait_position'||$stage==='wait_tilt'){
+                    $isTilt=$stage==='wait_tilt';$state=IAHJalousieRuntime::read($m[$isTilt?'tiltFeedback':'positionFeedback']);
+                    $want=$target[$isTilt?'tilt':'position'];$actual=IAHJalousieCore::percent($state['value']??null);
+                    if($actual!==null&&abs($actual-$want)<=2&&($state['updated']??0)>$p['sentAt']){
+                        if(!$isTilt&&$target['tilt']!==null){$p['stage']='tilt';continue;}
+                        $reason='feedback_target_observed';
+                    }elseif($now-$p['sentAt']>$timeout)$reason='feedback_timeout';
+                }elseif(!$sent){
+                    $id=0;$value=null;
+                    if(!empty($target['stop'])){$id=$m['stop'];$value=true;}
+                    elseif($stage==='send'){$id=$m['positionSet'];$value=$target['position'];}
+                    elseif($stage==='tilt'){
+                        $state=IAHJalousieRuntime::read($m['positionFeedback']);$position=IAHJalousieCore::percent($state['value']??null);
+                        if($position===null||abs($position-$target['position'])>2||($state['updated']??0)<=$p['sentAt'])$reason='position_not_confirmed';
+                        else{$id=$m['tiltSet'];$value=$target['tilt'];}
+                    }else $reason='unknown_stage';
+                    if(!$reason&&$id>0&&$value!==null){
+                        $sent=true;
+                        // Never write feedback or run legacy scripts.
+                        try{
+                            if(!RequestAction($id,$value))$reason='command_rejected';
+                            else{
+                                $this->SetBuffer('DeviceActions',(string)((int)$this->GetBuffer('DeviceActions')+1));
+                                $p['sentAt']=time();
+                                if(!empty($target['stop']))$reason='stop_sent_not_confirmed';
+                                elseif($stage==='tilt'&&!$m['tiltFeedback'])$reason='tilt_sent_not_confirmed';
+                                else $p['stage']=$stage==='tilt'?'wait_tilt':'wait_position';
+                            }
+                        }catch(Throwable $e){$reason='command_error';}
+                    }elseif(!$reason)$reason='command_not_mapped';
+                }
+                if($reason!==null){
+                    $results[]=['at'=>$now,'ref'=>$ref,'title'=>$p['title'],'scene'=>$p['scene'],'result'=>$reason];
+                    unset($queue[$ref]);
+                }
+            }
+            unset($p);
+            $this->SetBuffer('Queue',IAHLightingCatalog::json($queue));
+            $this->SetBuffer('Results',IAHLightingCatalog::json(array_slice($results,-100)));
+            if(!$queue)$this->SetTimerInterval('Dispatch',0);
+            $this->SetValue('LastCommand',count($queue).' offen. Letzte Rückmeldung: '.($results?end($results)['result']:'ausstehend'));
+        }catch(Throwable $e){
+            $this->SetTimerInterval('Dispatch',0);$this->SetBuffer('Queue','[]');
+            $this->SetValue('LastCommand','Auftrag abgebrochen: '.$e->getMessage());
+        }finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+    }
+
+    public function Tick(): void
+    {
+        if(!$this->ReadPropertyBoolean('Active'))return;
+        try{
+            [$id,$catalog,$hash]=$this->catalog();$rows=$this->mappings();$c=$this->context();
+            $discovery=IAHJalousieRuntime::discover($catalog,$this->ReadPropertyInteger('LegacyShadeVariableID'),false);
+            $live=IAHJalousieCore::catalogRows($catalog);
+            $inspect=IAHJalousieCore::merge($rows,$discovery['rows']);
+            $meta=[IAHJalousieRuntime::class,'metadata'];$read=[IAHJalousieRuntime::class,'read'];
+            $report=IAHJalousieCore::report($inspect,$meta,$read);
+            $duplicates=IAHJalousieRuntime::duplicates($inspect,$meta);
+            $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
+            foreach($inspect as $m){
+                $ref=$m['ref'];$issues=$this->blockers($m,$live,$duplicates,$approved,$c,false);
+                foreach($report['items'] as &$item)if($item['ref']===$ref){
+                    $item['activationBlockers']=$issues;
+                    $item['solarProposal']=IAHJalousieCore::solar($m,$c,$read,time());
+                    $item['imported']=isset($rows[$ref]);
+                }
+                unset($item);
+                foreach(array_intersect($issues,['catalog_mapping_changed','shared_actuator_binding','mapping_not_confirmed_or_changed','other_controller_active']) as $issue)
+                    $report['findings'][]=['kind'=>'review','code'=>'jalousie_'.$issue,'ref'=>$ref,'room'=>$m['room'],'title'=>$m['title'],'note'=>$issue];
+            }
+            $report['counts']['review']=count($report['findings']);
+            $report+=['schema'=>1,'mode'=>$c['control']?'manual':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,
+                'deviceActions'=>(int)$this->GetBuffer('DeviceActions'),'houseMode'=>$c['mode'],'houseModeInputs'=>['source'=>$c['modeSource'],'reason'=>$c['modeReason'],'instance'=>$c['modeInstance'],'known'=>$c['mode']!=='unknown','dayId'=>$c['dayId'],'nightId'=>$c['nightId'],'day'=>$c['day'],'night'=>$c['night']],
+                'pending'=>count(json_decode($this->GetBuffer('Queue'),true)?:[]),'recentCommands'=>json_decode($this->GetBuffer('Results'),true)?:[],
+                'solarMode'=>'proposal_only','imported'=>count($rows),'legacyShadeCount'=>$discovery['legacyShadeCount']];
+            $this->SetValue('HouseMode',match($c['mode']){'day'=>'Tag','night'=>'Nacht',default=>'Unbekannt / widersprüchlich'});
+            $this->SetValue('Report',IAHLightingCatalog::json($report));
+            $this->SetValue('Summary',count($inspect).' Jalousien, '.count($rows).' übernommen, '.$report['counts']['review'].' Prüfhinweise. '.($c['control']?'Manuelle Steuerung freigegeben.':'Analysemodus – keine Geräteaktionen.'));
+        }catch(Throwable $e){
+            $this->SetValue('Report','{}');$this->SetValue('Summary','Analyse nicht verfügbar: '.$e->getMessage());$this->SetValue('HouseMode','Unbekannt');
+        }
+    }
+
+    public function GetReport(): string
+    {
+        return $this->ReadPropertyBoolean('Active')?(string)$this->GetValue('Report'):'{}';
+    }
+
+    public function GetConfigurationForm(): string
+    {
+        $rows=array_values($this->mappings());$report=json_decode((string)$this->GetValue('Report'),true)?:[];
+        $col=static function(string $name,string $caption,string $type='Label',array $extra=[]):array{
+            return ['name'=>$name,'caption'=>$caption,'width'=>$type==='Label'?'160px':'120px','save'=>true]+($type==='Label'?[]:['edit'=>['type'=>$type]+$extra]);
+        };
+        $select=static fn(array $options):array=>['options'=>array_map(static fn($v,$t)=>['caption'=>$t,'value'=>$v],array_keys($options),array_values($options))];
+        $cols=[];
+        foreach(['ref'=>'Katalog-Schlüssel','room'=>'Raum-Schlüssel','roomLabel'=>'Raum','title'=>'Jalousie','legacyAction'=>'Alt-Aktion','legacyScript'=>'Alt-Skript','catalogPosition'=>'Katalog-Position','catalogTilt'=>'Katalog-Lamelle','catalogStatus'=>'Katalog-Status','legacyShadePolicy'=>'Alte Beschattung'] as $k=>$caption)$cols[]=$col($k,$caption);
+        $cols[]=$col('floor','Etage','Select',$select([''=>'Zuordnen','EG'=>'EG','OG'=>'OG','KG'=>'Keller']));
+        foreach(['positionFeedback'=>'Position Ist','positionSet'=>'Position Soll','tiltFeedback'=>'Lamelle Ist','tiltSet'=>'Lamelle Soll','stop'=>'Schritt/Stop','lock'=>'Sperrstatus','door'=>'Türkontakt','temperature'=>'Raumtemperatur'] as $k=>$caption)$cols[]=$col($k,$caption,'SelectVariable');
+        foreach(['openPosition'=>'Auf %','closedPosition'=>'Zu %','closedTilt'=>'Zu Lamelle %','shadePosition'=>'Schatten %','shadeTilt'=>'Schatten Lamelle %'] as $k=>$caption)$cols[]=$col($k,$caption,'NumberSpinner',['minimum'=>-1,'maximum'=>100]);
+        $cols[]=$col('shadePolicy','Beschattung','Select',$select(['none'=>'Keine','shade'=>'Beschatten','open'=>'Öffnen']));
+        $cols[]=$col('doorPolicy','Türschutz','Select',$select(['unknown'=>'Ungeprüft','contact'=>'Türkontakt','not_door'=>'Kein Türbereich']));
+        $cols[]=$col('lockPolicy','Sperre','Select',$select(['unknown'=>'Ungeprüft','feedback'=>'Sperrrückmeldung','hardware_verified'=>'Hardware geprüft']));
+        foreach(['doorClosed'=>'Tür geschlossen bei TRUE','lockClear'=>'Sperre frei bei TRUE','exterior'=>'Außen','reviewed'=>'Zuordnung geprüft','legacyRetired'=>'Alt-Automatik abgelöst','safetyVerified'=>'Schutz geprüft','auto'=>'Solar analysieren'] as $k=>$caption)$cols[]=$col($k,$caption,'CheckBox');
+        $cols[]=$col('azimuth','Fassadenrichtung °','NumberSpinner',['minimum'=>-1,'maximum'=>359]);
+        $preview=[];
+        foreach($report['items']??[] as $item)$preview[]=['room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
+        $elements=[
+            ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
+            ['type'=>'Label','caption'=>'Erst Zuordnung und KNX-Schutz prüfen. Import und Analyse senden keine Telegramme.'],
+            ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
+            ['type'=>'SelectVariable','name'=>'LegacyShadeVariableID','caption'=>'Alte Beschattungsvariable (optional)'],
+            ['type'=>'ExpansionPanel','caption'=>'Hausmodus – zentrale Instanz (nur lesen)','items'=>[
+                ['type'=>'Label','caption'=>'IPSHouseMode wird automatisch verwendet. Bei unbekannter, deaktivierter oder mehrfach vorhandener zentraler Instanz bleibt der Hausmodus unbekannt. Keine eigene Tag/Nacht-Schaltung.'],
+                ['type'=>'Label','caption'=>'Letzte Diagnose: '.($report['houseMode']??'unknown').' – '.($report['houseModeInputs']['reason']??'Noch nicht beobachtet')],
+                ['type'=>'SelectVariable','name'=>'DayStatusID','caption'=>'Nur ohne IPSHouseMode: Tag=1 / Nacht=0'],
+                ['type'=>'SelectVariable','name'=>'NightStatusID','caption'=>'Nur ohne IPSHouseMode: Nacht=1 / Tag=0']]],
+            ['type'=>'ExpansionPanel','caption'=>'Wind / Sonnenschutz – Grenzwerte selbst festlegen','items'=>array_merge(
+                array_map(static fn($n,$c)=>['type'=>'SelectVariable','name'=>$n,'caption'=>$c],['WindID','GustID','SolarID','SunAzimuthID','SunElevationID'],['Wind (km/h)','Böen (km/h)','Sonneneinstrahlung','Sonnenazimut (°)','Sonnenhöhe (°)']),
+                array_map(static fn($n,$c)=>['type'=>'NumberSpinner','name'=>$n,'caption'=>$c,'digits'=>1],['WindMax','GustMax','SolarOn','SolarOff','TemperatureOn','SunAngle','MinElevation'],['Windgrenze','Böengrenze','Sonne EIN (Einheit der Quelle)','Sonne AUS','Raumtemperatur EIN °C','Fassadenwinkel ±°','Min. Sonnenhöhe °']),
+                [['type'=>'CheckBox','name'=>'SolarAnalysis','caption'=>'Solarvorschläge analysieren (keine automatische Fahrt)']])],
+            ['type'=>'List','name'=>'Mappings','caption'=>'Jalousien und Zuordnungen','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$cols,'values'=>$rows],
+            ['type'=>'ExpansionPanel','caption'=>'Aktive manuelle Steuerung – erst nach Übergabe','items'=>[
+                ['type'=>'CheckBox','name'=>'OwnershipConfirmed','caption'=>'Alte Skripte und überlappende Symcon-Automatik bewusst abgelöst; KNX-Sicherheit bleibt aktiv'],
+                ['type'=>'CheckBox','name'=>'ControlEnabled','caption'=>'Manuelle Steuerung freigeben'],
+                ['type'=>'NumberSpinner','name'=>'TravelTimeout','caption'=>'Rückmelde-Wartezeit (Sekunden)','minimum'=>15,'maximum'=>300]]],
+            ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Analyseintervall (Sekunden)','minimum'=>5,'maximum'=>60]];
+        $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
+        return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
+            ['type'=>'Button','caption'=>'Vorhandene Jalousien importieren (lesend)','onClick'=>'echo IJS_ImportLegacy($id);'],
+            ['type'=>'Button','caption'=>'Gespeicherte geprüfte Zuordnungen bestätigen','onClick'=>'echo IJS_ReviewMappings($id);'],
+            ['type'=>'Button','caption'=>'Analyse aktualisieren','onClick'=>'IJS_Tick($id); echo "Aktualisiert. Formular erneut laden.";'],
+            ['type'=>'Button','caption'=>'Vorschau Ganzes Haus – Beschatten','onClick'=>'echo IJS_PlanScene($id, "ALL", "shade");'],
+            ['type'=>'List','caption'=>'Aktuelle Diagnose','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$pcols,'values'=>$preview],
+            ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')]]]);
+    }
+}

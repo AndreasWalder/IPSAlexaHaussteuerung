@@ -1,0 +1,39 @@
+name: Alexa widget pilot
+on:
+  push:
+    branches: [main, 'codex/alexa-widgets-build46', 'codex/jalousiesteuerung-pilot']
+    paths:
+      - 'IPSAlexaHaussteuerung/**'
+      - 'libs/HouseMode.php'
+      - 'IPSHouseMode/**'
+      - 'integrations/alexa-widgets/**'
+      - 'tests/test_alexa_widgets.php'
+      - '.github/workflows/alexa-widgets.yml'
+  pull_request:
+    paths:
+      - 'IPSAlexaHaussteuerung/**'
+      - 'libs/HouseMode.php'
+      - 'IPSHouseMode/**'
+      - 'integrations/alexa-widgets/**'
+      - 'tests/test_alexa_widgets.php'
+      - '.github/workflows/alexa-widgets.yml'
+jobs:
+  widgets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, curl
+      - name: PHP syntax and widget contract
+        run: |
+          php -l IPSAlexaHaussteuerung/module.php
+          php -l IPSAlexaHaussteuerung/resources/action_entry.php
+          php -l IPSAlexaHaussteuerung/src/AnnouncementTrait.php
+          for f in IPSAlexaHaussteuerung/src/Widget*.php; do php -l "$f"; done
+          php tests/test_alexa_widgets.php
+      - name: Reproduce APL packages
+        run: |
+          python3 integrations/alexa-widgets/generate.py
+          git diff --exit-code -- integrations/alexa-widgets/skill-package

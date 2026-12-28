@@ -1546,6 +1546,45 @@ function Execute($request = null)
 
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
+        // IAH_WIDGET_V1_BEGIN
+        // Widget events are separate from regular voice/APL routing. The Alexa gateway
+        // verifies the request before calling Execute; the module additionally checks
+        // configured skill ID, freshness, known device, approval and exact action.
+        $iahWidgetEnvelope=is_array($rawData)?$rawData:(array)$rawData;
+        $iahWidgetRequest=(array)($iahWidgetEnvelope['request']??[]);
+        $iahWidgetType=$iahWidgetRequest['type']??'';
+        $iahWidgetArgs=$iahWidgetRequest['arguments']??[];
+        if ((is_string($iahWidgetType)&&str_starts_with($iahWidgetType,'Alexa.DataStore.'))
+            || ($iahWidgetType==='Alexa.Presentation.APL.UserEvent'&&($iahWidgetArgs[0]??null)==='iahWidgetV1')) {
+            $widgetResult=[];
+            try {
+                $direct=iah_resolve_instance_from_object((int)($_IPS['SELF']??0));
+                if($instanceId<=0||$direct!==$instanceId||!function_exists('IAH_HandleWidgetEvent'))return null;
+                $widgetResult=json_decode(IAH_HandleWidgetEvent($instanceId,json_encode($iahWidgetEnvelope,JSON_THROW_ON_ERROR)),true);
+                $music=$widgetResult['music']??null;
+                if(!is_array($music))return null; // No speech/directive for INLINE events or lifecycle callbacks.
+                if(is_array($music['apl']??null)) {
+                    $apl=$music['apl'];$response=AskResponse::Create();
+                    if(method_exists($response,'AddAPLRenderDocument'))$response->AddAPLRenderDocument($apl['doc'],$apl['ds'],$apl['token']);
+                    else $response->AddDirective(['type'=>'Alexa.Presentation.APL.RenderDocument','token'=>$apl['token'],'document'=>$apl['doc'],'datasources'=>$apl['ds']]);
+                    return $response;
+                }
+                $directive=$music['directive']??null;
+                if(is_array($directive)&&in_array($directive['type']??'',['AudioPlayer.Play','AudioPlayer.Stop'],true)) {
+                    $response=TellResponse::CreatePlainText('');
+                    $response->AddDirective($directive);
+                    return $response;
+                }
+                return TellResponse::CreatePlainText((string)($music['speech']??'Hausmusik nicht verfügbar.'));
+            } catch(Throwable $e) {
+                $token=$widgetResult['music']['directive']['audioItem']['stream']['token']??'';
+                if(is_string($token)&&$token!==''&&function_exists('IAH_HausmusikRejectDirective'))
+                    try{IAH_HausmusikRejectDirective($instanceId,$token);}catch(Throwable $ignored){}
+                $logEarly('warn','AlexaWidgets response_error '.get_class($e));
+                return null;
+            }
+        }
+        // IAH_WIDGET_V1_END
         // IAH_OWN_AUDIO_V1_BEGIN
         // IAH_OWN_AUDIO_SETTINGS_V10
         // Explicit dedicated intents, plus an opt-in exact test phrase in

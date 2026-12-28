@@ -1,0 +1,319 @@
+{
+  "type": "APL",
+  "version": "1.9",
+  "theme": "dark",
+  "extensions": [
+    {
+      "name": "DataStore",
+      "uri": "alexaext:datastore:10"
+    }
+  ],
+  "settings": {
+    "DataStore": {
+      "dataBindings": [
+        {
+          "namespace": "iah.home.widgets",
+          "key": "music",
+          "dataBindingName": "state",
+          "dataType": "OBJECT"
+        }
+      ]
+    }
+  },
+  "mainTemplate": {
+    "parameters": [],
+    "items": [
+      {
+        "type": "Frame",
+        "width": "100vw",
+        "height": "100vh",
+        "backgroundColor": "#141D29",
+        "item": {
+          "type": "Container",
+          "padding": "10dp",
+          "height": "100%",
+          "width": "100%",
+          "items": [
+            {
+              "type": "Container",
+              "direction": "row",
+              "alignItems": "center",
+              "items": [
+                {
+                  "type": "Text",
+                  "text": "Hausmusik",
+                  "fontSize": "${viewport.width < 300 ? 19 : 23}",
+                  "color": "#FFFFFF",
+                  "maxLines": 1,
+                  "fontWeight": "bold",
+                  "grow": 1
+                },
+                {
+                  "type": "TouchWrapper",
+                  "width": "42dp",
+                  "height": "${viewport.height < 330 ? 34 : 40}",
+                  "disabled": "${!(true)}",
+                  "accessibilityLabel": "↻",
+                  "onPress": {
+                    "type": "SendEvent",
+                    "arguments": [
+                      "iahWidgetV1",
+                      "music",
+                      "refresh"
+                    ],
+                    "flags": {
+                      "interactionMode": "INLINE"
+                    }
+                  },
+                  "item": {
+                    "type": "Frame",
+                    "height": "100%",
+                    "width": "100%",
+                    "backgroundColor": "${(true) ? '#243448' : '#394756'}",
+                    "borderRadius": "9dp",
+                    "item": {
+                      "type": "Text",
+                      "text": "↻",
+                      "fontSize": 16,
+                      "color": "#FFFFFF",
+                      "maxLines": 1,
+                      "textAlign": "center",
+                      "textAlignVertical": "center",
+                      "height": "100%"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "Frame",
+              "backgroundColor": "#243448",
+              "borderRadius": "12dp",
+              "item": {
+                "type": "Container",
+                "padding": "12dp",
+                "items": [
+                  {
+                    "type": "Text",
+                    "text": "${state && state.title ? state.title : 'Hausmusik'}",
+                    "fontSize": 21,
+                    "color": "#FFFFFF",
+                    "maxLines": 2,
+                    "fontWeight": "bold"
+                  },
+                  {
+                    "type": "Text",
+                    "text": "${state && state.artist ? state.artist : ''}",
+                    "fontSize": 15,
+                    "color": "#B8C6D8",
+                    "maxLines": 1
+                  },
+                  {
+                    "type": "Text",
+                    "text": "${state && state.status ? state.status : 'Echo in Symcon freigeben'}",
+                    "fontSize": 14,
+                    "color": "#287D78",
+                    "maxLines": 1
+                  }
+                ]
+              },
+              "spacing": "${viewport.height < 330 ? 3 : 7}"
+            },
+            {
+              "type": "Container",
+              "direction": "row",
+              "justifyContent": "spaceBetween",
+              "items": [
+                {
+                  "type": "TouchWrapper",
+                  "width": "48dp",
+                  "height": "${viewport.height < 330 ? 34 : 40}",
+                  "disabled": "${!(state && state.enabled && state.actions && state.musicEnabled && state.hasTrack)}",
+                  "accessibilityLabel": "«",
+                  "onPress": {
+                    "type": "SendEvent",
+                    "arguments": [
+                      "iahWidgetV1",
+                      "music",
+                      "previous"
+                    ],
+                    "flags": {
+                      "interactionMode": "STANDARD"
+                    }
+                  },
+                  "item": {
+                    "type": "Frame",
+                    "height": "100%",
+                    "width": "100%",
+                    "backgroundColor": "${(state && state.enabled && state.actions && state.musicEnabled && state.hasTrack) ? '#243448' : '#394756'}",
+                    "borderRadius": "9dp",
+                    "item": {
+                      "type": "Text",
+                      "text": "«",
+                      "fontSize": 16,
+                      "color": "#FFFFFF",
+                      "maxLines": 1,
+                      "textAlign": "center",
+                      "textAlignVertical": "center",
+                      "height": "100%"
+                    }
+                  }
+                },
+                {
+                  "type": "TouchWrapper",
+                  "width": "64dp",
+                  "height": "${viewport.height < 330 ? 34 : 40}",
+                  "disabled": "${!(state && state.enabled && state.actions && state.musicEnabled && state.playing)}",
+                  "accessibilityLabel": "Pause",
+                  "onPress": {
+                    "type": "SendEvent",
+                    "arguments": [
+                      "iahWidgetV1",
+                      "music",
+                      "pause"
+                    ],
+                    "flags": {
+                      "interactionMode": "STANDARD"
+                    }
+                  },
+                  "item": {
+                    "type": "Frame",
+                    "height": "100%",
+                    "width": "100%",
+                    "backgroundColor": "${(state && state.enabled && state.actions && state.musicEnabled && state.playing) ? '#287D78' : '#394756'}",
+                    "borderRadius": "9dp",
+                    "item": {
+                      "type": "Text",
+                      "text": "Pause",
+                      "fontSize": 16,
+                      "color": "#FFFFFF",
+                      "maxLines": 1,
+                      "textAlign": "center",
+                      "textAlignVertical": "center",
+                      "height": "100%"
+                    }
+                  }
+                },
+                {
+                  "type": "TouchWrapper",
+                  "width": "58dp",
+                  "height": "${viewport.height < 330 ? 34 : 40}",
+                  "disabled": "${!(state && state.enabled && state.actions && state.musicEnabled && state.hasTrack && !state.playing)}",
+                  "accessibilityLabel": "Play",
+                  "onPress": {
+                    "type": "SendEvent",
+                    "arguments": [
+                      "iahWidgetV1",
+                      "music",
+                      "resume"
+                    ],
+                    "flags": {
+                      "interactionMode": "STANDARD"
+                    }
+                  },
+                  "item": {
+                    "type": "Frame",
+                    "height": "100%",
+                    "width": "100%",
+                    "backgroundColor": "${(state && state.enabled && state.actions && state.musicEnabled && state.hasTrack && !state.playing) ? '#287D78' : '#394756'}",
+                    "borderRadius": "9dp",
+                    "item": {
+                      "type": "Text",
+                      "text": "Play",
+                      "fontSize": 16,
+                      "color": "#FFFFFF",
+                      "maxLines": 1,
+                      "textAlign": "center",
+                      "textAlignVertical": "center",
+                      "height": "100%"
+                    }
+                  }
+                },
+                {
+                  "type": "TouchWrapper",
+                  "width": "48dp",
+                  "height": "${viewport.height < 330 ? 34 : 40}",
+                  "disabled": "${!(state && state.enabled && state.actions && state.musicEnabled && state.hasTrack)}",
+                  "accessibilityLabel": "»",
+                  "onPress": {
+                    "type": "SendEvent",
+                    "arguments": [
+                      "iahWidgetV1",
+                      "music",
+                      "next"
+                    ],
+                    "flags": {
+                      "interactionMode": "STANDARD"
+                    }
+                  },
+                  "item": {
+                    "type": "Frame",
+                    "height": "100%",
+                    "width": "100%",
+                    "backgroundColor": "${(state && state.enabled && state.actions && state.musicEnabled && state.hasTrack) ? '#243448' : '#394756'}",
+                    "borderRadius": "9dp",
+                    "item": {
+                      "type": "Text",
+                      "text": "»",
+                      "fontSize": 16,
+                      "color": "#FFFFFF",
+                      "maxLines": 1,
+                      "textAlign": "center",
+                      "textAlignVertical": "center",
+                      "height": "100%"
+                    }
+                  }
+                }
+              ],
+              "spacing": "${viewport.height < 330 ? 3 : 7}"
+            },
+            {
+              "type": "TouchWrapper",
+              "width": "100%",
+              "height": "${viewport.height < 330 ? 34 : 40}",
+              "disabled": "${!(state && state.enabled && state.actions && state.musicEnabled)}",
+              "accessibilityLabel": "Bibliothek öffnen",
+              "onPress": {
+                "type": "SendEvent",
+                "arguments": [
+                  "iahWidgetV1",
+                  "music",
+                  "open"
+                ],
+                "flags": {
+                  "interactionMode": "STANDARD"
+                }
+              },
+              "item": {
+                "type": "Frame",
+                "height": "100%",
+                "width": "100%",
+                "backgroundColor": "${(state && state.enabled && state.actions && state.musicEnabled) ? '#243448' : '#394756'}",
+                "borderRadius": "9dp",
+                "item": {
+                  "type": "Text",
+                  "text": "Bibliothek öffnen",
+                  "fontSize": 16,
+                  "color": "#FFFFFF",
+                  "maxLines": 1,
+                  "textAlign": "center",
+                  "textAlignVertical": "center",
+                  "height": "100%"
+                }
+              },
+              "spacing": "${viewport.height < 330 ? 3 : 7}"
+            },
+            {
+              "type": "Text",
+              "text": "${state && state.updated ? 'Stand '+state.updated : 'Echo in Symcon freigeben'}",
+              "fontSize": 12,
+              "color": "#B8C6D8",
+              "maxLines": 1,
+              "spacing": "${viewport.height < 330 ? 3 : 7}"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

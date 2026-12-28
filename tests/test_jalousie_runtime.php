@@ -1,0 +1,139 @@
+<?php
+declare(strict_types=1);
+// Minimal Symcon API mock. No actual devices and no network.
+class IPSModule
+{
+    public int $InstanceID=800;
+    public array $props=[],$attrs=[],$values=[],$buffers=[],$timers=[];
+    public function Create(){}
+    public function ApplyChanges(){}
+    public function RegisterPropertyBoolean($n,$v){$this->props[$n]=$v;}
+    public function RegisterPropertyInteger($n,$v){$this->props[$n]=$v;}
+    public function RegisterPropertyFloat($n,$v){$this->props[$n]=$v;}
+    public function RegisterPropertyString($n,$v){$this->props[$n]=$v;}
+    public function RegisterAttributeString($n,$v){$this->attrs[$n]=$v;}
+    public function ReadPropertyBoolean($n){return $this->props[$n];}
+    public function ReadPropertyInteger($n){return $this->props[$n];}
+    public function ReadPropertyFloat($n){return $this->props[$n];}
+    public function ReadPropertyString($n){return $this->props[$n];}
+    public function WriteAttributeString($n,$v){$this->attrs[$n]=$v;}
+    public function ReadAttributeString($n){return $this->attrs[$n];}
+    public function RegisterVariableString($n,...$rest){$this->values[$n]='';}
+    public function RegisterVariableInteger($n,...$rest){$this->values[$n]=0;}
+    public function EnableAction($n){}
+    public function RegisterTimer($n,$v,$script){$this->timers[$n]=$v;}
+    public function SetTimerInterval($n,$v){$this->timers[$n]=$v;}
+    public function SetValue($n,$v){$this->values[$n]=$v;}
+    public function GetValue($n){return $this->values[$n];}
+    public function SetBuffer($n,$v){$this->buffers[$n]=$v;}
+    public function GetBuffer($n){return $this->buffers[$n]??'';}
+}
+require_once __DIR__.'/../IPSJalousieSteuerung/module.php';
+
+$now=time();$boot=123;$calls=[];$module=new IPSJalousieSteuerung();
+$catalog= <<<'SRC'
+<?php
+return ['raum'=>['display'=>'Test','domains'=>['jalousie'=>['fenster'=>['title'=>'Fenster','wert'=>101,'ai'=>['variables'=>['action'=>101,'position'=>203]]]]]]];
+SRC;
+$script= <<<'SRC'
+<?php
+$Position_schreiben=201;
+$Position_lesen=203;
+$SchrittStop=202;
+$Lamelle_schreiben=204;
+if($_IPS['VALUE']==999){RequestAction($SchrittStop,true);return;}
+elseif($_IPS['VALUE']==0){RequestAction($Position_schreiben,0);return;}
+elseif($_IPS['VALUE']==888){RequestAction($Position_schreiben,100);RequestAction($Lamelle_schreiben,45);return;}
+elseif($_IPS['VALUE']==100){RequestAction($Position_schreiben,100);return;}
+SRC;
+$shade= <<<'SRC'
+<?php
+if($_IPS['VALUE']==1){RequestAction(101,888);return;}
+if($_IPS['VALUE']==2){RequestAction(101,100);return;}
+SRC;
+$vals=[101=>0,102=>0,201=>0,202=>false,203=>0,204=>0,701=>3.0,702=>4.0,703=>false,704=>true,705=>true,706=>false];
+$updated=array_fill_keys(array_keys($vals),$now-1);
+function IPS_VariableProfileExists($n){return true;}
+function IPS_GetKernelStartTime(){return $GLOBALS['boot'];}
+function IPS_GetInstanceListByModuleID($id){return $id===IAHJalousieCore::MODULE?[800]:($id===IAHHouseMode::MODULE?($GLOBALS['centralInstances']??[]):[]);}
+function IPS_ScriptExists($id){return in_array($id,[500,501,502],true);}
+function IPS_GetScriptContent($id){return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],502=>$GLOBALS['shade']};}
+function IPS_VariableExists($id){return array_key_exists($id,$GLOBALS['vals']);}
+function IPS_GetVariableList(){return array_keys($GLOBALS['vals']);}
+function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>$id+1000,'VariableCustomAction'=>match($id){101=>501,102=>502,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
+function IPS_GetParent($id){return $id<1000?$id+1000:0;}
+function IPS_InstanceExists($id){return $id>=1000;}
+function IPS_GetInstance($id){return ['ModuleInfo'=>['ModuleID'=>$id===1202?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
+function IPS_GetConfiguration($id){if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
+function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
+function GetValue($id){return $GLOBALS['vals'][$id];}
+function IPS_GetObjectIDByIdent($ident,$id){return $id===900&&$ident==='Report'?910:false;}
+function IPS_SetProperty($id,$key,$value){$GLOBALS['module']->props[$key]=$value;}
+function IPS_GetProperty($id,$key){return $GLOBALS['module']->props[$key];}
+function IPS_ApplyChanges($id){$GLOBALS['module']->ApplyChanges();}
+function IPS_SemaphoreEnter($name,$time){return true;}
+function IPS_SemaphoreLeave($name){}
+function RequestAction($id,$value){$GLOBALS['calls'][]=[$id,$value];return true;}
+$count=0;
+function runtimeCheck($ok,$label){global $count;++$count;if(!$ok)throw new RuntimeException('FAIL: '.$label);}
+$module->Create();
+runtimeCheck(!$module->props['ControlEnabled']&&!$module->props['Active'],'default inactive');
+$module->props['CatalogScriptID']=500;
+$module->props['Active']=true;
+$module->props['DayStatusID']=705;$module->props['NightStatusID']=706;
+$module->ApplyChanges();
+runtimeCheck($calls===[],'active observation never writes');
+$report=json_decode($module->GetReport(),true);
+runtimeCheck($report['houseMode']==='day'&&$report['deviceActions']===0&&count($report['items'])===1,'passive report and central mode');
+$module->ImportLegacy();
+$rows=json_decode($module->props['Mappings'],true);
+runtimeCheck(count($rows)===1&&$rows[0]['floor']==='EG'&&$rows[0]['shadeTilt']===45,'import source and floor');
+runtimeCheck($rows[0]['legacyShadePolicy']==='shade'&&$module->props['LegacyShadeVariableID']===102,'legacy subset');
+runtimeCheck(!$module->props['ControlEnabled']&&$calls===[],'import disarms');
+try{$module->RequestAction('SceneEG',2);runtimeCheck(false,'denied action must throw');}catch(RuntimeException $e){runtimeCheck($calls===[],'denied action no write');}
+$rows[0]['reviewed']=$rows[0]['legacyRetired']=$rows[0]['safetyVerified']=true;
+$rows[0]['doorPolicy']='contact';$rows[0]['door']=703;$rows[0]['doorClosed']=false;
+$rows[0]['lockPolicy']='feedback';$rows[0]['lock']=704;$rows[0]['lockClear']=true;
+$module->props['Mappings']=json_encode($rows);
+$module->props['WindID']=701;$module->props['GustID']=702;$module->props['WindMax']=15.0;$module->props['GustMax']=20.0;
+$module->props['OwnershipConfirmed']=true;$module->props['ControlEnabled']=true;
+$module->ApplyChanges();
+$module->ReviewMappings();
+$plan=json_decode($module->PlanScene('EG','close'),true);
+runtimeCheck($plan['plan'][0]['blockers']===[],'valid reviewed manual preflight');
+$module->RequestAction('SceneEG',2);
+runtimeCheck($calls===[],'manual request deferred');
+$vals[703]=true;$module->Dispatch();
+runtimeCheck($calls===[],'door change after queue cancels');
+$vals[703]=false;$module->RequestAction('SceneEG',2);
+$module->Dispatch();
+runtimeCheck($calls===[[201,100]],'one direct position command only');
+$module->Dispatch();runtimeCheck(count($calls)===1,'not retried while waiting feedback');
+$module->RequestAction('SceneEG',1);$boot++;
+$module->Dispatch();runtimeCheck(count($calls)===1,'no stale queue replay after kernel restart');
+$module->props['ControlEnabled']=false;$module->ApplyChanges();$module->Tick();
+runtimeCheck(count($calls)===1&&json_decode($module->GetReport(),true)['mode']==='analysis_only','new analysis stays passive');
+$vals[706]=true;$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','conflicting external mode');
+// Simulate actual Build 47 central instance, with intentionally contradictory old pair.
+$vals[706]=false; // legacy is day
+$centralInstances=[900];$centralCfg=['Active'=>true,'NightVariableID'=>708,'DayVariableID'=>707];
+$vals[707]=false;$vals[708]=true;$updated[707]=$updated[708]=time();
+$vals[910]=json_encode(['mode'=>'night','known'=>true,'ids'=>[708,707],'at'=>time()]);
+$module->Tick();$centralReport=json_decode($module->GetReport(),true);
+runtimeCheck($centralReport['houseMode']==='night'&&$centralReport['houseModeInputs']['source']==='central_knx'&&$centralReport['houseModeInputs']['instance']===900,'central night overrides old day');
+$vals[910]=json_encode(['mode'=>'day','known'=>true,'ids'=>[708,707],'at'=>time()]);
+$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','central report conflict never falls back to legacy');
+$vals[910]=json_encode(['mode'=>'night','known'=>true,'ids'=>[708,707],'at'=>time()-31]);
+$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','stale central report blocks mode');
+$centralCfg['Active']=false;$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','disabled central instance blocks legacy fallback');
+$centralCfg['Active']=true;$centralInstances=[900,901];$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='unknown','two central instances unknown');
+$centralInstances=[];$module->Tick();
+runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='day','explicit readonly legacy pair only without central module');
+runtimeCheck(count($calls)===1,'all central mode observation is free of writes');
+runtimeCheck(is_array(json_decode($module->GetConfigurationForm(),true)),'form JSON');
+echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";

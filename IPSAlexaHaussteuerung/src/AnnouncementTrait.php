@@ -151,7 +151,7 @@ trait IAHAnnouncementTrait
                 if ($active) $subscriptions[(int)$r['variableId']] = true;
             }
             foreach ($this->announcementRead('AnnouncementSubscriptions') as $id) {
-                if (!isset($subscriptions[(int)$id])) $this->UnregisterMessage((int)$id, VM_UPDATE);
+                if (!isset($subscriptions[(int)$id]) && (!method_exists($this,'widgetRead') || !in_array((int)$id,$this->widgetRead('WidgetSubscriptions'),true))) $this->UnregisterMessage((int)$id, VM_UPDATE);
             }
             foreach (array_keys($subscriptions) as $id) $this->RegisterMessage($id, VM_UPDATE);
             $state = array_intersect_key($state, $rules);

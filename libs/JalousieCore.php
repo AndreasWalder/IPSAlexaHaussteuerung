@@ -1,0 +1,306 @@
+<?php
+declare(strict_types=1);
+
+/** Pure, non-executing migration and planning for the existing KNX installation. */
+final class IAHJalousieCore
+{
+    public const MODULE = '{441A16EE-8215-43C5-B11A-6BAE0FCB1635}';
+    public const DPT5 = '{EBD0EE8D-DFA5-449F-BBE4-49CFC5F0EEB4}';
+    public const DPT1 = '{F3058AB2-AFDC-4479-A053-5F4599DF6F5B}';
+    public const GROUPS = ['OG'=>'Obergeschoss','EG'=>'Erdgeschoss','KG'=>'Keller','ALL'=>'Ganzes Haus','LEGACY_SHADE'=>'Bisherige Beschattung'];
+    public const SCENES = ['open'=>'Auf','close'=>'Zu','shade'=>'Beschatten','stop'=>'Stop'];
+    private const ROLES = ['positionFeedback','positionSet','tiltFeedback','tiltSet','stop','lock','door'];
+
+    public static function id(mixed $v): int
+    {
+        return (is_int($v)||(is_string($v)&&ctype_digit($v))) && (int)$v>0 ? (int)$v : 0;
+    }
+
+    /** The real catalog contains a flat jalousie domain; tolerate a named nested group too. */
+    public static function catalogRows(array $catalog): array
+    {
+        $base=isset($catalog['rooms'])?['rooms']:[];
+        $out=[];
+        foreach((array)($catalog['rooms']??$catalog) as $room=>$r){
+            if(!is_array($r)||!empty($r['aiTestRoom'])||in_array($room,['global','laptop'],true))continue;
+            $domain=$r['domains']['jalousie']??[];
+            if(!is_array($domain))continue;
+            foreach($domain as $group=>$entry){
+                if(!is_array($entry))continue;
+                $direct=isset($entry['ai'])||isset($entry['wert'])||isset($entry['lesen'])||isset($entry['posRead']);
+                $devices=$direct?[$group=>$entry]:$entry;
+                foreach($devices as $key=>$v){
+                    if(!is_array($v))continue;
+                    $ai=(array)($v['ai']??[]);$vars=(array)($ai['variables']??[]);
+                    $action=self::id($vars['action']??$v['wert']??0);
+                    $pos=self::id($vars['position']??$v['lesen']??$v['posRead']??0);
+                    if(!$action&&!$pos)continue;
+                    $path=array_merge($base,[$room,'domains','jalousie'],$direct?[$key]:[$group,$key]);
+                    $ref=hash('sha256',json_encode($path,JSON_THROW_ON_ERROR));
+                    $floor=strtoupper(trim((string)($v['floor']??$r['floor']??'')));
+                    $floor=match($floor){'OBERGESCHOSS'=>'OG','ERDGESCHOSS'=>'EG','KELLER','UG','UNTERGESCHOSS'=>'KG',default=>$floor};
+                    $out[$ref]=['ref'=>$ref,'room'=>(string)$room,'roomLabel'=>(string)($r['display']??$r['label']??$room),
+                        'floor'=>$floor,'title'=>(string)($v['title']??$v['name']??$v['label']??$key),
+                        'legacyAction'=>$action,'catalogPosition'=>$pos,'catalogTilt'=>self::id($vars['tilt']??0),
+                        'catalogStatus'=>self::id($vars['status']??0)];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** Strip comments, never include the script. Strings are kept so the literal VALUE branch can be recognized. */
+    private static function clean(string $source): string
+    {
+        if(strlen($source)>128*1024)return '';
+        $out='';
+        foreach(token_get_all($source) as $t){
+            if(is_array($t)&&in_array($t[0],[T_COMMENT,T_DOC_COMMENT],true)){$out.="\n";continue;}
+            if(is_array($t)&&in_array($t[0],[T_OPEN_TAG,T_CLOSE_TAG],true))continue;
+            $out.=is_array($t)?$t[1]:$t;
+        }
+        return $out;
+    }
+
+    /** Read literal initial variable assignments only; later assignments of actual values cannot overwrite a mapping. */
+    public static function legacyRoles(string $source): array
+    {
+        $s=self::clean($source);$tokens=token_get_all('<?php '.$s);$names=['Position_lesen'=>'positionFeedback','Position_schreiben'=>'positionSet','Lamelle_schreiben'=>'tiltSet','SchrittStop'=>'stop'];
+        $assign=[];
+        $plain=[];
+        foreach($tokens as $t)if(!is_array($t)||!in_array($t[0],[T_OPEN_TAG,T_WHITESPACE,T_COMMENT,T_DOC_COMMENT],true))$plain[]=$t;
+        for($i=0,$n=count($plain)-3;$i<$n;$i++){
+            $t=$plain[$i];
+            if(is_array($t)&&in_array($t[0],[T_IF,T_SWITCH,T_FUNCTION,T_FOREACH,T_FOR,T_WHILE],true))break;
+            if(!is_array($t)||$t[0]!==T_VARIABLE)continue;
+            $role=$names[substr($t[1],1)]??null;
+            $value=$plain[$i+2];
+            if($role&&$plain[$i+1]==='='&&is_array($value)&&$value[0]===T_LNUMBER&&ctype_digit($value[1])&&$plain[$i+3]===';')
+                $assign[$role]??=(int)$value[1];
+        }
+        $shade=self::branch($s,888);$close=self::branch($s,100);$open=self::branch($s,0);
+        return $assign+['shadePosition'=>self::literalTarget($shade,'Position_schreiben'),
+            'shadeTilt'=>self::literalTarget($shade,'Lamelle_schreiben'),
+            'closedPosition'=>self::literalTarget($close,'Position_schreiben'),
+            'closedTilt'=>self::literalTarget($close,'Lamelle_schreiben'),
+            'openPosition'=>self::literalTarget($open,'Position_schreiben')];
+    }
+
+    private static function branch(string $s,int $value): string
+    {
+        $pattern='/\b(?:if|elseif)\s*\(\s*\$_IPS\s*\[\s*[\'"]VALUE[\'"]\s*\]\s*==\s*'.preg_quote((string)$value,'/').'\s*\)\s*\{(.*?)(?=\}\s*(?:else\s*if|elseif|if)\b|\z)/s';
+        return preg_match($pattern,$s,$m)?$m[1]:'';
+    }
+
+    private static function literalTarget(string $branch,string $symbol): ?int
+    {
+        if(!preg_match('/\bRequestAction\s*\(\s*\$'.preg_quote($symbol,'/').'\s*,\s*(\d{1,3})\s*\)\s*;/',$branch,$m))return null;
+        return (int)$m[1]<=100?(int)$m[1]:null;
+    }
+
+    /** Exact legacy sun scene: explicit 888 and 0 calls only. No fallback to all devices. */
+    public static function legacyShade(string $source): array
+    {
+        $branch=self::branch(self::clean($source),1);$result=[];
+        preg_match_all('/\bRequestAction\s*\(\s*(\d+)\s*,\s*(888|0)\s*\)\s*;/',$branch,$matches,PREG_SET_ORDER);
+        foreach($matches as $m)$result[(int)$m[1]]=$m[2]==='888'?'shade':'open';
+        return $result;
+    }
+
+    public static function defaults(array $row,array $roles,array $members,int $script): array
+    {
+        $shade=$roles['shadePosition']??null;
+        $mode=$members[$row['legacyAction']]??'none';
+        return $row+[
+            'legacyScript'=>$script,'positionFeedback'=>$roles['positionFeedback']??0,'positionSet'=>$roles['positionSet']??0,
+            'tiltFeedback'=>0,'tiltSet'=>$roles['tiltSet']??0,'stop'=>$roles['stop']??0,'lock'=>0,'door'=>0,
+            'lockPolicy'=>'unknown','lockClear'=>false,'doorPolicy'=>'unknown','doorClosed'=>false,
+            'openPosition'=>$roles['openPosition']??-1,'closedPosition'=>$roles['closedPosition']??-1,
+            'closedTilt'=>$roles['closedTilt']??-1,'shadePosition'=>$shade??-1,'shadeTilt'=>$roles['shadeTilt']??-1,
+            'shadePolicy'=>$shade!==null?'shade':'none','legacyShadePolicy'=>$mode,
+            'reviewed'=>false,'legacyRetired'=>false,'safetyVerified'=>false,'exterior'=>true,
+            'auto'=>false,'azimuth'=>-1,'temperature'=>0,'manualPause'=>60
+        ];
+    }
+
+    /** Merge only newly discovered devices; no overwrite of administrator mappings, including approvals. */
+    public static function merge(array $old,array $discovered): array
+    {
+        $out=[];foreach($old as $row)if(is_array($row)&&is_string($row['ref']??null)&&$row['ref']!=='')$out[$row['ref']]=$row;
+        foreach($discovered as $ref=>$row)if(!isset($out[$ref]))$out[$ref]=$row;
+        return array_values($out);
+    }
+
+    public static function mode(mixed $day,mixed $night): string
+    {
+        if(!is_bool($day)||!is_bool($night)||$day===$night)return 'unknown';
+        return $day?'day':'night';
+    }
+
+    public static function percent(mixed $v): ?int
+    {
+        if(!is_int($v)&&!is_float($v))return null;
+        return is_finite((float)$v)&&$v>=0&&$v<=100?(int)round($v):null;
+    }
+
+    /** IDs/metadata captured in an explicit read-only verification step. */
+    public static function seal(array $m,callable $metadata): string
+    {
+        $keys=['ref','room','floor','legacyAction','positionFeedback','positionSet','tiltFeedback','tiltSet','stop','lock','door',
+            'lockPolicy','lockClear','doorPolicy','doorClosed','openPosition','closedPosition','closedTilt',
+            'shadePosition','shadeTilt','shadePolicy','legacyShadePolicy','exterior','auto','azimuth','temperature','reviewed','legacyRetired','safetyVerified'];
+        $data=[];foreach($keys as $k)$data[$k]=$m[$k]??null;
+        foreach(self::ROLES as $role){$id=self::id($m[$role]??0);$data[$role.'_meta']=$id?$metadata($id):null;}
+        return hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
+    }
+
+    private static function direct(array $m,string $module,bool $write): bool
+    {
+        return ($m['module']??'')===$module&&($m['parent']??0)>0&&($m['ga']??'')!==''&&
+            (!$write?($m['receive']??false)===true:($m['write']??false)===true&&($m['action']??0)===$m['parent']&&($m['customAction']??0)===0);
+    }
+
+    public static function mappingIssues(array $m,callable $metadata): array
+    {
+        $out=[];
+        $p=$metadata(self::id($m['positionFeedback']??0));$w=$metadata(self::id($m['positionSet']??0));
+        if(!self::direct($p,self::DPT5,false)||($p['type']??-1)!==1||($p['dimension']??0)!==1)$out[]='position_feedback_unverified';
+        if(!self::direct($w,self::DPT5,true)||($w['type']??-1)!==1||($w['dimension']??0)!==1)$out[]='position_command_unverified';
+        if(($m['positionFeedback']??0)===($m['positionSet']??0)||(($p['ga']??'')!==''&&($p['ga']??'')===($w['ga']??'')))$out[]='feedback_command_same';
+        $s=$metadata(self::id($m['stop']??0));
+        if(!self::direct($s,self::DPT1,true)||($s['type']??-1)!==0||!in_array($s['dimension']??0,[7,9],true))$out[]='stop_unverified';
+        $tilt=self::id($m['tiltSet']??0);
+        if($tilt){
+            $t=$metadata($tilt);
+            if(!self::direct($t,self::DPT5,true)||($t['type']??-1)!==1||($t['dimension']??0)!==1||$tilt===($m['positionSet']??0)||($t['ga']??'')===($w['ga']??'')||($t['ga']??'')===($p['ga']??''))$out[]='tilt_command_unverified';
+        }
+        $tf=self::id($m['tiltFeedback']??0);
+        if($tf){
+            $t=$metadata($tf);$cmd=$metadata($tilt);
+            if(!self::direct($t,self::DPT5,false)||($t['type']??-1)!==1||($t['dimension']??0)!==1||$tf===$tilt||($t['ga']??'')===($cmd['ga']??''))$out[]='tilt_feedback_unverified';
+        }
+        return $out;
+    }
+
+    public static function report(array $rows,callable $metadata,callable $read): array
+    {
+        $items=[];$findings=[];$variables=[];
+        foreach($rows as $m){
+            $ref=(string)($m['ref']??'');$room=(string)($m['room']??'');$title=(string)($m['title']??'Jalousie');
+            $ids=[];foreach(array_merge(self::ROLES,['legacyAction','catalogPosition','catalogTilt','catalogStatus','temperature']) as $role){
+                $id=self::id($m[$role]??0);if($id){$ids[$role]=$id;$variables[$id]=$id;}
+            }
+            $states=[];foreach($ids as $role=>$id)$states[$role]=$read($id);
+            $issues=self::mappingIssues($m,$metadata);
+            $pos=self::percent($states['positionFeedback']['value']??null);
+            $other=self::percent($states['catalogPosition']['value']??null);
+            if(($ids['positionFeedback']??0)!==($ids['catalogPosition']??0)&&!empty($ids['catalogPosition']))$issues[]='catalog_position_reference_differs';
+            if($pos!==null&&$other!==null&&abs($pos-$other)>2)$issues[]='position_value_mismatch';
+            if($pos===null)$issues[]='position_unknown';
+            if(!empty($ids['tiltSet'])&&empty($ids['tiltFeedback']))$issues[]='tilt_feedback_missing';
+            foreach(array_unique($issues) as $code)$findings[]=['kind'=>'review','code'=>'jalousie_'.$code,'ref'=>$ref,'room'=>$room,'title'=>$title,
+                'id'=>$ids['positionFeedback']??$ids['legacyAction']??0,'note'=>self::issueLabel($code)];
+            $items[]=['ref'=>$ref,'room'=>$room,'roomLabel'=>$m['roomLabel']??$room,'floor'=>$m['floor']??'','title'=>$title,'ids'=>$ids,'states'=>$states,
+                'position'=>$pos,'catalogPosition'=>$other,'tilt'=>self::percent($states['tiltFeedback']['value']??null),
+                'positionGA'=>$metadata($ids['positionFeedback']??0)['ga']??null,'commandGA'=>$metadata($ids['positionSet']??0)['ga']??null,
+                'issues'=>array_values(array_unique($issues)),'legacyShadePolicy'=>$m['legacyShadePolicy']??'none',
+                'reviewed'=>!empty($m['reviewed']),'legacyRetired'=>!empty($m['legacyRetired'])];
+        }
+        return ['items'=>$items,'findings'=>$findings,'variables'=>array_values($variables),'counts'=>['devices'=>count($items),'review'=>count($findings)]];
+    }
+
+    public static function issueLabel(string $code): string
+    {
+        return match($code){
+            'position_feedback_unverified'=>'Positionsrückmeldung nicht eindeutig als separate KNX-DPT5-Quelle geprüft.',
+            'position_command_unverified'=>'Positionsbefehl nicht als direkter KNX-DPT5-Befehl geprüft.',
+            'feedback_command_same'=>'Soll- und Istwert verwenden dieselbe Variable oder primäre Gruppenadresse.',
+            'stop_unverified'=>'Schritt/Stop-Zuordnung muss geprüft werden.',
+            'tilt_command_unverified'=>'Lamellenbefehl nicht eindeutig separat geprüft.',
+            'tilt_feedback_unverified'=>'Lamellenrückmeldung nicht eindeutig separat geprüft.',
+            'catalog_position_reference_differs'=>'RoomsCatalog nutzt eine andere Positionsvariable als das alte Aktionsskript.',
+            'position_value_mismatch'=>'Gespeicherte Positionswerte weichen ab. Keine automatische Invertierung.',
+            'position_unknown'=>'Keine verfügbare Positionsrückmeldung.',
+            'tilt_feedback_missing'=>'Keine separate Lamellenrückmeldung; Sollwert ist kein bestätigter Istwert.',
+            'catalog_mapping_changed'=>'RoomsCatalog-Zuordnung geändert oder entfernt.',
+            'shared_actuator_binding'=>'Aktorkanal oder Gruppenadresse mehrfach gebunden; keine Gruppenfahrt freigeben.',
+            'mapping_not_confirmed_or_changed'=>'Zuordnung noch nicht bestätigt oder seit Bestätigung verändert.',
+            'other_controller_active'=>'Eine weitere aktive Jalousie-Instanz ist vorhanden.',
+            default=>$code
+        };
+    }
+
+    public static function selected(array $m,string $group): bool
+    {
+        return match(true){
+            $group==='ALL'=>true,
+            $group==='LEGACY_SHADE'=>in_array($m['legacyShadePolicy']??'none',['open','shade'],true),
+            str_starts_with($group,'ROOM:')=>($m['room']??'')===substr($group,5),
+            str_starts_with($group,'DEVICE:')=>($m['ref']??'')===substr($group,7),
+            default=>isset(self::GROUPS[$group])&&($m['floor']??'')===$group
+        };
+    }
+
+    /** Returns target only; cannot issue anything. Legacy subset is never widened. */
+    public static function target(array $m,string $group,string $scene): ?array
+    {
+        if(!isset(self::SCENES[$scene])||!self::selected($m,$group))return null;
+        if($group==='LEGACY_SHADE'&&!in_array($scene,['shade','close','stop'],true))return null;
+        if($scene==='stop')return ['stop'=>true];
+        $policy=$group==='LEGACY_SHADE'?($m['legacyShadePolicy']??'none'):($m['shadePolicy']??'none');
+        if($scene==='shade'){
+            if($policy==='none')return null;
+            if($policy==='open')$scene='open';
+        }
+        $position=self::percent($m[match($scene){'open'=>'openPosition','close'=>'closedPosition',default=>'shadePosition'}]??null);
+        $tilt=$scene==='open'?null:self::percent($m[$scene==='close'?'closedTilt':'shadeTilt']??null);
+        if($position===null)return null;
+        if($scene==='shade'&&self::id($m['tiltSet']??0)&&$tilt===null)return null;
+        return ['position'=>$position,'tilt'=>$tilt];
+    }
+
+    /** Fail closed; hardware safety remains authoritative. Never manipulate lock variables. */
+    public static function safety(array $m,array $context,callable $read,int $now,bool $stop=false): array
+    {
+        if(empty($context['control'])||empty($context['ownership'])||empty($m['reviewed'])||empty($m['legacyRetired'])||empty($m['safetyVerified']))return ['activation_missing'];
+        // Schritt/Stop can also move stationary slats; apply the same external safety gates.
+        $out=[];
+        $door=$m['doorPolicy']??'unknown';$lock=$m['lockPolicy']??'unknown';
+        if($door==='contact'){
+            $state=$read(self::id($m['door']??0));
+            if(empty($state['available'])||($state['updated']??0)<=0||($state['updated']??0)>$now+60||!is_bool($state['value']??null)||$state['value']!==($m['doorClosed']??false))$out[]='door_open_or_unknown';
+        }elseif($door!=='not_door')$out[]='door_review_missing';
+        if($lock==='feedback'){
+            $state=$read(self::id($m['lock']??0));
+            if(empty($state['available'])||($state['updated']??0)<=0||($state['updated']??0)>$now+60||!is_bool($state['value']??null)||$state['value']!==($m['lockClear']??false))$out[]='lock_or_unknown';
+        }elseif($lock!=='hardware_verified')$out[]='lock_review_missing';
+        if(($m['exterior']??true)===true){
+            $max=(float)($context['windMax']??0);$gustMax=(float)($context['gustMax']??0);
+            foreach([['wind',$max],['gust',$gustMax]] as [$key,$limit]){
+                $state=$read(self::id($context[$key.'Id']??0));$v=$state['value']??null;$age=$now-(int)($state['updated']??0);
+                if($limit<=0||(!is_int($v)&&!is_float($v))||!is_finite((float)$v)||$v<0||$age<0||$age>max(5,(int)($context['weatherAge']??180))||$v>=$limit)$out[]=$key.'_unsafe_or_unknown';
+            }
+        }
+        return $out;
+    }
+
+    /** Solar proposal only; configurable day mode is provided by the external central controller. */
+    public static function solar(array $m,array $context,callable $read,int $now): string
+    {
+        if(empty($context['auto'])||empty($m['auto'])||($context['mode']??'unknown')!=='day')return 'hold';
+        $az=(float)($m['azimuth']??-1);
+        if($az<0||$az>=360||($context['solarOn']??0)<=0||($context['solarOff']??0)<0||$context['solarOff']>=$context['solarOn'])return 'hold';
+        $data=[];
+        foreach(['sunAzimuthId','sunElevationId','solarId'] as $key){
+            $v=$read(self::id($context[$key]??0));$x=$v['value']??null;$age=$now-(int)($v['updated']??0);
+            if((!is_int($x)&&!is_float($x))||!is_finite((float)$x)||$age<0||$age>max(5,(int)($context['solarAge']??600)))return 'hold';
+            $data[$key]=(float)$x;
+        }
+        $t=$read(self::id($m['temperature']??0));$temp=$t['value']??null;$age=$now-(int)($t['updated']??0);
+        if((!is_int($temp)&&!is_float($temp))||!is_finite((float)$temp)||$age<0||$age>max(5,(int)($context['solarAge']??600)))return 'hold';
+        $delta=abs(fmod($data['sunAzimuthId']-$az+540,360)-180);
+        if($delta<=(float)($context['sunAngle']??70)&&$data['sunElevationId']>=(float)($context['minElevation']??5)&&$data['solarId']>=(float)$context['solarOn']&&$temp>=(float)($context['temperatureOn']??23))return 'shade';
+        if($delta>(float)($context['sunAngle']??70)+10||$data['solarId']<=(float)$context['solarOff']||$temp<=(float)($context['temperatureOn']??23)-1)return 'release';
+        return 'hold';
+    }
+}
