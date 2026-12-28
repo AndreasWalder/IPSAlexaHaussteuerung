@@ -5,7 +5,9 @@ require __DIR__.'/test_house_question_retry_v387.php';
 
 $raw=json_decode($module->QueryAlexaHouseReadOnly('welche fenster sind offen',502,'null'),true,512,JSON_THROW_ON_ERROR);
 ck38(!empty($raw['handled']) && str_contains($raw['answer'],'offen')
-    && $raw['answerSource']==='local','live read-only module endpoint resolves the reported unscoped window question');
+    && $raw['answerSource']==='house_status' && !empty($raw['localHouseQuery']) && !empty($raw['displayRows'])
+    && !empty($raw['readQueries'][0]['result']['closureCoverage']),
+    'live read-only module endpoint resolves the window question and returns verified display facts');
 ck38(json_decode($module->QueryAlexaHouseReadOnly('welche fenster sind offen',801,'null'),true)['error']
     ==='house_query_catalog_not_available','module read path cannot include an unrelated script');
 $oldNoApi=$raw['answer'];
@@ -35,7 +37,8 @@ ck38($calls===2 && $fallback['answer']===$oldNoApi && $fallback['answerSource']=
     'a failed model retry still gives a real answer when sensor data exists');
 
 $disabled=iah_rc_voice('welche fenster sind offen',['prefer_ai'=>false,'api_key'=>'mock'],$catalog,$noNetwork);
-ck38($disabled['answerSource']==='local','AI wording can be disabled without turning off house queries');
+ck38($disabled['answerSource']==='house_status' && !empty($disabled['localHouseQuery'])
+    && !empty($disabled['displayRows']), 'AI wording can be disabled without turning off verified house queries');
 
 $action=file_get_contents(dirname(__DIR__).'/IPSAlexaHaussteuerung/resources/action_entry.php');
 ck38(str_contains($action,'$iahUseModuleQuery = $iahReadOnlyQuery')
