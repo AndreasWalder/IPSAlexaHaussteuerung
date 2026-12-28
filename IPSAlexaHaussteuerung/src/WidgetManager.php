@@ -7,7 +7,7 @@ final class IAHWidgetManager
     public const NAMESPACE = 'iah.home.widgets';
     public const PACKAGES = ['IAHJalousien'=>'blinds','IAHLicht'=>'lights','IAHHausmusik'=>'music'];
     public const FLOORS = ['OG'=>'Obergeschoss','EG'=>'Erdgeschoss','KG'=>'Keller','ALL'=>'Ganzes Haus'];
-    public const ACTIONS = ['blinds'=>['Auf','Zu'],'lights'=>['Ein','Aus']];
+    public const ACTIONS = ['blinds'=>['Auf','Zu','Beschatten'],'lights'=>['Ein','Aus']];
 
     public static function slots(): array
     {
@@ -168,7 +168,7 @@ final class IAHWidgetManager
         $rows=[];
         foreach(self::FLOORS as $floor=>$title) {
             $row=['id'=>$floor,'title'=>$title,'status'=>self::summary($ids,$kind,$floor,$read)];
-            foreach([0,1] as $i) {
+            foreach(array_keys(self::ACTIONS[$kind]??[]) as $i) {
                 $r=$allow?self::rule($rules,(string)($config['WidgetRule_'.$kind.'_'.$floor.'_'.$i]??'')):null;
                 $row['action'.$i]=$r!==null;
                 $row['hash'.$i]=$r['hash']??'';

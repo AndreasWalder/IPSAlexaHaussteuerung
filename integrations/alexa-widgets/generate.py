@@ -21,12 +21,12 @@ def blinds_doc():
     w='viewport.width'; h='viewport.height'
     narrow=w+' < 220'
     font=lambda small,medium,large: dp(narrow+' ? '+str(small)+' : ('+w+' < 320 ? '+str(medium)+' : '+str(large)+')')
-    heading=font(14,20,27); rowfont=font(10,15,20); subfont=font(8,11,14); btnfont=font(10,15,20)
+    heading=font(14,20,27); rowfont=font(10,15,18); subfont=font(8,11,14); btnfont=font(10,14,18)
     # 0.92w root content, 0.88w usable card content after inside margins.
-    def button2(label,args,enabled,background,width,height,active='false',active_color=None):
+    def button2(label,args,enabled,background,width,height,active='false',active_color=None,accessibility=None):
         active_color=active_color or background
         return {'type':'TouchWrapper','width':width,'height':height,'disabled':dp('!('+enabled+')'),
-                'accessibilityLabel':label if not label.startswith('${') else 'Schaltfläche',
+                'accessibilityLabel':accessibility or (label if not label.startswith('${') else 'Schaltfläche'),
                 'onPress':{'type':'SendEvent','arguments':args,'flags':{'interactionMode':'INLINE'}},
                 'item':{'type':'Frame','height':'100%','width':'100%','borderRadius':dp(w+' * 0.025'),
                         'borderWidth':'1dp','borderColor':dp("("+active+") ? '"+active_color+"' : '#344A5A'"),
@@ -57,16 +57,19 @@ def blinds_doc():
     for n,(floor,abbr,code) in enumerate(zip(FLOORS,['OG','EG','KG','Haus'],['OG','EG','KG','ALL'])):
         path='state.rows['+str(n)+']'
         exists='state && state.enabled && '+path
-        label=t(dp(narrow+" ? '"+abbr+"' : '"+floor+"'"),rowfont,fontWeight='bold',width='100%')
+        label=t(dp(w+" < 300 ? '"+abbr+"' : '"+floor+"'"),rowfont,fontWeight='bold',width='100%')
         # Fit compact status for the two smallest profiles; the underlying
         # snapshot is never replaced with an assumed open/closed state.
         status=t(dp(exists+" ? "+path+".status : 'Keine Daten'"),subfont,muted,
                  width='100%',maxLines=2)
-        left={'type':'Container','width':dp(w+' * 0.425'),'height':'100%','justifyContent':'center','items':[label,status]}
+        left={'type':'Container','width':dp(w+' * 0.365'),'height':'100%','justifyContent':'center','items':[label,status]}
         cells=[left]
-        for idx,(label,color) in enumerate([('↑ Auf','#18695E'),('↓ Zu','#395772')]):
-            cells.append(button2(label,['iahWidgetV1','blinds','rule',code,idx,'${'+path+'.hash'+str(idx)+'}'],
-                exists+' && state.actions && '+path+'.action'+str(idx),color,dp(w+' * 0.207'),dp(h+' * 0.101')))
+        for idx,(label,compact,color,description) in enumerate([
+                ('↑ Auf','↑','#18695E','Öffnen'),('↓ Zu','↓','#395772','Schließen'),('☀','☀','#865C23','Beschatten')]):
+            caption=dp(w+" < 300 ? '"+compact+"' : '"+label+"'") if idx<2 else label
+            cells.append(button2(caption,['iahWidgetV1','blinds','rule',code,idx,'${'+path+'.hash'+str(idx)+'}'],
+                exists+' && state.actions && '+path+'.action'+str(idx),color,dp(w+' * 0.158'),dp(h+' * 0.101'),
+                accessibility=floor+' · '+description))
         items.append(styled_card(dp(h+' * 0.139'),cells,justifyContent='spaceBetween'))
     footer=t(dp("state && state.updated ? (state.enabled ? 'Stand '+state.updated : 'Widget deaktiviert') : 'Echo in Symcon freigeben'"),
              subfont,muted,width='100%',height=dp(h+' * 0.052'),textAlign='center',textAlignVertical='center')
@@ -132,6 +135,6 @@ def main():
                 'name':title,'description':'IP-Symcon Haussteuerung – '+title,'keywords':['Haussteuerung',title],
                 'iconUri':'https://d3ozx4qyxcxwzd.cloudfront.net/default_icon.png',
                 'previews':['https://d3ozx4qyxcxwzd.cloudfront.net/default_preview.png']}}]}},
-            'manifest':{'id':package,'version':'1.1.0' if kind=='blinds' else '1.0.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
+            'manifest':{'id':package,'version':'1.2.0' if kind=='blinds' else '1.0.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
                 'presentationDefinitions':[{'url':'presentations/default.tpl'}],'appliesTo':"${viewport.mode == 'HUB'}"}})
 if __name__=='__main__':main()

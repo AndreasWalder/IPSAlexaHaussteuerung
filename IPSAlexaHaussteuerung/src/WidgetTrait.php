@@ -336,7 +336,7 @@ trait IAHWidgetTrait
                 return $reply(['music'=>is_array($result)?$result:[]]);
             }
             if(count($args)!==6||$args[2]!=='rule'||!is_string($args[3])
-                ||!in_array($args[4],[0,1],true)||!is_string($args[5]))return '{}';
+                ||!in_array($args[4],[0,1,2],true)||!is_string($args[5]))return '{}';
             $property='WidgetRule_'.$kind.'_'.$args[3].'_'.$args[4];
             if(!isset(IAHWidgetManager::slots()[$property]))return '{}';
             $ctx=$this->widgetContext();
