@@ -45,6 +45,6 @@ Auf dem 15 beginnen: Widget installierbar, ↻ erzeugt ein wartendes Echo, keine
 
 Quellen: [APL Data Store](https://developer.amazon.com/en-US/docs/alexa/alexa-presentation-language/apl-ext-data-store-extension.html), [Data Store REST](https://developer.amazon.com/en-US/docs/alexa/alexa-presentation-language/data-store-rest-api-reference.html), [Package-Referenz](https://developer.amazon.com/en-US/docs/alexa/alexa-presentation-language/apl-package-reference.html), [SendEvent](https://developer.amazon.com/en-US/docs/alexa/alexa-presentation-language/apl-send-event-command.html).
 
-## Build 50 – Jalousien Widget 1.3.0
+## Build 51 – Jalousien Widget 1.3.0
 
 Tag/Nacht erhalten sichtbare Sonnen-/Mondsymbole; die dritte Taste bleibt Beschattung, auf breiteren Viewports zusätzlich beschriftet. Paket `IAHJalousien`, bestehender Data-Store-Key und Event-/Hash-Validierung bleiben kompatibel. Die bestehende Freigabe über separate bestätigte PROD-Regeln (Auf, Zu, Beschatten und zentraler Hausmodus) wird nicht automatisch geändert. Bitte das neue `documents/document.json` und Manifest im bestehenden Widget aktualisieren und Echo Show 15 zuerst testen. Kein automatischer Amazon-Upload.

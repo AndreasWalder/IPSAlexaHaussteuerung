@@ -4,7 +4,7 @@ declare(strict_types=1);
 if(!isset($argv[1])) {
     foreach(['off','starting','offline','ready','zero','unknown_target','display','dim_disabled',
         'cached','feedback','feedback_one','feedback_wrong_action','feedback_unchanged','startup_config',
-        'unknown_online','wrong_action','invalid_startup','dispatch_failure'] as $case) {
+        'unknown_online','wrong_action','invalid_startup','dispatch_failure','args1_dim','dim70','dim100','pending','switch','switch_disabled','tab_brightness','tab_stale_slider','voice_only'] as $case) {
         passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__FILE__).' '.escapeshellarg($case),$code);
         if($code!==0) exit($code);
     }
@@ -13,7 +13,7 @@ if(!isset($argv[1])) {
 }
 $case=$argv[1];$now=time();
 $values=[11=>$case!=='off'&&$case!=='display',12=>false,22=>90,23=>true,31=>'connected',32=>$case==='offline'?'disconnected':($case==='unknown_online'?'unknown':'connected'),
-    41=>true,42=>60,81=>true,82=>$case!=='dim_disabled'];
+    41=>true,42=>60,81=>$case!=='switch_disabled',82=>$case!=='dim_disabled'];
 $objects=[11=>[101,0,'Value'],12=>[102,0,'Value'],22=>[203,1,'brightness'],23=>[203,0,'on'],
     31=>[301,3,'State'],32=>[302,3,'State'],41=>[201,0,'on'],42=>[202,1,'brightness'],
     81=>[1,0,'flag'],82=>[1,0,'flag']];
@@ -60,7 +60,7 @@ function iah_renderer_action_dispatch(int $id,string $source):Closure {
     return static function(string $op,int $id,mixed $value):bool {
         $GLOBALS['writes'][]=[$op,$id,$value];
         if($GLOBALS['case']==='dispatch_failure')return false;
-        $GLOBALS['values'][$id]=$value;return true;
+        if($GLOBALS['case']!=='pending')$GLOBALS['values'][$id]=$value;return true;
     };
 }
 $catalog=['kueche'=>['display'=>'Küche','floor'=>'EG','domains'=>['licht'=>[
@@ -69,8 +69,16 @@ $catalog=['kueche'=>['display'=>'Küche','floor'=>'EG','domains'=>['licht'=>[
     'dimmers'=>['theke_hue_dimmen'=>['title'=>'Theke dimmen','entityId'=>'dim.theke','pairedSwitch'=>'light.theke','value'=>22,'set'=>22,'state'=>11,'hueGroupInstance'=>203]]
 ]]]];
 $in=['roomsCatalog'=>$catalog,'CFG'=>['actions_vars'=>['licht_switches'=>81,'licht_dimmers'=>82]],'aplSupported'=>true,'logBasic'=>false,'logVerbose'=>false];
-if($case!=='display') {
-    $in['number']=$case==='zero'?0:40;$in['device']=$case==='unknown_target'?'dim.anrichte':'dim.theke';$in['room']='Küche';
+if(in_array($case,['switch','switch_disabled'],true)) {
+    $in['action']='aus';$in['device']='light.theke';
+} elseif(in_array($case,['tab_brightness','tab_stale_slider'],true)) {
+    $in['action']='tab';$in['args2']='Helligkeit';
+    if($case==='tab_stale_slider') $in['number']=40;
+} elseif($case==='args1_dim'){
+    $in['args1']='30';$in['args2']='dim.theke';
+} elseif($case!=='display') {
+    $in['number']=match($case){'zero'=>0,'dim70'=>70,'dim100'=>100,default=>40};$in['device']=$case==='unknown_target'?'dim.anrichte':'dim.theke';$in['room']='Küche';
+    if($case==='voice_only')$in['aplSupported']=false;
 }
 $_IPS=['payload'=>json_encode($in)];
 ob_start();include __DIR__.'/../IPSAlexaHaussteuerung/resources/renderers/RenderLicht.php';$out=ob_get_clean();
@@ -79,8 +87,22 @@ $blocked=['off'=>'supply_off','starting'=>'startup_wait','offline'=>'not_connect
     'feedback_one'=>'startup_wait','feedback_wrong_action'=>'startup_wait','feedback_unchanged'=>'startup_wait',
     'startup_config'=>'startup_wait','unknown_online'=>'not_connected','wrong_action'=>'invalid_brightness_action',
     'invalid_startup'=>'invalid_startup','unknown_target'=>'','dim_disabled'=>''];
-if(array_key_exists($case,$blocked)) {
+$ds=$r['apl']['ds']['imageListData']??null;
+if($case==='voice_only') {
+    checkRender($writes===[['RequestAction',22,40]]&&$r['apl']===null,'Voice-only request stays voice-only');
+} elseif(in_array($case,['tab_brightness','tab_stale_slider'],true)){
+    checkRender($writes===[]&&$ds['activeTab']==='Helligkeit','Read-only tab navigation');
+} elseif(in_array($case,['switch','switch_disabled'],true)){
+    checkRender($ds['activeTab']==='Schalten','Switch action stays on Schalten');
+    if($case==='switch_disabled'){
+        checkRender($writes===[]&&$ds['actionStatus']['state']==='error'&&$r['speech']!=='','Switch refusal visible');
+    }else{
+        checkRender($writes===[['RequestAction',12,0]],'Only requested switch command');
+        checkRender($ds['actionStatus']['state']==='awaiting_feedback'&&$ds['actionStatus']['reported']===true,'Separate KNX feedback from requested switch');
+    }
+} elseif(array_key_exists($case,$blocked)) {
     checkRender($writes===[]&&$r['speech']!=='',$case.': blocked dim request');
+    checkRender($ds['activeTab']==='Dimmen'&&$ds['actionStatus']['state']==='error'&&$ds['subtitle']===$r['speech'],'Refusal visible in Dimmen');
     if($blocked[$case]!=='') {
         $log=implode("\n",$GLOBALS['logs']??[]);
         checkRender(str_contains($log,'HueDim.error')&&str_contains($log,'"reason":"'.$blocked[$case].'"'),
@@ -90,13 +112,23 @@ if(array_key_exists($case,$blocked)) {
     }
 } elseif($case==='display') {
     $ds=$r['apl']['ds']['imageListData'];
-    checkRender($writes===[]&&$ds['switchItems'][1]['isOn']===false&&$ds['dimItems'][1]['value']==0,'unpowered group ignores cached brightness');
+    checkRender($writes===[]&&$ds['activeTab']==='Schalten'&&$ds['switchItems'][1]['isOn']===false&&$ds['dimItems'][1]['value']==0,'unpowered group ignores cached brightness');
 } elseif($case==='dispatch_failure') {
     checkRender($writes===[['RequestAction',22,40]]&&$r['speech']!=='','One attempted native brightness action, no retry');
     checkRender(str_contains(implode("\n",$GLOBALS['logs']??[]),'brightness_dispatch_failed'),'Dispatch failure captured');
+    checkRender($ds['activeTab']==='Dimmen'&&$ds['actionStatus']['state']==='error'&&$ds['subtitle']===$r['speech'],'Dispatch failure visible on Dimmen');
 } else {
     $ds=$r['apl']['ds']['imageListData'];
-    checkRender($writes===[['RequestAction',22,$case==='zero'?0:40]],'only one native group brightness action');
+    $expectedValue=match($case){'zero'=>0,'args1_dim'=>30,'dim70'=>70,'dim100'=>100,default=>40};
+    checkRender($writes===[['RequestAction',22,$expectedValue]],'only one native group brightness action');
+    checkRender($ds['activeTab']==='Dimmen','Dimming stays on Dimmen');
+    checkRender($ds['actionStatus']['requested']==$expectedValue,'Requested value preserved');
+    if($case==='pending'){
+        checkRender($ds['actionStatus']['state']==='awaiting_feedback'&&$ds['actionStatus']['reported']==90,'Delayed feedback is not success');
+        checkRender(str_contains($ds['subtitle'],'90 %'),'Local value visible');
+    } else {
+        checkRender($ds['actionStatus']['state']==='local_value_matches'&&$ds['actionStatus']['reported']==$expectedValue,'Local feedback matches');
+    }
     checkRender($ds['switchItems'][1]['isOn']===true,'KNX supply remains on, even with zero brightness');
     $expected=match($case){'cached'=>'cached_connected_after_startup','feedback'=>'cached_connected_with_light_activity',default=>'current_connectivity'};
     $log=implode("\n",$GLOBALS['logs']??[]);
