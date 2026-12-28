@@ -290,6 +290,7 @@
         {
           "type": "ExpansionPanel",
           "caption": "Von OpenAI gemeldete Kosten – gesamte Organisation",
+          "expanded": false,
           "items": [
             {"type": "CheckBox", "name": "OpenAICostSyncEnabled", "caption": "Offizielle Kosten alle 15 Minuten abrufen", "value": false},
             {"type": "PasswordTextBox", "name": "OpenAICostAdminKey", "caption": "Separater OpenAI-Admin-Schlüssel für Organisationskosten"},
