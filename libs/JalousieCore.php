@@ -8,7 +8,7 @@ final class IAHJalousieCore
     public const DPT5 = '{EBD0EE8D-DFA5-449F-BBE4-49CFC5F0EEB4}';
     public const DPT1 = '{F3058AB2-AFDC-4479-A053-5F4599DF6F5B}';
     public const GROUPS = ['OG'=>'Obergeschoss','EG'=>'Erdgeschoss','KG'=>'Keller','ALL'=>'Ganzes Haus','LEGACY_SHADE'=>'Bisherige Beschattung'];
-    public const SCENES = ['open'=>'Auf','close'=>'Zu','shade'=>'Beschatten','stop'=>'Stop'];
+    public const SCENES = ['open'=>'Auf','close'=>'Zu','shade'=>'Beschatten','stop'=>'Stop','middle'=>'Mitte','vent'=>'Lüften'];
     private const ROLES = ['positionFeedback','positionSet','tiltFeedback','tiltSet','stop','lock','door'];
 
     public static function id(mixed $v): int
@@ -117,6 +117,7 @@ final class IAHJalousieCore
             'lockPolicy'=>'unknown','lockClear'=>false,'doorPolicy'=>'unknown','doorClosed'=>false,
             'openPosition'=>$roles['openPosition']??-1,'closedPosition'=>$roles['closedPosition']??-1,
             'closedTilt'=>$roles['closedTilt']??-1,'shadePosition'=>$shade??-1,'shadeTilt'=>$roles['shadeTilt']??-1,
+            'middlePosition'=>-1,'ventPosition'=>-1,
             'shadePolicy'=>$shade!==null?'shade':'none','legacyShadePolicy'=>$mode,
             'reviewed'=>false,'legacyRetired'=>false,'safetyVerified'=>false,'exterior'=>true,
             'auto'=>false,'azimuth'=>-1,'temperature'=>0,'manualPause'=>60
@@ -143,6 +144,25 @@ final class IAHJalousieCore
         return is_finite((float)$v)&&$v>=0&&$v<=100?(int)round($v):null;
     }
 
+    /** -1 means the relative preset; invalid explicit input is not a fallback. */
+    public static function presetOverride(mixed $value): int
+    {
+        if(is_int($value))return $value>=-1&&$value<=100?$value:-2;
+        if(is_string($value)&&preg_match('/^(?:-1|0|[1-9][0-9]?|100)$/D',$value))return (int)$value;
+        return -2;
+    }
+
+    /** Relative opening range is already part of the confirmed mapping seal. */
+    private static function presetPosition(array $m,string $scene): ?int
+    {
+        $key=$scene==='middle'?'middlePosition':'ventPosition';
+        $override=self::presetOverride(array_key_exists($key,$m)?$m[$key]:-1);
+        $open=self::percent($m['openPosition']??null);$closed=self::percent($m['closedPosition']??null);
+        if($open===null||$closed===null||$open===$closed||$override===-2)return null;
+        if($override>=0)return $override>=min($open,$closed)&&$override<=max($open,$closed)?$override:null;
+        return (int)round($open+($closed-$open)*($scene==='middle'?0.50:0.20));
+    }
+
     /** IDs/metadata captured in an explicit read-only verification step. */
     public static function seal(array $m,callable $metadata): string
     {
@@ -150,6 +170,8 @@ final class IAHJalousieCore
             'lockPolicy','lockClear','doorPolicy','doorClosed','openPosition','closedPosition','closedTilt',
             'shadePosition','shadeTilt','shadePolicy','legacyShadePolicy','exterior','auto','azimuth','temperature','reviewed','legacyRetired','safetyVerified'];
         $data=[];foreach($keys as $k)$data[$k]=$m[$k]??null;
+        // Missing / relative defaults keep old confirmed mappings valid after update.
+        foreach(['middlePosition','ventPosition'] as $k){$override=self::presetOverride(array_key_exists($k,$m)?$m[$k]:-1);if($override!==-1)$data[$k]=$override;}
         foreach(self::ROLES as $role){$id=self::id($m[$role]??0);$data[$role.'_meta']=$id?$metadata($id):null;}
         return hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
     }
@@ -280,6 +302,10 @@ final class IAHJalousieCore
         if(!isset(self::SCENES[$scene])||!self::selected($m,$group))return null;
         if($group==='LEGACY_SHADE'&&!in_array($scene,['shade','close','stop'],true))return null;
         if($scene==='stop')return ['stop'=>true];
+        if(in_array($scene,['middle','vent'],true)){
+            $position=self::presetPosition($m,$scene);
+            return $position===null?null:['position'=>$position,'tilt'=>null];
+        }
         $policy=$group==='LEGACY_SHADE'?($m['legacyShadePolicy']??'none'):($m['shadePolicy']??'none');
         if($scene==='shade'){
             if($policy==='none')return null;

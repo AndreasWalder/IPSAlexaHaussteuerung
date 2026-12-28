@@ -54,6 +54,8 @@ SRC;
 $vals=[101=>0,102=>0,201=>0,202=>false,203=>0,204=>0,701=>3.0,702=>4.0,703=>false,704=>true,705=>true,706=>false];
 $updated=array_fill_keys(array_keys($vals),$now-1);
 function IPS_VariableProfileExists($n){return true;}
+function IPS_SetVariableProfileValues(...$args){}
+function IPS_SetVariableProfileAssociation(...$args){}
 function IPS_GetKernelStartTime(){return $GLOBALS['boot'];}
 function IPS_GetInstanceListByModuleID($id){return $id===IAHJalousieCore::MODULE?[800]:($id===IAHHouseMode::MODULE?($GLOBALS['centralInstances']??[]):[]);}
 function IPS_ScriptExists($id){return in_array($id,[500,501,502],true);}
@@ -136,4 +138,12 @@ $centralInstances=[];$module->Tick();
 runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='day','explicit readonly legacy pair only without central module');
 runtimeCheck(count($calls)===1,'all central mode observation is free of writes');
 runtimeCheck(is_array(json_decode($module->GetConfigurationForm(),true)),'form JSON');
+$module->props['ControlEnabled']=true;$module->ApplyChanges();
+$module->RequestAction('SceneEG',5);$module->Dispatch();
+runtimeCheck(end($calls)===[201,50],'middle sends only position');
+$module->RequestAction('SceneEG',6);$module->Dispatch();
+runtimeCheck(end($calls)===[201,20],'vent sends only position');
+$module->RequestAction('SceneEG',4);$module->Dispatch();
+runtimeCheck(end($calls)===[202,true],'stop replaces pending travel with verified stop telegram');
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
+

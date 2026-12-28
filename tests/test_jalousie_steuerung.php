@@ -123,4 +123,18 @@ check(IAHJalousieCore::channelAudit($cp,$getMeta)['state']==='same_variable','sa
 $cp['catalogPosition']=611;check(IAHJalousieCore::channelAudit($cp,$getMeta)['state']==='same_channel','different ID but same channel');
 $cp['catalogPosition']=601;check(IAHJalousieCore::channelAudit($cp,$getMeta)['state']==='channel_mismatch','different command channel');
 check(!empty(IAHJalousieCore::channelAudit($cp,$getMeta)['stop']['reasons']),'stop reason reported');
+$preset=array_replace($m,['openPosition'=>0,'closedPosition'=>100]);
+check(IAHJalousieCore::target($preset,'ALL','middle')===['position'=>50,'tilt'=>null],'middle uses confirmed ends');
+check(IAHJalousieCore::target($preset,'ALL','vent')===['position'=>20,'tilt'=>null],'vent uses confirmed ends');
+$inverted=array_replace($preset,['openPosition'=>100,'closedPosition'=>0]);
+check(IAHJalousieCore::target($inverted,'ALL','vent')['position']===80,'inverse direction preserved');
+check(IAHJalousieCore::target(array_replace($preset,['ventPosition'=>30]),'ALL','vent')['position']===30,'per device override');
+check(IAHJalousieCore::target(array_replace($preset,['ventPosition'=>'bad']),'ALL','vent')===null,'invalid preset not silently substituted');
+check(IAHJalousieCore::target(array_replace($preset,['ventPosition'=>null]),'ALL','vent')===null,'null preset not substituted');
+check(IAHJalousieCore::target(array_replace($preset,['openPosition'=>100]),'ALL','middle')===null,'equal endpoints denied');
+check(IAHJalousieCore::target($preset,'LEGACY_SHADE','middle')===null,'legacy subset not widened');
+check(IAHJalousieCore::target($preset,'ALL','stop')===['stop'=>true],'stop unchanged');
+$without=$preset;unset($without['middlePosition'],$without['ventPosition']);
+check(IAHJalousieCore::seal($without,$meta)===IAHJalousieCore::seal(array_replace($without,['middlePosition'=>-1,'ventPosition'=>-1]),$meta),'default preset keeps approval seal');
+check(IAHJalousieCore::seal($without,$meta)!==IAHJalousieCore::seal(array_replace($without,['ventPosition'=>30]),$meta),'override revokes old seal');
 echo "Jalousiesteuerung: $count Prüfungen erfolgreich.\n";

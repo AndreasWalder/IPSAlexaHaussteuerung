@@ -8,7 +8,7 @@ class IPSJalousieSteuerung extends IPSModule
 {
     private const PREFIX='IJS';
     private const ACTIONS=['SceneOG'=>'OG','SceneEG'=>'EG','SceneKG'=>'KG','SceneALL'=>'ALL','SceneLegacyShade'=>'LEGACY_SHADE'];
-    private const COMMANDS=[1=>'open',2=>'close',3=>'shade',4=>'stop'];
+    private const COMMANDS=[1=>'open',2=>'close',3=>'shade',4=>'stop',5=>'middle',6=>'vent'];
 
     public function Create()
     {
@@ -23,11 +23,7 @@ class IPSJalousieSteuerung extends IPSModule
         $this->RegisterVariableString('Report','Diagnose JSON','',1);
         $this->RegisterVariableString('HouseMode','Hausmodus (nur Rückmeldung)','',2);
         $this->RegisterVariableString('LastCommand','Letzter Auftrag','',3);
-        if(!IPS_VariableProfileExists('IJS.Scene')){
-            IPS_CreateVariableProfile('IJS.Scene',1);
-            IPS_SetVariableProfileValues('IJS.Scene',0,4,1);
-            foreach([0=>'Bereit',1=>'Auf',2=>'Zu',3=>'Beschatten',4=>'Stop'] as $value=>$label)IPS_SetVariableProfileAssociation('IJS.Scene',$value,$label,'',-1);
-        }
+        $this->ensureSceneProfile();
         foreach(self::ACTIONS as $ident=>$group){
             $this->RegisterVariableInteger($ident,IAHJalousieCore::GROUPS[$group],'IJS.Scene',10+array_search($ident,array_keys(self::ACTIONS),true));
             $this->EnableAction($ident);
@@ -36,9 +32,19 @@ class IPSJalousieSteuerung extends IPSModule
         $this->RegisterTimer('Dispatch',0,'IJS_Dispatch($_IPS["TARGET"]);');
     }
 
+    private function ensureSceneProfile(): void
+    {
+        if(!IPS_VariableProfileExists('IJS.Scene'))IPS_CreateVariableProfile('IJS.Scene',1);
+        IPS_SetVariableProfileValues('IJS.Scene',0,6,1);
+        // Keep the existing association values stable, append the two presets.
+        foreach([0=>'Bereit',1=>'Auf',2=>'Zu',3=>'Beschatten',4=>'Stop',5=>'Mitte',6=>'Lüften'] as $value=>$label)
+            IPS_SetVariableProfileAssociation('IJS.Scene',$value,$label,'',-1);
+    }
+
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        $this->ensureSceneProfile();
         $this->SetBuffer('Queue','[]');
         $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
         $this->SetBuffer('Results','[]');
@@ -61,6 +67,7 @@ class IPSJalousieSteuerung extends IPSModule
             if(!is_array($m)||!is_string($m['ref']??null)||!preg_match('/^[a-f0-9]{64}$/D',$m['ref']))continue;
             foreach(['legacyAction','legacyScript','positionFeedback','positionSet','tiltFeedback','tiltSet','stop','lock','door','temperature','catalogPosition','catalogTilt','catalogStatus'] as $k)$m[$k]=IAHJalousieCore::id($m[$k]??0);
             foreach(['openPosition','closedPosition','closedTilt','shadePosition','shadeTilt','azimuth'] as $k)$m[$k]=is_numeric($m[$k]??null)?(int)$m[$k]:-1;
+            foreach(['middlePosition','ventPosition'] as $k)$m[$k]=IAHJalousieCore::presetOverride(array_key_exists($k,$m)?$m[$k]:-1);
             foreach(['reviewed','legacyRetired','safetyVerified','auto','lockClear','doorClosed'] as $k)$m[$k]=($m[$k]??false)===true;
             $m['exterior']=($m['exterior']??true)!==false;
             $out[$m['ref']]=$m;
@@ -274,8 +281,10 @@ class IPSJalousieSteuerung extends IPSModule
             }
             $queue=$this->GetBuffer('QueueBoot')===(string)IPS_GetKernelStartTime()?(json_decode($this->GetBuffer('Queue'),true)?:[]):[];
             $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
-            // Replace pending commands for the same device, including a requested stop.
-            foreach($ready as $p)$queue[$p['ref']]=$p+['stage'=>'send','queued'=>time(),'group'=>$group,'scene'=>$scene];
+            // Replace pending commands for the same device. Prioritize a verified Stop
+            // ahead of other queued moves, without bypassing the KNX safety rules.
+            $new=[];foreach($ready as $p)$new[$p['ref']]=$p+['stage'=>'send','queued'=>time(),'group'=>$group,'scene'=>$scene];
+            $queue=$scene==='stop'?$new+$queue:array_replace($queue,$new);
             $this->SetBuffer('Queue',IAHLightingCatalog::json($queue));
             $this->SetTimerInterval('Dispatch',1000);
             $message=count($ready).' Aufträge vorgemerkt (noch nicht bestätigt).';
@@ -405,7 +414,7 @@ class IPSJalousieSteuerung extends IPSModule
         foreach(['ref'=>'Katalog-Schlüssel','room'=>'Raum-Schlüssel','roomLabel'=>'Raum','title'=>'Jalousie','legacyAction'=>'Alt-Aktion','legacyScript'=>'Alt-Skript','catalogPosition'=>'Katalog-Position','catalogTilt'=>'Katalog-Lamelle','catalogStatus'=>'Katalog-Status','legacyShadePolicy'=>'Alte Beschattung'] as $k=>$caption)$cols[]=$col($k,$caption);
         $cols[]=$col('floor','Etage','Select',$select([''=>'Zuordnen','EG'=>'EG','OG'=>'OG','KG'=>'Keller']));
         foreach(['positionFeedback'=>'Position Ist','positionSet'=>'Position Soll','tiltFeedback'=>'Lamelle Ist','tiltSet'=>'Lamelle Soll','stop'=>'Schritt/Stop','lock'=>'Sperrstatus','door'=>'Türkontakt','temperature'=>'Raumtemperatur'] as $k=>$caption)$cols[]=$col($k,$caption,'SelectVariable');
-        foreach(['openPosition'=>'Auf %','closedPosition'=>'Zu %','closedTilt'=>'Zu Lamelle %','shadePosition'=>'Schatten %','shadeTilt'=>'Schatten Lamelle %'] as $k=>$caption)$cols[]=$col($k,$caption,'NumberSpinner',['minimum'=>-1,'maximum'=>100]);
+        foreach(['openPosition'=>'Auf %','closedPosition'=>'Zu %','closedTilt'=>'Zu Lamelle %','shadePosition'=>'Schatten %','shadeTilt'=>'Schatten Lamelle %','middlePosition'=>'Mitte % (-1=50 % relativ)','ventPosition'=>'Lüften % (-1=20 % relativ)'] as $k=>$caption)$cols[]=$col($k,$caption,'NumberSpinner',['minimum'=>-1,'maximum'=>100]);
         $cols[]=$col('shadePolicy','Beschattung','Select',$select(['none'=>'Keine','shade'=>'Beschatten','open'=>'Öffnen']));
         $cols[]=$col('doorPolicy','Türschutz','Select',$select(['unknown'=>'Ungeprüft','contact'=>'Türkontakt','not_door'=>'Kein Türbereich']));
         $cols[]=$col('lockPolicy','Sperre','Select',$select(['unknown'=>'Ungeprüft','feedback'=>'Sperrrückmeldung','hardware_verified'=>'Hardware geprüft']));
@@ -415,7 +424,7 @@ class IPSJalousieSteuerung extends IPSModule
         foreach($report['items']??[] as $item)$preview[]=['room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
         $elements=[
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
-            ['type'=>'Label','caption'=>'Erst Zuordnung und KNX-Schutz prüfen. Import und Analyse senden keine Telegramme.'],
+            ['type'=>'Label','caption'=>'Erst Zuordnung und KNX-Schutz prüfen. Import und Analyse senden keine Telegramme. Mitte/Lüften: -1 verwendet 50/20 % des bestätigten Auf-Zu-Wegs; eigene Positionswerte müssen erneut bestätigt werden.'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'SelectVariable','name'=>'LegacyShadeVariableID','caption'=>'Alte Beschattungsvariable (optional)'],
             ['type'=>'ExpansionPanel','caption'=>'Hausmodus – zentrale Instanz (nur lesen)','items'=>[

@@ -8,7 +8,17 @@ final class IAHWidgetManager
     public const NAMESPACE = 'iah.home.widgets';
     public const PACKAGES = ['IAHJalousien'=>'blinds','IAHLicht'=>'lights','IAHHausmusik'=>'music'];
     public const FLOORS = ['OG'=>'Obergeschoss','EG'=>'Erdgeschoss','KG'=>'Keller','ALL'=>'Ganzes Haus'];
-    public const ACTIONS = ['blinds'=>['Auf','Zu','Beschatten'],'lights'=>['Ein','Aus']];
+    public const ACTIONS = ['blinds'=>['Auf','Zu','Beschatten','Mitte','Lüften','Stop'],'lights'=>['Ein','Aus']];
+
+    public const BLIND_SCENES = ['open','close','shade','middle','vent','stop'];
+    public static function extendedBlindActionsAvailable(): bool
+    {
+        return function_exists('ACSWebHook_GetWidgetActionContractVersion');
+    }
+    public static function layout(mixed $value): string
+    {
+        return in_array($value,['auto','compact','normal','large'],true)?$value:'auto';
+    }
 
     public static function blindFloorVisible(string $floor): bool
     {
@@ -152,7 +162,7 @@ final class IAHWidgetManager
      * Hashes bind the exact current native controller config, floor, scope and scene.
      * Commands are retained server-side and independently reconstructed on each tap. */
     public static function blindDetails(array $catalog,array $report,bool $controllerSelected,callable $read,
-        int $controllerId=0,string $rawConfig='',string $catalogHash=''): array
+        int $controllerId=0,string $rawConfig='',string $catalogHash='',bool $extended=false): array
     {
         $live=IAHJalousieCore::catalogRows($catalog);
         $items=[];foreach($report['items']??[] as $item)if(is_array($item)&&is_string($item['ref']??null))$items[$item['ref']]=$item;
@@ -166,10 +176,10 @@ final class IAHWidgetManager
             if(!in_array($entry['floor'],['EG','OG'],true))continue;
             $byFloor[$entry['floor']][$entry['room']][$ref]=$entry;
         }
-        $actions=static function(string $floor,string $group,array $refs)use($ready,$mappings,$items,$live,$controllerId,$rawConfig,$catalogHash,&$commands):array{
+        $actions=static function(string $floor,string $group,array $refs)use($ready,$mappings,$items,$live,$controllerId,$rawConfig,$catalogHash,$extended,&$commands):array{
             $result=[];
-            foreach(['open','close','shade'] as $i=>$scene){
-                $ok=$ready&&$refs!==[];$count=0;
+            foreach(self::BLIND_SCENES as $i=>$scene){
+                $ok=$ready&&$refs!==[]&&($i<3||$extended);$count=0;
                 // ROOM uses exact catalog room key. Guard mixed floors / stale mappings explicitly.
                 foreach([$live,$mappings,$items] as $source)foreach($source as $ref=>$entry)
                     if(IAHJalousieCore::selected($entry,$group)&&!in_array($ref,$refs,true))$ok=false;
@@ -181,7 +191,7 @@ final class IAHWidgetManager
                     // Match controller scene semantics: non-shading rollers are skipped for room shade.
                     if($scene==='shade'&&($m['shadePolicy']??'none')==='none')continue;
                     $target=IAHJalousieCore::target($m,$group,$scene);
-                    if($target===null||($target['tilt']??null)!==null&&empty($m['tiltSet'])){$ok=false;continue;}
+                    if($target===null||($scene==='stop'&&empty($m['stop']))||($target['tilt']??null)!==null&&empty($m['tiltSet'])){$ok=false;continue;}
                     ++$count;
                 }
                 $hash=$ok&&$count?hash('sha256',serialize(['widget-blind-detail-v1',$controllerId,$rawConfig,$catalogHash,$floor,$group,$scene])):'';
@@ -292,13 +302,13 @@ final class IAHWidgetManager
         return false;
     }
 
-    public static function rows(string $kind,array $ids,array $config,array $rules,bool $allow,callable $read): array
+    public static function rows(string $kind,array $ids,array $config,array $rules,bool $allow,callable $read,bool $extended=false): array
     {
         $rows=[];
         foreach(self::FLOORS as $floor=>$title) {
             $row=['id'=>$floor,'title'=>$title,'status'=>$kind==='blinds'&&$floor==='KG'?'Nicht vorhanden':self::summary($ids,$kind,$floor,$read)];
             foreach(array_keys(self::ACTIONS[$kind]??[]) as $i) {
-                $r=$allow&&($kind!=='blinds'||self::blindFloorVisible($floor))?self::rule($rules,(string)($config['WidgetRule_'.$kind.'_'.$floor.'_'.$i]??'')):null;
+                $r=$allow&&($kind!=='blinds'||(self::blindFloorVisible($floor)&&($i<3||$extended)))?self::rule($rules,(string)($config['WidgetRule_'.$kind.'_'.$floor.'_'.$i]??'')):null;
                 $row['action'.$i]=$r!==null;
                 $row['hash'.$i]=$r['hash']??'';
             }

@@ -103,7 +103,7 @@ widgetCheck(IAHWidgetManager::rows('lights',$ids,[],[],true,$read)[2]['id']==='K
 
 $detailMappings=[];$detailItems=[];
 foreach($detailLive as $ref=>$entry){
-    $detailMappings[]=$entry+['openPosition'=>0,'closedPosition'=>100,'shadePosition'=>75,'shadePolicy'=>'shade','shadeTilt'=>-1];
+    $detailMappings[]=$entry+['openPosition'=>0,'closedPosition'=>100,'shadePosition'=>75,'shadePolicy'=>'shade','shadeTilt'=>-1,'stop'=>702];
     $detailItems[]=['ref'=>$ref,'floor'=>$entry['floor'],'room'=>$entry['room'],'imported'=>true,'reviewed'=>true,'activationBlockers'=>[],
         'ids'=>['positionFeedback'=>$entry['catalogPosition']],'position'=>33,'issues'=>[]];
 }
@@ -115,6 +115,15 @@ $deviceHash=$nativeTree['pages'][$roomPage]['rows'][0]['hash1'];
 widgetCheck($roomHash!==''&&$deviceHash!==''&&$roomHash!==$deviceHash,'room and individual tokens distinct');
 widgetCheck($nativeTree['commands'][$roomHash]['group']==='ROOM:wohnzimmer'&&$nativeTree['commands'][$roomHash]['scene']==='close','exact room scope');
 widgetCheck(str_starts_with($nativeTree['commands'][$deviceHash]['group'],'DEVICE:'),'exact single device scope');
+widgetCheck(!$nativeTree['pages'][$roomPage]['rows'][0]['action3'],'old gateway keeps additional actions locked');
+$extendedTree=IAHWidgetManager::blindDetails($detailsCatalog,$detailReport,true,$detailRead,800,json_encode($detailCfg),'catalog',true);
+foreach([3=>'middle',4=>'vent',5=>'stop'] as $index=>$scene){
+    $token=$extendedTree['pages'][$roomPage]['rows'][0]['hash'.$index];
+    widgetCheck($token!==''&&$extendedTree['commands'][$token]['scene']===$scene,'detail extended scene '.$scene);
+}
+$noStop=$detailCfg;$missingStop=$detailMappings;$missingStop[0]['stop']=0;$noStop['Mappings']=json_encode($missingStop);
+widgetCheck(!IAHWidgetManager::blindDetails($detailsCatalog,$detailReport,true,$detailRead,800,json_encode($noStop),'catalog',true)['pages']['EG']['rows'][0]['action5'],'no invented stop mapping');
+widgetCheck(IAHWidgetManager::layout('large')==='large'&&IAHWidgetManager::layout('invalid')==='auto','safe layout normalization');
 widgetCheck($nativeTree['pages'][$roomPage]['rows'][0]['status']==='33 % Position','native feedback authoritative');
 widgetCheck(!isset(IAHWidgetManager::blindDetails($detailsCatalog,$detailReport,true,$detailRead,800,json_encode($detailCfg),'newcatalog')['commands'][$deviceHash]),'catalog change invalidates token');
 $blocked=$detailReport;$blocked['items'][0]['activationBlockers']=['door_open_or_unknown'];
@@ -161,9 +170,9 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
     widgetCheck(count(array_filter($commands,static fn($c)=>($c['arguments']??null)===['iahWidgetV1',$kind,'pair']&&($c['flags']['interactionMode']??null)==='STANDARD'))===1,'refresh starts real standard interaction');
     if($kind==='blinds'){
         $serialized=json_encode($doc);
-        widgetCheck($manifest['manifest']['version']==='1.5.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
+        widgetCheck($manifest['manifest']['version']==='1.6.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
         widgetCheck(str_contains($serialized,'PageKey')&&str_contains($serialized,'Offset')&&str_contains($serialized,'SetValue'),'local navigation and pagination');
-        widgetCheck(count(array_filter($commands,static fn($c)=>str_contains((string)($c['arguments'][3]??''),'state.details[PageKey]')))===9,'three dynamic detail rows');
+        widgetCheck(count(array_filter($commands,static fn($c)=>str_contains((string)($c['arguments'][3]??''),'state.details[PageKey]')))===18,'three dynamic detail rows with six actions');
     }
 }
 echo "PASS Alexa widgets: feedback, rule approval/hash, device identity, stale request, isolated Data Store, package bindings\n";
@@ -184,6 +193,7 @@ function IPS_GetChildrenIDs(int $id): array{return $id===800?[801]:[];}
 function IPS_GetObject(int $id): array{return ['ObjectIdent'=>'Report'];}
 function IPS_SetProperty(int $id,string $name,mixed $value): void{$GLOBALS['preparedWidget']->props[$name]=$value;}
 function IPS_ApplyChanges(int $id): void{}
+function ACSWebHook_GetWidgetActionContractVersion(int $id): int{return 2;}
 function IJS_ExecuteScene(int $id,string $group,string $scene): string{$GLOBALS['nativeWidgetCalls'][]=[$id,$group,$scene];return '1 Aufträge vorgemerkt (noch nicht bestätigt).';}
 function IHM_SetMode(int $id,string $scene): bool{$GLOBALS['nativeWidgetCalls'][]=[$id,$scene];return true;}
 function IPS_GetObjectIDByIdent(string $ident,int $id){
@@ -358,6 +368,24 @@ widgetCheck(count($GLOBALS['nativeWidgetCalls'])===1,'detail opt-out blocks cach
 $clearRate();$fake->props['WidgetRule_blinds_KG_1']='eg_close';$scriptCount=count($GLOBALS['widgetScriptCalls']);
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','KG',1,$r['hash']],'old-cellar'));
 widgetCheck(count($GLOBALS['nativeWidgetCalls'])===1&&count($GLOBALS['widgetScriptCalls'])===$scriptCount,'legacy cellar button denied');
+$fake->props['WidgetBlindDetailActions']=true;
+$fake->SetWidgetDeviceLayout($id['key'],'large');
+$d=json_decode($fake->attr['WidgetDevices'],true)[$id['key']];
+widgetCheck($d['blindLayout']==='large'&&$d['approved'],'per-Echo display preference preserves approval');
+$fake->SetWidgetDeviceLayout($id['key'],'invalid');
+widgetCheck(json_decode($fake->attr['WidgetDevices'],true)[$id['key']]['blindLayout']==='large','invalid display rejected');
+$snapshot=(new ReflectionMethod($fake,'widgetSnapshot'))->invoke($fake,'blinds',$ctx,$d);
+widgetCheck($snapshot['layout']==='large','per-Echo snapshot contains selected layout');
+$fake->SetWidgetDeviceLayout($id['key'],'inherit');
+widgetCheck(!isset(json_decode($fake->attr['WidgetDevices'],true)[$id['key']]['blindLayout']),'inherit removes override');
+$clearRate();
+foreach([3=>'middle',4=>'vent',5=>'stop'] as $idx=>$scene){
+    $hash=$getTree['pages'][$roomPage]['rows'][0]['hash'.$idx];
+    widgetCheck($hash!=='','extended event token');
+    if($idx!==5)$clearRate(); // Stop follows the vent action immediately.
+    $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','EG',$idx,$hash],'extended-'.$scene));
+    widgetCheck(end($GLOBALS['nativeWidgetCalls'])[2]===$scene,'extended scene exact dispatch '.$scene);
+}
 echo "PASS detailed widget event handoff and permission gates\n";
 
 $GLOBALS['widgetCentralInstances']=[];$GLOBALS['widgetBlindInstances']=[];
