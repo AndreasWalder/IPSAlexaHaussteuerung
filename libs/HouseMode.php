@@ -30,16 +30,44 @@ final class IAHHouseMode
         return $out;
     }
 
-    /** Missing module preserves legacy clock. A configured but invalid module never falls back to guessed time. */
+    /** Cross-instance reads are not safe during kernel initialization / shutdown. */
+    public static function kernelReady(): bool
+    {
+        return !function_exists('IPS_GetKernelRunlevel')||IPS_GetKernelRunlevel()===(defined('KR_READY')?KR_READY:10103);
+    }
+
+    /** Read an initialized instance only. Handle the race between status check and interface lookup
+     * locally: a warning is an unavailable interface, never usable configuration. */
+    public static function readReadyConfiguration(int $id): ?string
+    {
+        if($id<=0||!self::kernelReady()||!function_exists('IPS_GetInstance')||!function_exists('IPS_GetConfiguration'))return null;
+        $warned=false;
+        set_error_handler(static function(int $severity,string $message)use(&$warned):bool{
+            $warned=true;return true;
+        },E_WARNING|E_USER_WARNING);
+        try{
+            $instance=IPS_GetInstance($id);
+            if($warned||($instance['InstanceStatus']??0)!==(defined('IS_ACTIVE')?IS_ACTIVE:102))return null;
+            $raw=IPS_GetConfiguration($id);
+            return !$warned&&is_string($raw)&&$raw!==''?$raw:null;
+        }catch(Throwable $e){return null;}
+        finally{restore_error_handler();}
+    }
+
+    /** Missing module preserves legacy clock only after initialization. An unavailable or invalid
+     * central module never falls back to guessed time. */
     public static function current(): ?array
     {
         if(!function_exists('IPS_GetInstanceListByModuleID'))return null;
+        if(!self::kernelReady())return ['mode'=>'unknown','known'=>false,'reason'=>'Symcon-Kernel noch nicht bereit','source'=>'central_knx'];
         $instances=IPS_GetInstanceListByModuleID(self::MODULE);
         if(!$instances)return null;
         if(count($instances)!==1)return ['mode'=>'unknown','known'=>false,'reason'=>'Mehrere Hausbetriebsart-Instanzen','source'=>'central_knx'];
         $id=(int)$instances[0];
         try{
-            $cfg=json_decode(IPS_GetConfiguration($id),true,512,JSON_THROW_ON_ERROR);
+            $raw=self::readReadyConfiguration($id);
+            if($raw===null)return ['mode'=>'unknown','known'=>false,'reason'=>'Hausbetriebsart-Schnittstelle noch nicht verfügbar','source'=>'central_knx','instance'=>$id];
+            $cfg=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
             $n=(int)($cfg['NightVariableID']??0);$d=(int)($cfg['DayVariableID']??0);
             if(empty($cfg['Active'])||!$n||!$d||$n===$d)
                 return ['mode'=>'unknown','known'=>false,'reason'=>'Hausbetriebsart deaktiviert oder ungültig','source'=>'central_knx','instance'=>$id];

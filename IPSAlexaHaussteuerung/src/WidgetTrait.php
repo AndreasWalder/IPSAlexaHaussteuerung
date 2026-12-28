@@ -120,11 +120,14 @@ trait IAHWidgetTrait
         $slot=IAHWidgetManager::slots()[$property]??null;
         if(!$slot||$slot[0]!=='blinds'||$this->ReadPropertyString($property)!=='@controller'||!is_array($ctx['catalog']??null)){$reason='controller_binding_invalid';return null;}
         try{
+            if(!IAHHouseMode::kernelReady()){$reason='kernel_not_ready';return null;}
             $mode=$slot[1]==='MODE';$module=$mode?IAHHouseMode::MODULE:'{441A16EE-8215-43C5-B11A-6BAE0FCB1635}';
             $instances=array_map('intval',IPS_GetInstanceListByModuleID($module));
             $id=$mode?(count($instances)===1?$instances[0]:0):$this->ReadPropertyInteger('WidgetBlindControllerID');
             if(!$id||!in_array($id,$instances,true)){$reason='controller_instance_missing_or_ambiguous';return null;}
-            $raw=IPS_GetConfiguration($id);$cfg=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+            $raw=IAHHouseMode::readReadyConfiguration($id);
+            if($raw===null){$reason='controller_interface_not_ready';return null;}
+            $cfg=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
             if(empty($cfg['Active'])){$reason='controller_analysis_inactive';return null;}
             if($mode){
                 if(empty($cfg['PublishKNX'])||empty($cfg['LegacyReviewed'])){$reason='house_mode_not_released';return null;}

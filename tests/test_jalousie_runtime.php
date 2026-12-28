@@ -63,7 +63,7 @@ function IPS_GetVariableList(){return array_keys($GLOBALS['vals']);}
 function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>$id+1000,'VariableCustomAction'=>match($id){101=>501,102=>502,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
 function IPS_GetParent($id){return $id<1000?$id+1000:0;}
 function IPS_InstanceExists($id){return $id>=1000;}
-function IPS_GetInstance($id){return ['ModuleInfo'=>['ModuleID'=>$id===1202?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
+function IPS_GetInstance($id){return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$id===1202?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
 function IPS_GetConfiguration($id){if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
 function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
 function GetValue($id){return $GLOBALS['vals'][$id];}
