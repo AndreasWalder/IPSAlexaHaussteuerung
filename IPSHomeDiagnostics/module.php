@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
@@ -147,6 +148,20 @@ class IPSHomeDiagnostics extends IPSModule
             [$catalog,$hash]=IAHLightingCatalog::read($id);
             $rows=IAHLightingCatalog::rows($catalog);
             $result=IAHHomeDiagnosticsCore::inspect($rows,[IAHLightingCatalog::class,'value']);
+            $wled=IAHSmartLightingStatus::wledTopology($rows,IAHSmartLightingStatus::selectedWled($rows));
+            foreach($wled as $ref=>$topology){
+                if(!$topology['valid'])$result['findings'][]=['kind'=>'review','code'=>'wled_topology_invalid','ref'=>$ref,'instance'=>$topology['instance'],'note'=>$topology['error']];
+                else foreach($topology['ids'] as $role=>$var){
+                    $result['variables'][]=$var;
+                    foreach($result['items'] as &$item)if($item['ref']===$ref){
+                        $key='wled_'.$topology['instance'].'_'.$role;
+                        $item['ids'][$key]=$var;$item['states'][$key]=IAHLightingCatalog::value($var);
+                        break;
+                    }
+                    unset($item);
+                }
+            }
+            $result['variables']=array_values(array_unique($result['variables']));
             // Only observe catalog-derived lighting/sensor variables.
             $subscription=$this->subscribe($result['variables']);
             $knx=IAHHomeDiagnosticsCore::knx($result['variables']);
@@ -165,6 +180,7 @@ class IPSHomeDiagnostics extends IPSModule
             $result['mappedAddresses']=$mappedAddresses;
             $bindings=IAHLightingBindings::reviewBindings($rows,$inventory['lightingSources']??[]);
             $result['lightingBindings']=$bindings['proposals'];
+            $result['smartLighting']=IAHSmartLightingStatus::evaluate($rows,[IAHLightingCatalog::class,'value'],time(),$inventory['lightingSources']??[]);
             $result['bindingConflicts']=$bindings['conflicts'];
             foreach($bindings['conflicts'] as $problem) $result['findings'][]=['kind'=>'review','code'=>'binding_name_conflict','ref'=>$problem['ref'],'id'=>$problem['mappedIds'][0]??0,'note'=>$problem['note'].' Quelle: '.$problem['source']];
             $result['groupSuggestions']=IAHLightingBindings::groups($rows);
@@ -351,7 +367,7 @@ class IPSHomeDiagnostics extends IPSModule
         try { [, $hash]=IAHLightingCatalog::read($catalogId); }
         catch(Throwable $e){return '{}';}
         if(($report['catalogHash']??'')!==$hash||($report['deviceActions']??-1)!==0)return '{}';
-        $rooms=[];$refs=[];$huePower=[];$statusQuality=[];$statusDetails=[];
+        $rooms=[];$refs=[];$huePower=[];$statusQuality=[];$statusDetails=[];$smartStatus=[];
         foreach($report['items']??[] as $item){
             $key=(string)($item['room']??'');
             if($key==='')continue;
@@ -376,6 +392,12 @@ class IPSHomeDiagnostics extends IPSModule
                 }
             }
         }
+        foreach($report['smartLighting']['items']??[] as $ref=>$state){
+            $key=$refs[$ref]??'';
+            $kind=($state['quality']??'')==='cached_feedback'?'cached':(($state['value']??null)===true?'on':(($state['value']??null)===false?'off':'unknown'));
+            $smartStatus[$kind]=($smartStatus[$kind]??0)+1;
+            if(isset($rooms[$key]))$rooms[$key]['smartStatus'][$kind]=($rooms[$key]['smartStatus'][$kind]??0)+1;
+        }
         $codes=[];
         foreach($report['findings']??[] as $finding){
             if(($finding['kind']??'')!=='review')continue;
@@ -396,8 +418,8 @@ class IPSHomeDiagnostics extends IPSModule
             if($proposal==='linked'||!empty($item['statusOnly'])||empty($item['profiles']))continue;
             $counts=['day'=>!empty($item['enabled'])&&!empty($item['profiles']['day']['allowed']),
                 'night'=>!empty($item['enabled'])&&!empty($item['profiles']['night']['allowed']),
-                'motionMissing'=>empty($item['motionRef']),'rotationActivation'=>($item['rotation']??'')==='activation',
-                'sceneRules'=>!empty($item['profiles']['day']['scenes'])||!empty($item['profiles']['night']['scenes'])||!empty($item['profiles']['day']['colors'])||!empty($item['profiles']['night']['colors'])];
+                'motionMissing'=>empty($item['motionRef']),'rotationActivation'=>str_ends_with(($item['rotation']??''),'activation'),
+                'sceneRules'=>!empty($item['profiles']['day']['sceneProfiles'])||!empty($item['profiles']['night']['sceneProfiles'])||!empty($item['profiles']['day']['scenes'])||!empty($item['profiles']['night']['scenes'])||!empty($item['profiles']['day']['colors'])||!empty($item['profiles']['night']['colors'])];
             foreach($counts as $k=>$v)if($v){
                 $readiness[$k]++;
                 if(isset($rooms[$key]))$rooms[$key]['lightingReadiness'][$k]=($rooms[$key]['lightingReadiness'][$k]??0)+1;
@@ -408,7 +430,7 @@ class IPSHomeDiagnostics extends IPSModule
         return IAHLightingCatalog::json(['count'=>count($report['items']??[]),
             'findings'=>$report['findingCounts']['review']??count($report['findings']??[]),
             'information'=>$report['findingCounts']['info']??0,'codes'=>$codes,'rooms'=>$rooms,
-            'events'=>count($report['events']??[]),'huePower'=>$huePower,'statusQuality'=>$statusQuality,'statusDetails'=>$statusDetails,'lighting'=>$report['adaptiveLighting']['counts']??null,'lightingReadiness'=>$readiness,'reviewChanges'=>['new'=>count($report['reviewChanges']['newSinceLastExport']??[])],
+            'events'=>count($report['events']??[]),'smartStatus'=>$smartStatus,'huePower'=>$huePower,'statusQuality'=>$statusQuality,'statusDetails'=>$statusDetails,'lighting'=>$report['adaptiveLighting']['counts']??null,'lightingReadiness'=>$readiness,'reviewChanges'=>['new'=>count($report['reviewChanges']['newSinceLastExport']??[])],
             'coverage'=>$report['coverage'],'registration'=>['active'=>$sub['active']??null,'expected'=>$sub['expected']??null],
             'knxFilter'=>['accepted'=>$filter['acceptedRows']??null,'read'=>$filter['rawRowsRead']??null],
             'at'=>$report['at']]);

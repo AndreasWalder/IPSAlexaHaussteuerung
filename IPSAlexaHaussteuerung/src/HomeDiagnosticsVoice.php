@@ -173,6 +173,13 @@ final class IAHHomeDiagnosticsVoice
         $scope=$room??$summary;
         $name=$room?(string)$room['name'].': ':'';
         $rows=[];
+        $smart=$scope['smartStatus']??[];
+        $smartText='';
+        if($smart){
+            $smartText=' Hue/WLED: '.(int)($smart['on']??0).' bestätigte Lichtgruppen ein, '.(int)($smart['off']??0).' aus, '.(int)($smart['unknown']??0).' unklar, '.(int)($smart['cached']??0).' nur aus lokalem Cache.';
+            foreach(['on'=>'Hue/WLED EIN','off'=>'Hue/WLED AUS','unknown'=>'Hue/WLED unbekannt','cached'=>'WLED nur Cache'] as $k=>$label)
+                $rows[]=['label'=>$label,'value'=>(string)(int)($smart[$k]??0)];
+        }
         if($kind==='lighting'){
             $lighting=$scope['lighting']??null;
             if(!is_array($lighting)||($room&&$lighting===[]))
@@ -188,7 +195,7 @@ final class IAHHomeDiagnosticsVoice
                 foreach(['day'=>'Tag freigegeben','night'=>'Nacht freigegeben','motionMissing'=>'Bewegungssensor fehlt','rotationActivation'=>'Szenenwechsel je Bewegung','sceneRules'=>'Szenen oder Farbpaletten'] as $key=>$label)
                     $rows[]=['label'=>$label,'value'=>(string)(int)($ready[$key]??0)];
             }
-            return self::reply($title,$answer,$rows);
+            return self::reply($title,$answer.$smartText,$rows);
         }
         $answer=$name.'Die Lichtdiagnose meldet '.(int)$scope['findings'].' Prüfhinweise bei '.(int)$scope['count'].' Katalogeinträgen. Das ist kein Nachweis eines Defekts.';
         $knxState=$summary['coverage']['knxObservation']??null;
@@ -230,7 +237,7 @@ final class IAHHomeDiagnosticsVoice
             if($room&&$quality==='command_estimate') $answer.=' '.(string)($detail['title']??'Licht').': letzter Schaltwert '.(($detail['value']??null)===true?'ein':'aus').', tatsächlicher Zustand unbekannt.';
         }
         $rows[]=['label'=>'Modus','value'=>'Passiv, keine Geräteaktionen'];
-        return self::reply($title,$answer,$rows,$partial?'partial':'observed');
+        return self::reply($title,$answer.$smartText,$rows,$partial?'partial':'observed');
     }
 }
 

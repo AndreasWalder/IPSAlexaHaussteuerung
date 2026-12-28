@@ -16,13 +16,52 @@ final class IAHLightingStatusPublisher
         if($id<=0) throw new RuntimeException('Statusausgabe fehlt.');
         if(isset($activeTriggers[$id])) throw new RuntimeException('Aktives Ereignis an Statusausgabe; Ausgabe gesperrt.');
         foreach($rows as $other) {
+            if(($other['rule']['smartStatusOutputId']??0)===$id)throw new RuntimeException('Statusausgabe bereits für Smart-Licht belegt.');
             if(($other['ids']['command']??0)===$id) throw new RuntimeException('Statusausgabe ist eine Befehlsvariable.');
             if(($other['ref']??'')!==($row['ref']??'')&&($other['rule']['statusOutputId']??0)===$id)
                 throw new RuntimeException('Mehrfach belegte Statusausgabe.');
             if(in_array($id,IAHLightingCatalog::statusSourceIds($other['rule']??[]),true))
                 throw new RuntimeException('Statusausgabe ist gleichzeitig Berechnungsquelle.');
         }
-        $ga=(string)($rule['statusPublishGA']??'');$meta=IPS_GetVariable($id);
+        return self::output($id,(string)($rule['statusPublishGA']??''));
+    }
+
+    /** Smart feedback must use a separate target, never the existing KNX relay feedback
+     * or any Hue/WLED native variable. An ETS-confirmed status GA is opt-in. */
+    public static function smartTarget(array $row,array $rows,array $activeTriggers,array $smart): array
+    {
+        $rule=$row['rule']??[];$id=(int)($rule['smartStatusOutputId']??0);$ga=(string)($rule['smartStatusPublishGA']??'');
+        if($id<=0||!IPS_VariableExists($id)||(IPS_GetVariable($id)['VariableType']??-1)!==0||isset($activeTriggers[$id]))
+            throw new RuntimeException('Separate aktionslose Statusausgabe fehlt oder hat aktives Ereignis.');
+        if($ga!==''&&(!preg_match('/^1\/4\/(?:0|[1-9][0-9]{0,2})$/D',$ga)||(int)substr($ga,4)>255))
+            throw new RuntimeException('Nur separate Licht-Status-GA 1/4/x nach ETS-Bestätigung.');
+        foreach($rows as $other){
+            if(in_array($id,$other['ids'],true)||($other['rule']['statusOutputId']??0)===$id||
+                (($other['ref']??'')!==($row['ref']??'')&&($other['rule']['smartStatusOutputId']??0)===$id)||
+                in_array($id,IAHLightingCatalog::statusSourceIds($other['rule']??[]),true))
+                throw new RuntimeException('Statusausgabe ist bereits Quelle, Gerätevariable oder anderweitige Ausgabe.');
+        }
+        foreach($smart as $item)foreach($item['devices']??[] as $device)if(($device['statusId']??0)===$id)
+            throw new RuntimeException('Native Hue/WLED-Rückmeldung nicht beschreiben.');
+        $parent=IPS_GetParent($id);
+        if(IPS_InstanceExists($parent)&&preg_match($ga===''?'/^(HUE|WLED|KNX)\b/i':'/^(HUE|WLED)\b/i',(string)(IPS_GetInstance($parent)['ModuleInfo']['ModuleName']??'')))
+            throw new RuntimeException('Keine native Hue/WLED-Variable als Statusausgabe verwenden.');
+        $target=self::output($id,$ga);
+        if($ga!==''&&function_exists('IPS_GetInstanceListByModuleID'))foreach(IPS_GetInstanceListByModuleID(self::DPT1) as $instance){
+            if($instance===$target['instance'])continue;
+            $config=json_decode((string)IPS_GetConfiguration($instance),true)?:[];
+            if(isset($config['Address1'],$config['Address2'],$config['Address3'])&&implode('/',[$config['Address1'],$config['Address2'],$config['Address3']])===$ga)
+                throw new RuntimeException('Status-GA ist in einer weiteren DPT-1-Instanz belegt.');
+            $mapping=$config['Mapping']??[];$mapping=is_array($mapping)?$mapping:(json_decode((string)$mapping,true)?:[]);
+            foreach($mapping as $m)if(is_array($m)&&isset($m['Address1'],$m['Address2'],$m['Address3'])&&implode('/',[$m['Address1'],$m['Address2'],$m['Address3']])===$ga)
+                throw new RuntimeException('Status-GA ist in einer weiteren KNX-Zuordnung belegt.');
+        }
+        return $target;
+    }
+
+    private static function output(int $id,string $ga): array
+    {
+        $meta=IPS_GetVariable($id);
         if($ga==='') {
             if((int)($meta['VariableAction']??-1)!==0||!in_array((int)($meta['VariableCustomAction']??-1),[0,1],true))
                 throw new RuntimeException('Lokale Statusausgabe muss eine aktionslose Boolean-Variable sein.');
@@ -75,3 +114,4 @@ final class IAHLightingStatusPublisher
         return $now-(int)($last['at']??0)>=(!empty($last['ok'])?2:30);
     }
 }
+

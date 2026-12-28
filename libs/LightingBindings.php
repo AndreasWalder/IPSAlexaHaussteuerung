@@ -20,12 +20,12 @@ final class IAHLightingBindings
         foreach ([$ident,$name] as $input) {
             $s=str_replace(' ','',self::norm($input));
             $role=match($s) {
-                'status','on','onoff','power','ein aus','einaus','switch'=>'status',
-                'brightness','helligkeit','hauphelligkeit','haupthelligkeit','bri'=>'brightness',
+                'status','wledstate','on','onoff','power','ein aus','einaus','switch'=>'status',
+                'brightness','masterbrightness','helligkeit','hauphelligkeit','haupthelligkeit','bri'=>'brightness',
                 'color','colour','farbe','primarycolor','hexcolor'=>'color',
                 'colortemperature','farbtemperatur','temperaturecolor','ct'=>'colorTemperature',
                 'reachable','online','connected','erreichbar'=>'online',
-                'effect','effekt'=>'effect',
+                'effect','effectindex','effekt'=>'effect',
                 'presetnow','currentpreset','presetcurrent'=>'preset',
                 'scene','szene','currentscene'=>'scene',
                 default=>null
@@ -187,3 +187,4 @@ final class IAHLightingBindings
         return $result;
     }
 }
+

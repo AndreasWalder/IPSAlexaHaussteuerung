@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
+require_once __DIR__.'/../libs/SmartLightingStatus.php';
 
 class IPSLightingStatus extends IPSModule
 {
@@ -11,6 +12,7 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterPropertyBoolean('PublishKNX',false);
         $this->RegisterPropertyInteger('Interval',2);
         $this->RegisterAttributeString('LastSent','{}');
+        $this->RegisterAttributeString('SmartVariables','{}');
         $this->RegisterVariableString('Summary','Status Zusammenfassung','',0);
         $this->RegisterVariableString('Report','Status JSON','',1);
         $this->RegisterTimer('Status',0,'ILS_Tick($_IPS["TARGET"]);');
@@ -22,7 +24,41 @@ class IPSLightingStatus extends IPSModule
         $this->WriteAttributeString('LastSent','{}');
         $active=$this->ReadPropertyBoolean('Active');
         $this->SetTimerInterval('Status',$active?max(1,min(30,$this->ReadPropertyInteger('Interval')))*1000:0);
-        if(!$active) $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.');
+        if(!$active) { $this->invalidateSmartMirrors(); $this->SetValue('Report','{}'); $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.'); }
+    }
+
+    private function updateMirror(int $id,bool $value): bool
+    {
+        $old=IAHLightingCatalog::value($id);
+        if(IAHLightingCatalog::initialized($old)&&($old['value']??null)===$value)return false;
+        $ident=(string)(IPS_GetObject($id)['ObjectIdent']??'');
+        if(!str_starts_with($ident,'SmartLight_')||IPS_GetParent($id)!==$this->InstanceID)throw new RuntimeException('Fremde Variable ist kein Status-Spiegel.');
+        $this->SetValue($ident,$value);
+        return true;
+    }
+
+    /** Never claim a last retained Boolean is confirmed when the publisher is stopped. */
+    private function invalidateSmartMirrors(): void
+    {
+        $old=json_decode($this->ReadAttributeString('SmartVariables'),true)?:[];
+        if(!$old)return;
+        try {
+            $blocked=[];
+            foreach(IPS_GetEventList() as $eventId){
+                $event=IPS_GetEvent($eventId);
+                if(!empty($event['EventActive'])){
+                    $blocked[(int)($event['TriggerVariableID']??0)]=true;
+                    $blocked[IPS_GetParent($eventId)]=true;
+                }
+            }
+            foreach($old as $entry){
+                $id=(int)($entry['known']??0);
+                if($id<=0||isset($blocked[$id])||!IPS_VariableExists($id)||IPS_GetParent($id)!==$this->InstanceID)continue;
+                $meta=IPS_GetVariable($id);
+                if(($meta['VariableType']??-1)===0&&(int)($meta['VariableAction']??-1)===0&&in_array((int)($meta['VariableCustomAction']??-1),[0,1],true))
+                    $this->updateMirror($id,false);
+            }
+        }catch(Throwable $e){$this->SendDebug('Smart status','Status bekannt konnte nicht invalidiert werden: '.$e->getMessage(),0);}
     }
 
     public function Tick(): void
@@ -79,10 +115,65 @@ class IPSLightingStatus extends IPSModule
                 }
                 $items[]=$item;
             }
+            $smart=IAHSmartLightingStatus::evaluate($rows,[IAHLightingCatalog::class,'value'],time());
+            $smartItems=[];$oldVariables=json_decode($this->ReadAttributeString('SmartVariables'),true)?:[];$activeVariables=[];
+            $children=[];
+            foreach(($smart['items']||$oldVariables)?IPS_GetChildrenIDs($this->InstanceID):[] as $child) $children[(string)(IPS_GetObject($child)['ObjectIdent']??'')]=$child;
+            foreach($smart['items'] as $ref=>$state){
+                $row=$rows[$ref];$item=['ref'=>$ref,'room'=>$row['roomLabel'],'title'=>$row['title'],'status'=>$state,'result'=>'Nur Status, keine Schaltung'];
+                $ident='SmartLight_'.substr($ref,0,32);$knownIdent=$ident.'_Known';
+                try {
+                    // These are module-owned, actionless Boolean mirrors, never native Hue/WLED variables.
+                    foreach([$ident=>$row['roomLabel'].' / '.$row['title'].' – Licht EIN',$knownIdent=>$row['roomLabel'].' / '.$row['title'].' – Status bekannt'] as $key=>$name){
+                        if(!isset($children[$key])){$this->RegisterVariableBoolean($key,$name,'',10);$children[$key]=$this->GetIDForIdent($key);}
+                        $variable=$children[$key];
+                        if(!IPS_VariableExists($variable)||(IPS_GetVariable($variable)['VariableType']??-1)!==0||isset($triggers[$variable]))
+                            throw new RuntimeException('Status-Spiegel mit aktivem Ereignis oder falschem Typ; keine Ausgabe.');
+                        $m=IPS_GetVariable($variable);
+                        if((int)($m['VariableAction']??0)!==0||!in_array((int)($m['VariableCustomAction']??0),[0,1],true))throw new RuntimeException('Status-Spiegel mit Aktion; keine Ausgabe.');
+                    }
+                    $activeVariables[$ref]=['value'=>$children[$ident],'known'=>$children[$knownIdent]];
+                    $item['mirror']=$activeVariables[$ref];
+                    $value=$state['value']??null;$known=is_bool($value)&&!empty($state['available']);
+                    if($known&&$this->updateMirror($children[$ident],$value))$local++;
+                    if($this->updateMirror($children[$knownIdent],$known))$local++;
+                    if(!empty($row['rule']['smartStatusOutputId'])){
+                        $target=IAHLightingStatusPublisher::smartTarget($row,$rows,$triggers,$smart['items']);$item['target']=$target;
+                        if(!$known)throw new RuntimeException('Lichtstatus unbekannt; Ausgabe bleibt unverändert.');
+                        if($target['ga']===''){
+                            if(IAHLightingStatusPublisher::updateLocal($target,$value))$local++;
+                            $item['knx']='Nur lokal';
+                        }elseif(($state['quality']??'')!=='derived_feedback')$item['knx']='Keine ausreichend bestätigte Rückmeldung für KNX';
+                        elseif(!$publish)$item['knx']='Vorschau – KNX deaktiviert';
+                        else{
+                            $key='smart:'.$ref;$sent=$last[$key]??[];
+                            if(IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)){
+                                $next[$key]=['id'=>$target['id'],'ga'=>$target['ga'],'value'=>$value,'at'=>time(),'ok'=>false];
+                                if(!IPS_RequestAction($target['instance'],'Value',$value))throw new RuntimeException('KNX-Statusübertragung nicht akzeptiert.');
+                                $next[$key]['ok']=true;$writes++;
+                            }else $next[$key]=$sent;
+                            $item['knx']=!empty($next[$key]['ok'])&&($next[$key]['value']??null)===$value?'Status gesendet':'Wartet / Wiederholung begrenzt';
+                        }
+                    }
+                }catch(Throwable $e){$item['result']=$e->getMessage();$key='smart:'.$ref;if(!isset($next[$key])&&isset($last[$key]))$next[$key]=$last[$key];}
+                $smartItems[]=$item;
+            }
+            // Removed topology: old Boolean must no longer appear confirmed.
+            foreach(array_diff_key($oldVariables,$activeVariables) as $old){
+                $known=(int)($old['known']??0);
+                if($known>0&&IPS_VariableExists($known)&&IPS_GetParent($known)===$this->InstanceID&&!isset($triggers[$known])){
+                    $meta=IPS_GetVariable($known);
+                    if(($meta['VariableType']??-1)===0&&(int)($meta['VariableAction']??-1)===0&&in_array((int)($meta['VariableCustomAction']??-1),[0,1],true))
+                        $this->updateMirror($known,false);
+                }
+            }
+            $this->WriteAttributeString('SmartVariables',IAHLightingCatalog::json($activeVariables+$oldVariables));
             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($next));
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
-            $this->SetValue('Summary',count($items).' Statusausgaben; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
+            $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(Throwable $e) {
+            $this->invalidateSmartMirrors();
+            $this->SetValue('Report','{}');
             $this->SetValue('Summary','Lichtstatus: '.$e->getMessage());
         } finally {IPS_SemaphoreLeave('IAHLightingStatusPublisher');}
     }
@@ -94,11 +185,16 @@ class IPSLightingStatus extends IPSModule
             $s=$i['status']??[];$v=!empty($s['partial'])?'Teilweise EIN':(($s['value']??null)===true?'EIN':(($s['value']??null)===false?'AUS':'Unbekannt'));
             $values[]=['room'=>$i['room'],'title'=>$i['title'],'value'=>$v,'ga'=>$i['target']['ga']??'','result'=>$i['result'],'knx'=>$i['knx']??''];
         }
+        foreach($report['smartItems']??[] as $i){
+            $s=$i['status'];$v=($s['value']??null)===true?'EIN':(($s['value']??null)===false?'AUS':'Unbekannt');
+            $values[]=['room'=>$i['room'],'title'=>$i['title'].' ('.$s['protocol'].')','value'=>$v.(!empty($s['partial'])?' · teilweise':''),'ga'=>$i['target']['ga']??'',
+                'result'=>$s['reason'].' · '.$i['result'],'knx'=>$i['knx']??'Nur eigener Status-Spiegel'];
+        }
         $columns=[];
         foreach(['room'=>'Raum','title'=>'Licht','value'=>'Berechneter Status','ga'=>'Status-GA','knx'=>'Übertragung','result'=>'Ergebnis'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false];
         return IAHLightingCatalog::json(['elements'=>[
-            ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Keine Schaltadressen, keine adaptive Steuerung.'],
+            ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine Schaltadressen, keine adaptive Steuerung.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus berechnen / lokale Ausgaben aktualisieren'],
             ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Explizit konfigurierte KNX-Status-GA senden (ETS-Zuordnung vorher prüfen)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30]
@@ -109,3 +205,4 @@ class IPSLightingStatus extends IPSModule
         ]]);
     }
 }
+

@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/LightingCatalog.php';
 require_once __DIR__.'/HuePowerTopology.php';
+require_once __DIR__.'/SmartLightingStatus.php';
+require_once __DIR__.'/LightingScenes.php';
 
 final class IAHAdaptiveLightingCore
 {
@@ -72,6 +74,7 @@ final class IAHAdaptiveLightingCore
     {
         $items=[]; $next=[];
         $supplies=IAHHuePowerTopology::describe($rows);
+        $smart=IAHSmartLightingStatus::evaluate($rows,$read,$now)['items'];
         $minute=(int)date('G',$now)*60+(int)date('i',$now);
         foreach ($rows as $ref=>$row) {
             if ($row['kind']!=='light') continue;
@@ -97,30 +100,42 @@ final class IAHAdaptiveLightingCore
             $power=self::power($row,$status);
             $hue=isset($supplies[$ref])?IAHHuePowerTopology::observe($supplies[$ref],$read,$now):null;
             if($hue!==null) $power=isset($status['mode'])?null:$hue['power'];
+            $logical=$smart[$ref]??null;
+            if($logical!==null&&($logical['protocol']??'')==='WLED')$power=$logical['supply']??$logical['value'];
             $hold=max(5,min(3600,(int)($r['holdSeconds']??120)));
             $last=(int)($previous[$ref]['lastMotion']??0);
             if (IAHLightingCatalog::initialized($motion) && $motion['value']===true) $last=$now;
             $allowed=$period!=='unknown' && (bool)($r[$period.'Allowed']??false);
             $profileError=false;
-            try {$profiles=['day'=>self::profile($r,'day'),'night'=>self::profile($r,'night')];}
+            try {$profiles=['day'=>self::profile($r,'day'),'night'=>self::profile($r,'night')];
+                foreach(['day','night'] as $p)$profiles[$p]['sceneProfiles']=IAHLightingScenes::pool($r,$p,$profiles[$p]);}
             catch(Throwable $e){$profiles=[];$profileError=true;}
             $profile=$profiles[$period]??['brightness'=>0,'color'=>'','colors'=>[],'scenes'=>[]];
             $brightness=$profile['brightness'];$color=$profile['color'];$pool=$profile['scenes'];
             $slot=max(15,min(240,(int)($r['sceneMinutes']??60)));
-            $rotation=($r['sceneRotation']??'time')==='activation'?'activation':'time';
+            $rotation=$r[$period.'Rotation']??'inherit';
+            if($rotation==='inherit')$rotation=$r['sceneRotation']??'time';
+            if(!in_array($rotation,['time','activation','shuffle_time','shuffle_activation'],true))$rotation='time';
             $indices=(array)($previous[$ref]['indices']??[]);
             $occupied=IAHLightingCatalog::initialized($motion)&&is_bool($motion['value']??null)&&($motion['value']||($last>0&&$now-$last<$hold));
             $cycle=$occupied&&$allowed&&!empty($r['enabled'])&&!$profileError&&$period!=='unknown';
             if($cycle&&($previous[$ref]['cyclePeriod']??'')!==$period)$indices[$period]=isset($indices[$period])?(int)$indices[$period]+1:0;
-            $next[$ref]=['lastMotion'=>$last,'indices'=>$indices,'cyclePeriod'=>$cycle?$period:''];
-            $index=$rotation==='activation'?(int)($indices[$period]??0):(int)floor($now/($slot*60));
-            $scene=$pool?$pool[$index%count($pool)]:'';
+            $choices=(array)($previous[$ref]['choices']??[]);
+            $index=str_ends_with($rotation,'activation')?(int)($indices[$period]??0):(int)floor($now/($slot*60));
+            $selection=IAHLightingScenes::choose($profile['sceneProfiles']??[],$rotation,$ref,$period,$index,$choices[$period]??[]);
+            $sceneProfile=$selection['scene'];$choices[$period]=$selection['memory'];
+            $next[$ref]=['lastMotion'=>$last,'indices'=>$indices,'cyclePeriod'=>$cycle?$period:'','choices'=>$choices];
+            $scene=$sceneProfile['name']??($pool?$pool[$index%count($pool)]:'');
             if($profile['colors'])$color=$profile['colors'][$index%count($profile['colors'])];
+            $brightness=$sceneProfile['brightness']??$brightness;$color=$sceneProfile['color']??$color;
+            if(isset($sceneProfile['temperature'])||isset($sceneProfile['preset']))$color='';
+            $protected=!empty($r['neverAutoOff'])||preg_match('/bad|dusche|whirlpool/i',($row['roomLabel']??$row['room']).' '.$row['title']);
             $action='unknown'; $reason='Unvollstaendige Daten';
             if (!empty($row['rule']['groupRef'])) {$action='unknown';$reason='Lichtgruppenzuordnung ungueltig; neu pruefen';}
             elseif (!empty($row['rule']['statusOnly'])) {$action='observe';$reason='Nur Statusgruppe; keine Automatikaktion';}
             elseif (empty($r['enabled'])) {$action='disabled';$reason='Noch nicht freigegeben';}
             elseif ($hue!==null&&(!$hue['valid']||!empty($hue['legacyMappings']))) {$reason='Hue-Stromversorgung oder vorhandene Katalogzuordnung prüfen';}
+            elseif ($logical!==null&&(($logical['protocol']??'')==='conflict'||($logical['protocol']??'')==='WLED'&&empty($logical['devices']))) {$reason='Smart-Lichtzuordnung prüfen';}
             elseif ($period==='unknown') {$reason='Ungueltige Zeitgrenzen';}
             elseif ($profileError) {$reason='Ungültige Farbpalette';}
             elseif (!$allowed) {$action='blocked';$reason='Zeitprofil sperrt Automatik';}
@@ -134,14 +149,25 @@ final class IAHAdaptiveLightingCore
                 if($hue!==null&&$power) {$action='observe';$reason=IAHHuePowerTopology::label($hue['state']).'; keine Hue-Einstellung ohne belegte Automatik-Sitzung';}
             } else {
                 // A manual or legacy script activation must never be treated as ours.
-                $action='observe';$reason='Keine Bewegung; Ausschalten erst nach Nachweis einer Automatik-Sitzung';
+                $action='observe';$reason=$protected?'Ausschalten gesperrt: Dusch-/Belegungsschutz oder manuelle Vorgabe':'Keine Bewegung; Ausschalten erst nach Nachweis einer Automatik-Sitzung';
             }
             $items[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],'title'=>$row['title'],'period'=>$period,'proposal'=>$action,
                 'reason'=>$reason,'brightness'=>$brightness,'color'=>$color,'scene'=>$scene,'power'=>$power,'motion'=>$motion,'lux'=>$lux,'status'=>$status,
-                'profiles'=>$profiles,'statusOnly'=>!empty($row['rule']['statusOnly']),'enabled'=>!empty($r['enabled']),'rotation'=>$rotation,'motionRef'=>$motionRef,'luxRef'=>$luxRef,'holdSeconds'=>$hold,'sceneMinutes'=>$slot,'dayStart'=>$r['dayStart']??'05:00','nightStart'=>$r['nightStart']??'22:00'];
+                'profiles'=>$profiles,'sceneProfile'=>$sceneProfile,'neverAutoOff'=>(bool)$protected,'smartStatus'=>$logical,'statusOnly'=>!empty($row['rule']['statusOnly']),'enabled'=>!empty($r['enabled']),'rotation'=>$rotation,'motionRef'=>$motionRef,'luxRef'=>$luxRef,'holdSeconds'=>$hold,'sceneMinutes'=>$slot,'dayStart'=>$r['dayStart']??'05:00','nightStart'=>$r['nightStart']??'22:00'];
+            if($logical!==null&&($logical['protocol']??'')==='WLED'&&$action==='would_on'){
+                $wled=IAHSmartLightingStatus::wledTopology([$ref=>$row],IAHSmartLightingStatus::selectedWled([$ref=>$row]))[$ref]??[];
+                if(!empty($wled['valid'])){
+                    $steps=[];
+                    if($wled['mode']==='knx'&&$logical['supply']===false)$steps[]=['step'=>'knx_on_then_confirm','commandId'=>$wled['commandId'],'statusId'=>$wled['statusId']];
+                    $steps[]=['step'=>'wait_for_confirmed_wled_state','instance'=>$wled['instance']];
+                    $steps[]=['step'=>'native_wled_scene_preview','instance'=>$wled['instance'],'availableRoles'=>array_keys($wled['ids']),
+                        'sceneProfile'=>$sceneProfile,'brightnessPercent'=>$brightness,'color'=>$color];
+                    $items[count($items)-1]['wledPlan']=['state'=>'analysis_only','steps'=>$steps,'note'=>'Preset/Effect und native Skala vor Ausführung prüfen. Keine Aktion.'];
+                }
+            }
             if($hue!==null) {
                 $idx=count($items)-1;$items[$idx]['huePower']=$hue;
-                if($action==='would_on') $items[$idx]['huePlan']=IAHHuePowerTopology::plan($hue,$period,$brightness,$color,$scene);
+                if($action==='would_on') $items[$idx]['huePlan']=IAHHuePowerTopology::plan($hue,$period,$brightness,$color,$scene,$sceneProfile['temperature']??null);
             }
         }
         return ['items'=>$items,'memory'=>$next,'sensorSuggestions'=>self::sensorSuggestions($rows),'deviceActions'=>0];
