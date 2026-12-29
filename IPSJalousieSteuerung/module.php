@@ -324,14 +324,15 @@ class IPSJalousieSteuerung extends IPSModule
     private function tiltSources():array
     {
         $found=[];
-        foreach(IPS_GetInstanceListByModuleID(IAHJalousieCore::DPT5) as $parent){
+        foreach(array_merge(IPS_GetInstanceListByModuleID(IAHJalousieCore::DPT5),IPS_GetInstanceListByModuleID(IAHJalousieCore::DPT20)) as $parent){
             $instance=IPS_GetInstance($parent);
             foreach(IPS_GetChildrenIDs($parent) as $id){
                 $v=IAHJalousieRuntime::metadata($id);
                 if(!$v||!preg_match('~^2/4/(3[2-9]|4[0-46-9]|5[0-3])$~D',$v['ga']))continue;
-                $eligible=$v['receive']&&!$v['emulated']&&!$v['write']&&$v['dimension']===1&&$v['type']===1
+                $encoding=IAHJalousieCore::slatEncoding($v);
+                $eligible=$encoding!==''
                     &&($instance['InstanceStatus']??0)===102&&$v['customAction']===0;
-                $found[]=['id'=>$id,'ga'=>$v['ga'],'name'=>IPS_GetName($parent),'eligible'=>$eligible];
+                $found[]=['id'=>$id,'ga'=>$v['ga'],'name'=>IPS_GetName($parent),'eligible'=>$eligible,'encoding'=>$encoding,'dimension'=>$v['dimension'],'emulated'=>$v['emulated'],'write'=>$v['write']];
             }
         }
         return $found;
@@ -697,6 +698,7 @@ class IPSJalousieSteuerung extends IPSModule
                             $p['matches']>1=>'Mehrere Quellen',
                             !$p['source']=>'DPT und Empfang prüfen',
                             $item['tilt']===null=>'Warte auf Rückmeldung',
+                            !empty($item['states']['tiltFeedback']['emulationEnabled'])=>'Wert · Emulation aktiv',
                             default=>'Wert vorhanden'
                         };
                         $item['slatPlan']=$p;
@@ -803,13 +805,14 @@ class IPSJalousieSteuerung extends IPSModule
             $p=$item['slatPlan']??null;
             if(!$p)continue;
             $slats[]=['name'=>$item['title'],'ga'=>$p['plannedFeedback'],'actor'=>$p['actor'].' / '.$p['object'],
+                'format'=>match($item['states']['tiltFeedback']['encoding']??''){'byte'=>'Byte → %','percent'=>'Prozent',default=>'–'},
                 'variable'=>$p['source']?'#'.$p['source']:'–','status'=>$p['status']??'Analyse aktualisieren',
                 'actual'=>isset($item['tilt'])&&($item['ids']['tiltFeedback']??0)===$p['source']?$item['tilt'].' %':'–',
                 'updated'=>!empty($item['states']['tiltFeedback']['updated'])?date('d.m. H:i:s',$item['states']['tiltFeedback']['updated']):'–'];
         }
         usort($slats,static fn($a,$b)=>strcmp($a['ga'],$b['ga']));
         $slatColumns=[];
-        foreach(['name'=>'Jalousie','ga'=>'Status-GA','actor'=>'Aktor / Objekt','variable'=>'Variable','status'=>'Prüfung','actual'=>'Lamelle Ist','updated'=>'Letzter Wert'] as $name=>$caption)
+        foreach(['name'=>'Jalousie','ga'=>'Status-GA','actor'=>'Aktor / Objekt','variable'=>'Variable','format'=>'Format','status'=>'Prüfung','actual'=>'Lamelle Ist','updated'=>'Letzter Wert'] as $name=>$caption)
             $slatColumns[]=['name'=>$name,'caption'=>$caption,'width'=>'auto','save'=>false];
         $choices=[];
         foreach($rows as $row)$choices[]=['caption'=>$row['title'],'value'=>$row['ref']];
@@ -857,7 +860,7 @@ class IPSJalousieSteuerung extends IPSModule
         $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
             ['type'=>'ExpansionPanel','caption'=>'Lamellenrückmeldungen – 21 Raffstores','items'=>[
-                ['type'=>'Label','caption'=>'KNX DPT 5.001, Empfangen ein, Schreiben und Status emulieren aus. Automatische Zuordnung nur in der Analyse.'],
+                ['type'=>'Label','caption'=>'DPT 5.001 und bestätigte Byte-Instanzen. Nur lesend. Bei aktiver Emulation kann der Wert lokal gesetzt worden sein.'],
                 ['type'=>'List','caption'=>'Rückmeldungen','columns'=>$slatColumns,'values'=>$slats,'rowCount'=>12,'add'=>false,'delete'=>false]
             ]],
             ['type'=>'ExpansionPanel','caption'=>'Küche Fenster – Altaktion und zwei Anzeigeereignisse','items'=>[
