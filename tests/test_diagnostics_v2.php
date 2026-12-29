@@ -150,7 +150,7 @@ class IPSModule {
     public int $InstanceID=9;
     public array $messages=[],$attributes=['Subscribed'=>'[11,12]'],$buffers=[];
     public int $registered=0;
-    public function GetMessageList():array{return $this->messages;}
+    public function GetMessageList():array|false{return !empty($this->properties["noInterface"])?false:$this->messages;}
     public function RegisterMessage(int $id,int $message):void{$this->messages[$id][]=$message;$this->registered++;}
     public function UnregisterMessage(int $id,int $message):void{$this->messages[$id]=array_values(array_diff($this->messages[$id]??[],[$message]));}
     public function ReadAttributeString(string $name):string{return $this->attributes[$name]??'';}
@@ -170,6 +170,9 @@ $dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));
 try {
     $module=new IPSHomeDiagnostics();
     $method=new ReflectionMethod(IPSHomeDiagnostics::class,'subscribe');
+    $module->properties['noInterface']=true;
+    ensure(!$method->invoke($module,[11,12])['available']&&$module->registered===0,'missing interface does not reset subscriptions');
+    $module->properties['noInterface']=false;
     $status=$method->invoke($module,[11,12]);
     ensure($status['active']===2&&$status['repaired']===2,'stored sender filter does not mask missing kernel registrations');
     $method->invoke($module,[11,12]);

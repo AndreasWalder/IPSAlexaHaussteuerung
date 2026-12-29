@@ -20,7 +20,7 @@ class IPSModule
     public function ReadAttributeString($n){return $this->attrs[$n];}
     public function RegisterVariableString($n,...$rest){$this->values[$n]='';}
     public function RegisterVariableBoolean($n,...$rest){$this->values[$n]=false;}
-    public function GetIDForIdent($n){return 9002;}
+    public function GetIDForIdent($n){if(!empty($GLOBALS['batchTest']))return $GLOBALS['controls'][$n]??=110000+count($GLOBALS['controls']);return 9002;}
     public function RegisterVariableInteger($n,...$rest){$this->values[$n]=0;return 9002;}
     public function EnableAction($n){}
     public function RegisterTimer($n,$v,$script){$this->timers[$n]=$v;}
@@ -59,17 +59,17 @@ function IPS_VariableProfileExists($n){return true;}
 function IPS_SetVariableProfileValues(...$args){}
 function IPS_SetVariableProfileAssociation(...$args){}
 function IPS_GetKernelStartTime(){return $GLOBALS['boot'];}
-function IPS_GetInstanceListByModuleID($id){return $id===IAHJalousieCore::MODULE?[800]:($id===IAHHouseMode::MODULE?($GLOBALS['centralInstances']??[]):[]);}
-function IPS_ScriptExists($id){return in_array($id,[500,501,502,17062,49140,26758,44513,53510,28628],true)||isset($GLOBALS["bridgeScripts"][$id]);}
-function IPS_GetScriptContent($id){if(isset($GLOBALS['bridgeScripts'][$id]))return $GLOBALS['bridgeScripts'][$id];return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],17062=>'<?php $Position_lesen=19738; $Position_schreiben=15201; $SchrittStop=28776; $Lamelle_schreiben=14262;',502=>$GLOBALS['shade']};}
+function IPS_GetInstanceListByModuleID($id){if($id===IAHJalousieCore::DPT5&&isset($GLOBALS['slatInstances']))return $GLOBALS['slatInstances'];return $id===IAHJalousieCore::MODULE?[800]:($id===IAHHouseMode::MODULE?($GLOBALS['centralInstances']??[]):[]);}
+function IPS_ScriptExists($id){if(isset($GLOBALS['digests'][$id]))return true;return in_array($id,[500,501,502,17062,49140,26758,44513,53510,28628],true)||isset($GLOBALS["bridgeScripts"][$id]);}
+function IPS_GetScriptContent($id){if(isset($GLOBALS['digests'][$id]))return '<?php';if(isset($GLOBALS['bridgeScripts'][$id]))return $GLOBALS['bridgeScripts'][$id];return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],17062=>'<?php $Position_lesen=19738; $Position_schreiben=15201; $SchrittStop=28776; $Lamelle_schreiben=14262;',502=>$GLOBALS['shade']};}
 function IPS_VariableExists($id){return array_key_exists($id,$GLOBALS['vals']);}
 function IPS_GetVariableList(){return array_keys($GLOBALS['vals']);}
-function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>match($id){101=>501,102=>502,46924,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
+function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>$GLOBALS['actions'][$id]??match($id){101=>501,102=>502,46924,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
 function IPS_HasChanges($id){return false;}
 function IPS_GetParent($id){if(isset($GLOBALS['officeParents'][$id]))return $GLOBALS['officeParents'][$id];return $id<1000?$id+1000:0;}
 function IPS_InstanceExists($id){return $id>=1000;}
-function IPS_GetInstance($id){return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
-function IPS_GetConfiguration($id){if(isset($GLOBALS['kga'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['kga'][$id],'Address3'=>19,'Dimension'=>$id===25297?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if(isset($GLOBALS['officeGa'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['officeGa'][$id],'Address3'=>0,'Dimension'=>$id===15153?3:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
+function IPS_GetInstance($id){if(isset($GLOBALS['types'][$id]))return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$GLOBALS['types'][$id]]];return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
+function IPS_GetConfiguration($id){if(isset($GLOBALS['cfgs'][$id]))return json_encode($GLOBALS['cfgs'][$id]);if(isset($GLOBALS['kga'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['kga'][$id],'Address3'=>19,'Dimension'=>$id===25297?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if(isset($GLOBALS['officeGa'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['officeGa'][$id],'Address3'=>0,'Dimension'=>$id===15153?3:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
 function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
 function GetValue($id){return $GLOBALS['vals'][$id];}
 function IPS_GetObjectIDByIdent($ident,$id){return $id===900&&$ident==='Report'?910:false;}
@@ -191,17 +191,17 @@ class TestOfficeTransfer extends IPSJalousieSteuerung
     }
 }
 function IPS_EventExists($id){return isset($GLOBALS['eventStates'][$id]);}
-function IPS_GetEvent($id){return ['EventType'=>0,'EventActive'=>$GLOBALS['eventStates'][$id],'TriggerVariableID'=>match($id){42536=>13326,50547=>28776,21235=>10698,default=>35491}];}
+function IPS_GetEvent($id){if(isset($GLOBALS['triggers'][$id]))return ['EventType'=>0,'EventActive'=>$GLOBALS['eventStates'][$id],'TriggerVariableID'=>$GLOBALS['triggers'][$id]];return ['EventType'=>0,'EventActive'=>$GLOBALS['eventStates'][$id],'TriggerVariableID'=>match($id){42536=>13326,50547=>28776,21235=>10698,default=>35491}];}
 function IPS_SetEventActive($id,$flag){$GLOBALS['eventStates'][$id]=$flag;}
 function IPS_CreateScript($type){return 9001;}
 function IPS_SetParent($id,$parent){$GLOBALS['officeParents'][$id]=$parent;}
 function IPS_SetName($id,$name){}
-function IPS_GetChildrenIDs($id){return $id===59828?[17756]:[];}
-function IPS_LinkExists($id){return $id===17756;}
-function IPS_GetLink($id){return ['TargetID'=>$GLOBALS['linkTarget']];}
-function IPS_SetLinkTargetID($id,$target){$GLOBALS['linkTarget']=$target;}
+function IPS_GetChildrenIDs($id){if(isset($GLOBALS['children'][$id]))return $GLOBALS['children'][$id];return $id===59828?[17756]:[];}
+function IPS_LinkExists($id){if(isset($GLOBALS['targets'][$id]))return true;return $id===17756;}
+function IPS_GetLink($id){if(isset($GLOBALS['targets'][$id]))return ['TargetID'=>$GLOBALS['targets'][$id]];return ['TargetID'=>$GLOBALS['linkTarget']];}
+function IPS_SetLinkTargetID($id,$target){if(isset($GLOBALS['targets'][$id])){$GLOBALS['targets'][$id]=$target;return;}$GLOBALS['linkTarget']=$target;}
 function IPS_SetScriptContent($id,$contents){$GLOBALS['bridgeScripts'][$id]=$contents;}
-function IPS_SetVariableCustomAction($id,$action){if(empty($GLOBALS['rejectAction']))$GLOBALS['inputAction']=$action;}
+function IPS_SetVariableCustomAction($id,$action){if(isset($GLOBALS['actions'][$id])){if(($GLOBALS['failure']??0)!==$id)$GLOBALS['actions'][$id]=$action;return;}if(empty($GLOBALS['rejectAction']))$GLOBALS['inputAction']=$action;}
 $test=new TestOfficeTransfer();
 $test->Create();
 $test->props=array_replace($module->props,['OfficeManualWidget'=>true,'OwnershipConfirmed'=>false,'ControlEnabled'=>false]);
@@ -308,5 +308,53 @@ $n=$noticeSample(1,25);
 runtimeCheck($n['active'],'gust notice');
 for($i=11;$i<611;$i+=10)$n=$noticeSample($i,14,$n);
 runtimeCheck($n['active']&&!$noticeSample(611,14,$n)['active'],'continuous calm releases warning');
+// Full-house transition and failure recovery with no bus actions.
+$batchTest=true;$controls=[];$eventStates=[];$targets=[];$actions=[];$children=[];$officeParents=[59828=>14818,54819=>14818];
+$module=new class extends IPSJalousieSteuerung {
+    protected function officeHash(int $id):string{return $GLOBALS['digests'][$id];}
+};
+$module->Create();
+$constants=(new ReflectionClass(IPSJalousieSteuerung::class))->getConstants();
+$cat=[];$all=[];$slatInstances=[];
+foreach($constants['HOUSE_CHANNELS'] as $input=>[$n,$parent,$auto,$action,$digest,$set,$feedback,$tilt,$stop,$link]){
+    $room=$n===0?'buero':'room'.$n;$floor=$n<12&&$n?'OG':'EG';$folder=$floor==='OG'?54819:59828;
+    $cat[$room]=['floor'=>$floor,'domains'=>['jalousie'=>['single'=>['title'=>$room,'wert'=>$input,'lesen'=>$feedback]]]];
+    $ref=hash('sha256',json_encode([$room,'domains','jalousie','single']));
+    $all[]=array_replace($one,['ref'=>$ref,'room'=>$room,'title'=>$room,'floor'=>$floor,'legacyAction'=>$input,'legacyScript'=>$action,
+        'positionFeedback'=>$feedback,'catalogPosition'=>$feedback,'positionSet'=>$set,'tiltSet'=>$tilt,'stop'=>$stop,
+        'doorPolicy'=>'unknown','lockPolicy'=>'unknown','reviewed'=>false,'safetyVerified'=>false]);
+    $actions[$input]=$action;$digests[$action]=$digest;$vals[$input]=100;$vals[$auto]=false;
+    $officeParents[$input]=$officeParents[$auto]=$parent;$officeParents[$link]=$folder;$children[$folder][]=$link;$targets[$link]=$input;
+    foreach([[$set,5],[$feedback,4],[$stop,2],[$tilt,7],[$tilt?120000+$n:0,9]] as [$id,$g]){
+        if(!$id)continue;
+        $p=([21163=>35707,38429=>27789,10698=>14588,51366=>43006,58504=>45441,24808=>59062,13472=>14875,22353=>42253,53020=>28173,
+            33056=>13394,36836=>11940,52428=>50101,30907=>32826,28030=>38282,59422=>37190,45488=>54930,13524=>41104,42100=>59816,59520=>19328][$id]??200000+$id);
+        $officeParents[$id]=$p;$types[$p]=$g===2?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5;
+        $vals[$id]=$g===2?false:100;$cfgs[$p]=['Address1'=>2,'Address2'=>$g===9?4:$g,'Address3'=>$g===9?$n+27:$n,'Dimension'=>$g===2&&$tilt?($n===16?8:7):1,'CapabilityReceive'=>true,'CapabilityWrite'=>true];
+        if($g===9){$slatInstances[]=$p;$children[$p]=[$id];}
+    }
+}
+foreach($constants['HOUSE_DOORS'] as $contacts)foreach($contacts as $id=>$sub){
+    $vals[$id]=false;$officeParents[$id]=300000+$id;$cfgs[300000+$id]=['GroupAddress1'=>6,'GroupAddress2'=>2,'GroupAddress3'=>$sub];
+}
+foreach($constants['HOUSE_EVENTS'] as $id=>[$scriptId,$trigger,$digest]){
+    $eventStates[$id]=$id%2===0;$officeParents[$id]=$scriptId;$triggers[$id]=$trigger;$digests[$scriptId]=$digest;
+}
+$updated=array_fill_keys(array_keys($vals),time());
+$catalog='<?php return '.var_export($cat,true).';';
+$module->props=array_replace($module->props,['Active'=>true,'CatalogScriptID'=>500,'Mappings'=>json_encode($all),'OfficeOnly'=>true,'OfficeManualWidget'=>true,
+    'WindID'=>52763,'GustID'=>31520,'WindMax'=>50.0,'GustMax'=>40.0]);
+$original=[$actions,$targets,$eventStates,$module->props,$calls];
+$check=$module->HouseTransfer('check');
+runtimeCheck(str_contains($check,'26 Kanäle')&&count($targets)===26,'house check '.$check);
+$vals[12464]=true;
+runtimeCheck(str_contains($module->HouseTransfer('confirmedManual'),'Tür offen'),'open door blocks');
+$vals[12464]=false;$failure=25136;
+$failed=$module->HouseTransfer('confirmedManual');
+runtimeCheck(str_contains($failed,'Zurückgesetzt')&&$original===[$actions,$targets,$eventStates,$module->props,$calls],'atomic recovery '.$failed);
+$failure=0;$ok=$module->HouseTransfer('confirmedManual');
+runtimeCheck(count(array_unique($targets))===26&&!array_filter($eventStates)&&count(array_unique($actions))===1&&$original[4]===$calls,'house transfer '.$ok);
+$restore=$module->HouseTransfer('restore');
+runtimeCheck($original===[$actions,$targets,$eventStates,$module->props,$calls],'whole house restore '.$restore);
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
 

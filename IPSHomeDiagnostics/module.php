@@ -56,12 +56,17 @@ class IPSHomeDiagnostics extends IPSModule
             $this->WriteAttributeString('Subscribed','[]');
             return ['expected'=>count($ids),'active'=>0,'missing'=>count($ids),'repaired'=>0,'available'=>false];
         }
+        $unavailable=['expected'=>count($ids),'active'=>0,'missing'=>count($ids),'repaired'=>0,'available'=>false];
+        $messages=$this->GetMessageList();
+        if(!is_array($messages))return $unavailable;
         // Persist desired sender filter first, then reconcile the actual SDK message registrations.
         $this->WriteAttributeString('Subscribed',IAHLightingCatalog::json($ids));
-        $plan=IAHHomeDiagnosticsCore::subscriptionPlan($ids,$this->GetMessageList(),VM_UPDATE);
+        $plan=IAHHomeDiagnosticsCore::subscriptionPlan($ids,$messages,VM_UPDATE);
         foreach($plan['remove'] as $id) $this->UnregisterMessage($id,VM_UPDATE);
         foreach($plan['add'] as $id) $this->RegisterMessage($id,VM_UPDATE);
-        $verified=IAHHomeDiagnosticsCore::subscriptionPlan($ids,$this->GetMessageList(),VM_UPDATE);
+        $messages=$this->GetMessageList();
+        if(!is_array($messages))return $unavailable;
+        $verified=IAHHomeDiagnosticsCore::subscriptionPlan($ids,$messages,VM_UPDATE);
         return ['expected'=>count($ids),'active'=>count(array_intersect($ids,$verified['active'])),
             'missing'=>count($verified['add']),'repaired'=>count(array_diff($plan['add'],$verified['add'])),'available'=>true];
     }
