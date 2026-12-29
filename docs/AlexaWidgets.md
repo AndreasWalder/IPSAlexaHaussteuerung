@@ -113,3 +113,9 @@ Unter „Zentrale Jalousien-Szenen“ wird jede Szene einmal angelegt. In der Ze
 „Offen“, „Geschlossen“, „Beschattung“, „Mitte“ und „Lüften“ verwenden die zugehörigen Gerätevorgaben. „Eigene Werte“ verwendet nur die Prozentfelder derselben Zeile. Lamelle -1 überspringt den Lamellenbefehl. 0 sendet ausdrücklich 0 %. Position wird zuerst angefahren, die Lamelle erst nach neuer Positionsrückmeldung. Für Rollläden ohne Lamelle -1 wählen. Wiederverwendbare Profile vor der Zuordnung speichern und das Formular neu öffnen.
 
 Im Widget 1.9.0 und im WebFront „Ausführen“ oder „Stopp“ verwenden. Die vorhandene Alexa-Jalousieansicht öffnet für neue Szenen beim Antippen von Auf oder Zu erst ein Menü mit Ausführen und Stopp. Die bisherigen Gruppen aus Build 88 behalten ihre gemeinsamen Befehle. Die Wintergarten-Tür wird nur durch eine eigene Zuordnungszeile in eine Szene aufgenommen. Geänderte Ziele erfordern eine aktuelle Anzeige.
+
+## Build 90 – Automatische Rückkehr zur Startseite
+
+In IPSAlexaHaussteuerung unter „Alexa Widgets – Konfigurator“ → „Jalousien“ die Sekunden bis zur Rückkehr einstellen. 60 Sekunden sind voreingestellt. 0 deaktiviert die Rückkehr, maximal sind 3600 Sekunden möglich. Nach Übernehmen „Status jetzt aktualisieren“ wählen. Das Paket IAHJalousien 1.10.0 einmalig auf den Echos aktualisieren.
+
+Die Dauer gilt zentral für das Jalousie-Widget. Jedes Echo misst die Zeit seit der letzten Bedienung unabhängig. Statusmeldungen verlängern die Zeit nicht. Die Kachel zeigt anschließend wieder Erdgeschoss, Obergeschoss, Ganzes Haus und Szene. Laufende Fahrten bleiben unverändert. Bei pausierter Anzeige kann die Rückkehr erst nach dem Aufwecken sichtbar werden. Licht, Allgemein und Hausmusik haben keine internen Unterseiten. Die Einstellung schließt keine externen Seiten oder Skills.

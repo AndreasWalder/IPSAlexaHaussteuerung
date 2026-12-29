@@ -145,10 +145,27 @@ def blinds_doc():
         {'type':'Container','width':'100%','height':dp(h+' * 0.80'),'display':dp("PageKey == 'home' ? 'normal' : 'none'"),'items':home},
         {'type':'Container','width':'100%','height':dp(h+' * 0.80'),'display':dp("PageKey != 'home' ? 'normal' : 'none'"),'items':[empty,*detail_items,pages('Offset',page+'.rows.length',detail)]},
         footer]
+    # Only local user interaction resets the clock. DataStore updates do not.
+    def track(node):
+        if isinstance(node,list):
+            for child in node:track(child)
+        elif isinstance(node,dict):
+            if node.get('type')=='TouchWrapper':
+                touch=local(dp('elapsedTime'),'LastTouch')
+                press=node['onPress']
+                if press['type']=='Sequential':
+                    press['commands'].append(touch)
+                else:
+                    node['onPress']={'type':'Sequential','commands':[touch,press]}
+            for child in node.values():track(child)
+    track(items)
+    idle={'minimumDelay':1000,
+          'when':dp("PageKey != 'home' && state && state.homeSeconds > 0 && elapsedTime - LastTouch >= state.homeSeconds * 1000"),
+          'commands':[local('home','PageKey'),local(0,'Offset'),local(0,'FloorOffset')]}
     return {'type':'APL','version':'1.9','theme':'dark','extensions':[{'name':'DataStore','uri':'alexaext:datastore:10'}],
        'settings':{'DataStore':{'dataBindings':[{'namespace':'iah.home.widgets','key':'blinds','dataBindingName':'state','dataType':'OBJECT'}]}},
        'mainTemplate':{'parameters':[],'items':[{'type':'Frame','width':'100vw','height':'100vh','backgroundColor':bg,
-          'item':{'type':'Container','id':'blindNavigation','bind':[{'name':'PageKey','type':'string','value':'home'},{'name':'Offset','type':'number','value':0},{'name':'FloorOffset','type':'number','value':0}],'paddingLeft':dp(w+' * 0.04'),'paddingRight':dp(w+' * 0.04'),
+          'item':{'type':'Container','id':'blindNavigation','handleTick':[idle],'bind':[{'name':'LastTouch','type':'number','value':0},{'name':'PageKey','type':'string','value':'home'},{'name':'Offset','type':'number','value':0},{'name':'FloorOffset','type':'number','value':0}],'paddingLeft':dp(w+' * 0.04'),'paddingRight':dp(w+' * 0.04'),
                   'paddingTop':dp(h+' * 0.018'),'paddingBottom':dp(h+' * 0.018'),
                   'height':'100%','width':'100%','items':items}}]}}
 
@@ -213,6 +230,6 @@ def main():
                 'name':title,'description':'IP-Symcon Haussteuerung – '+title,'keywords':['Haussteuerung',title],
                 'iconUri':'https://d3ozx4qyxcxwzd.cloudfront.net/default_icon.png',
                 'previews':['https://d3ozx4qyxcxwzd.cloudfront.net/default_preview.png']}}]}},
-            'manifest':{'id':package,'version':'1.9.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
+            'manifest':{'id':package,'version':'1.10.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
                 'presentationDefinitions':[{'url':'presentations/default.tpl'}],'appliesTo':"${viewport.mode == 'HUB'}"}})
 if __name__=='__main__':main()

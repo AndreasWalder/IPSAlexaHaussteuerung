@@ -211,16 +211,23 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
         foreach(['EG','OG','ALL','SCENES'] as $i=>$target){
             widgetCheck($home[$i]['onPress']['commands'][1]['value']===$target&&!str_contains(json_encode($home[$i]),'SendEvent'),'navigation only');
         }
+        $nav=$doc['mainTemplate']['items'][0]['item'];
+        $timer=$nav['handleTick'][0];
+        widgetCheck(str_contains($timer['when'],'state.homeSeconds > 0')&&str_contains($timer['when'],'elapsedTime - LastTouch >= state.homeSeconds * 1000'),'timeout disabled at zero and based on last touch');
+        widgetCheck(array_column($timer['commands'],'value','property')===['PageKey'=>'home','Offset'=>0,'FloorOffset'=>0]&&!str_contains(json_encode($timer),'SendEvent'),'only reset navigation');
         $roomButtons=0;$backButtons=0;
         $checkNavigation=function($node)use(&$checkNavigation,&$roomButtons,&$backButtons){
             if(!is_array($node))return;
             $steps=$node['onPress']['commands']??[];
+            if(($node['type']??'')==='TouchWrapper'){
+                widgetCheck((array_column($steps,'value','property')['LastTouch']??null)==='${elapsedTime}','every button restarts idle period');
+            }
             foreach($steps as $idx=>$step){
                 if(($step['property']??'')!=='PageKey')continue;
                 $target=(string)$step['value'];
                 if(str_contains($target,'.next')){
                     ++$roomButtons;
-                    widgetCheck(array_column($steps,'property')===['FloorOffset','PageKey','Offset']
+                    widgetCheck(array_column($steps,'property')===['FloorOffset','PageKey','Offset','LastTouch']
                         &&$steps[0]['value']==='${Offset}'&&$steps[2]['value']===0
                         &&str_contains($target,'rows[Offset + '),'resolve selected room before resetting the page');
                 }elseif(str_contains($target,'.parent')){
@@ -232,7 +239,7 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
         };
         $checkNavigation($doc);
         widgetCheck($roomButtons===6&&$backButtons===1,'all room labels, arrows and back covered');
-        widgetCheck($manifest['manifest']['version']==='1.9.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
+        widgetCheck($manifest['manifest']['version']==='1.10.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
         widgetCheck(str_contains($serialized,'PageKey')&&str_contains($serialized,'Offset')&&str_contains($serialized,'SetValue'),'local navigation and pagination');
         widgetCheck(count(array_filter($commands,static fn($c)=>str_contains((string)($c['arguments'][3]??''),'state.details[PageKey]')))===18,'three dynamic detail rows with six actions');
     }
@@ -472,6 +479,11 @@ $fake->props+=$modeConfig+['WidgetModeStatusId'=>333,'WidgetModeDayValue'=>'true
 $GLOBALS['widgetValues']=[333=>true];
 $snapshot=new ReflectionMethod($fake,'widgetSnapshot');
 $ctx=['catalog'=>$catalog,'rules'=>$modeRules];
+foreach([0=>0,37=>37,-1=>0,3601=>3600] as $input=>$seconds){
+    $fake->props['WidgetBlindHomeSeconds']=$input;
+    widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['homeSeconds']===$seconds,'central idle setting bounded');
+}
+unset($fake->props['WidgetBlindHomeSeconds']);
 widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='day','snapshot reads actual live day value');
 $GLOBALS['widgetValues'][333]=false;
 widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='night','snapshot observes changed actual mode');
