@@ -537,7 +537,7 @@ $windTest['officeWind']=['at'=>time(),'remainingSeconds'=>450];
 $GLOBALS['widgetValues'][801]=json_encode($windTest);
 widgetCheck(str_contains($probePanel($probeEcho)['can_blinds'],'Windsperre'),'wind hold visible');
 $GLOBALS['widgetValues'][801]=$savedReport;
-foreach(['blocked','ready','warning','stop'] as $case){
+foreach(['blocked','ready','warning','stop','invalid'] as $case){
     passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/test_blind_renderer.php').' '.$case,$exitCode);
     widgetCheck($exitCode===0,'blind renderer '.$case);
 }

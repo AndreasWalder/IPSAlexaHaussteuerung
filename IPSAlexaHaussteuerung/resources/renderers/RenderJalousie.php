@@ -360,8 +360,9 @@ if ($targetEntityId === '' && $entityIdIn !== '' && ($jal_starts_with($entityIdI
 
 /* Synonyme + Prozent */
 if ($actionNorm==='lüften') $actionNorm='lueften';
-if (($rawA2!==null && !is_string($rawA2)) || (is_string($rawA2) && $rawA2!=='' && $targetEntityId===''
-    && in_array(j_norm((string)$rawA1),['close','open','zu','auf','schließen','öffnen'],true))) {
+if (($rawA1!==null&&!is_string($rawA1)) || ($rawA2!==null&&!is_string($rawA2))
+    || ($targetEntityId==='' && is_string($rawA1) && in_array(j_norm($rawA1),['close','open','zu','auf','schließen','öffnen'],true)
+        && ($rawA2!==null && $rawA2!=='' || in_array(j_norm($rawA1),['open','close','zu','auf'],true)))) {
     $actionNorm=''; $number=$prozent=null;
     $speech='Bitte wähle eine Jalousie aus.';
 }

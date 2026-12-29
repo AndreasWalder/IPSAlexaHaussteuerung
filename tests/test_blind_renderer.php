@@ -19,6 +19,19 @@ function RequestAction($id,$v){
     if($GLOBALS['scenario']==='warning')trigger_error('controller rejected',E_USER_WARNING);
     return true;
 }
+function IPS_RunScriptWaitEx($id,$params){
+    $GLOBALS['calls'][]=$id;
+    return 'Warning: broken output';
+}
+if($scenario==='invalid'){
+    $_IPS=['payload'=>json_encode(['route'=>'jalousie','S'=>['RENDER_JALOUSIE'=>99]])];
+    ob_start();
+    require __DIR__.'/../IPSAlexaHaussteuerung/resources/renderers/Route_allRenderer.php';
+    $response=json_decode(ob_get_clean(),true,512,JSON_THROW_ON_ERROR);
+    if(empty($response['ok'])||!str_contains($response['data']['speech'],'Rückmeldung')||$calls!==[99])
+        throw new RuntimeException('invalid response must not trigger a retry');
+    return;
+}
 $fixture=tempnam(sys_get_temp_dir(),'blind');
 file_put_contents($fixture,'<?php return '.var_export(['kueche'=>['floor'=>'EG','domains'=>['jalousie'=>[
     'fenster'=>['title'=>'Küche Fenster','wert'=>21,'lesen'=>22]]]]],true).';');

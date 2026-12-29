@@ -549,10 +549,14 @@ ck339(IPS_GetScriptContent(40)===$originalProd
 /** V3.3.17 – one top-level reset clears only temporary reports,
  * inventories and selected checkboxes; never rewrites EDIT or PROD. */
 $resetForm=json_decode($mod->GetConfigurationForm(),true,512,JSON_THROW_ON_ERROR);
+$libraryMeta=json_decode(file_get_contents(__DIR__.'/../library.json'),true);
+ck339(($resetForm['elements'][0]['type']??'')==='Label'
+    && str_contains($resetForm['elements'][0]['caption'],'Version '.$libraryMeta['version'].' · Build '.$libraryMeta['build']),
+    'Show installed version and build before controls');
 ck339(
-    ($resetForm['elements'][0]['items'][0]['onClick']??'')==='RCC_ResetAllCheckCaches($id);'
-    && !empty($resetForm['elements'][0]['items'][0]['confirm']),
-    'The reset button must be FIRST in the RoomsCatalogConfigurator and require confirmation'
+    ($resetForm['elements'][1]['items'][0]['onClick']??'')==='RCC_ResetAllCheckCaches($id);'
+    && !empty($resetForm['elements'][1]['items'][0]['confirm']),
+    'The reset button must be the first control below the version in the RoomsCatalogConfigurator and require confirmation'
 );
 $attributesToClear=[
     'SuggestionPreview'=>'{}','DiscoveryCandidates'=>'{}','DiscoveryInventory'=>'{}',

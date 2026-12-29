@@ -504,7 +504,8 @@ try {
         $flags['setDomainFlag'] = 'jalousie';
         $failure='';
         try {
-        $data = IPS_RunScriptWaitEx((int)$S['RENDER_JALOUSIE'], [
+            if(empty($S['RENDER_JALOUSIE']))throw new RuntimeException('missing renderer');
+            $data = IPS_RunScriptWaitEx((int)$S['RENDER_JALOUSIE'], [
             'payload' => json_encode([
                 'aplSupported'    => $aplSupported,
                 'action'          => $action,
@@ -525,7 +526,7 @@ try {
         ]);
         } catch(Throwable $e) {
             $data=null;
-            $failure='script_exception';
+            $failure=empty($S['RENDER_JALOUSIE'])?'missing_renderer':'script_exception';
         }
         $dataArr=is_string($data)?json_decode($data,true):$data;
         if(!is_array($dataArr)||!isset($dataArr['speech'])){
