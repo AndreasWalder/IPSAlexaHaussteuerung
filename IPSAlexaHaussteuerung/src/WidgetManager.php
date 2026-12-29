@@ -264,10 +264,10 @@ final class IAHWidgetManager
             foreach(IJSNamedScenes::read((string)($cfg['NamedScenes']??'[]'),$mappings,
                 (string)($cfg['ScenePrograms']??'[]'),(string)($cfg['SceneProfiles']??'[]')) as $group=>$def){
                 $buttons=$actions('ALL',$group,$def['refs'],$def);
-                $active=false;
-                foreach(self::BLIND_SCENES as $i=>$unused)if($buttons['action'.$i])$active=true;
-                if(isset($def['targets']))$active=!empty($buttons['actionRun']);
-                $scenes[]=['program'=>isset($def['targets']),'title'=>$def['title'],'status'=>count($def['refs']).' zugeordnet'.($active?'':' · gesperrt'),
+                // Programs expose Run and Stop only. Stop alone cannot start a program.
+                $program=isset($def['targets']);
+                $active=$program?!empty($buttons['actionRun']):in_array(true,$buttons,true);
+                $scenes[]=['program'=>$program,'title'=>$def['title'],'status'=>count($def['refs']).' zugeordnet'.($active?'':' · gesperrt'),
                     'floor'=>'ALL','next'=>'','scope'=>'scene']+$buttons;
             }
         }catch(InvalidArgumentException $e){$hint='Szenenliste prüfen';}
