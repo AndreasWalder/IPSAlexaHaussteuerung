@@ -225,6 +225,17 @@ if (isset($GF['section']) && is_array($GF['section'])) $floorSectionDefault = ar
    ========================= */
 $entity2Var     = [];
 $entity2PosRead = [];
+$blindViews=[];$boundViews=[];
+if(function_exists('IJS_VisualRoutes')&&function_exists('IPS_GetInstanceListByModuleID')){
+    foreach(IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}') as $controller){
+        foreach(json_decode(IJS_VisualRoutes($controller,(int)$roomsFileId),true)?:[] as $inputId=>$route){
+            if(isset($blindViews[$inputId])||!IPS_VariableExists($route['control'])||IPS_GetParent($route['control'])!==$controller){
+                $blindViews[$inputId]=['control'=>0];continue;
+            }
+            $blindViews[$inputId]=$route;
+        }
+    }
+}
 $baseRows       = [];
 
 $defaultIconFile = (string)($GJ['icon'] ?? '');
@@ -254,6 +265,10 @@ foreach ($ROOMS as $roomKey => $def) {
         $floorKey = $floorKeyUnit !== '' ? $floorKeyUnit : ($roomFloor !== '' ? $roomFloor : '');
 
         $entityId = 'jalousie.'.$roomKey.'.'.$unitKey;
+        if(isset($blindViews[$wert])){
+            $route=$blindViews[$wert];$boundViews[$entityId]=$route;
+            $wert=(int)$route['control'];$lesen=(int)($route['feedback']??0);
+        }
         $entity2Var[$entityId] = $wert;
         if ($lesen > 0) $entity2PosRead[$entityId] = $lesen;
 
@@ -597,6 +612,15 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
                 case 'lueften':    $valueToWrite = 20;  break;
                 case 'beschatten': $valueToWrite = 70;  break;
             }
+        }
+        if(isset($boundViews[$targetEntityId])){
+            if($percent!==null&&!in_array((int)$percent,[0,100],true)
+                ||($actionNorm==='beschatten'&&!empty($boundViews[$targetEntityId]['office']))){
+                echo json_encode(['speech'=>'Für diese Jalousie bitte eine verfügbare Position auswählen.','reprompt'=>'','apl'=>null,'endSession'=>false]);
+                return;
+            }
+            if($percent===null&&$actionNorm==='lueften')$valueToWrite=70;
+            if($percent===null&&$actionNorm==='beschatten')$valueToWrite=888;
         }
         if ($valueToWrite !== null) {
             $logKV('WRITE', ['entityId'=>$targetEntityId,'wertVarId'=>$wertId,'value'=>$valueToWrite]);

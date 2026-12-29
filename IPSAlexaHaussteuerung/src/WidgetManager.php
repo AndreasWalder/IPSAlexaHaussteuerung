@@ -200,7 +200,7 @@ final class IAHWidgetManager
                 $hash=$ok&&$count?hash('sha256',serialize(['widget-blind-detail-v1',$controllerId,$rawConfig,$catalogHash,$floor,$group,$scene])):'';
                 $key=false;
                 if($office&&$extended&&$floor==='EG'&&count($refs)===1&&$group==='DEVICE:'.$refs[0]
-                    &&in_array($scene,['open','close','middle','stop'],true)){
+                    &&(in_array($scene,['open','close','middle','stop'],true)||($scene==='vent'&&!empty($items[$refs[0]]['views']['office'])&&($items[$refs[0]]['views']['state']??'')==='linked'))){
                     $ref=$refs[0];
                     if(($live[$ref]['room']??'')==='buero'&&($items[$ref]['officeKey']??'')==='bereit'
                         &&($mappings[$ref]['legacyAction']??0)===28*1000+160&&($live[$ref]['legacyAction']??0)===28*1000+160){

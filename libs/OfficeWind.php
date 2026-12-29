@@ -13,6 +13,28 @@ final class IAHOfficeWind
         }catch(Throwable $e){return [];}
     }
 
+    public static function notice(array $before,array $state,float $windLimit,float $gustLimit):array
+    {
+        $now=$state['at'];$old=!empty($before['active']);$high=false;$valid=true;$low=true;
+        foreach(['wind'=>$windLimit,'gust'=>$gustLimit] as $key=>$limit){
+            if($limit<=0)continue;
+            $sample=$state[$key]??[];$v=$sample['value']??null;$age=$now-($sample['updated']??0);
+            if(empty($sample['available'])||(!is_int($v)&&!is_float($v))||!is_finite($v)||$v<0||$age<0||$age>$state['maxAge']){
+                $valid=false;continue;
+            }
+            if($v>=$limit)$high=true;
+            if($v>max(0,$limit-5))$low=false;
+        }
+        $since=0;$active=$old||$high;
+        if($windLimit<=0&&$gustLimit<=0)$active=false;
+        elseif($old&&$valid&&$low&&!$high){
+            $gap=$now-($before['at']??0);
+            $since=$gap>=0&&$gap<=25&&($before['since']??0)>0?$before['since']:$now;
+            if($now-$since>=600)$active=false;
+        }
+        return ['active'=>$active,'at'=>$now,'since'=>$active?$since:0,'valid'=>$valid,'windLimit'=>$windLimit,'gustLimit'=>$gustLimit];
+    }
+
     public static function evaluate(array $before,array $wind,array $gust,float $w,float $g,int $age,int $now):array
     {
         $reason=[];

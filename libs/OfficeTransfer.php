@@ -90,6 +90,7 @@ BRIDGE
         $current=IPS_GetVariable(self::INPUT)['VariableCustomAction'];
         if(!in_array($current,[self::ORIGINAL,$b['bridge']],true))throw new RuntimeException('Fremde Aktion bleibt erhalten.');
         foreach(self::OBSERVERS as $id=>$unused)$this->verifyObserver($id);
+        if(isset($b['ref']))$this->visualRestore($b['ref']);
         if($current!==self::ORIGINAL)IPS_SetVariableCustomAction(self::INPUT,self::ORIGINAL);
         if(IPS_GetVariable(self::INPUT)['VariableCustomAction']!==self::ORIGINAL)throw new RuntimeException('Aktion nicht wiederhergestellt.');
         foreach(self::OBSERVERS as $id=>$unused){

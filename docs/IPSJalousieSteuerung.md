@@ -51,3 +51,11 @@ Der Pilot gilt ausschließlich für das Büro. Die übrigen Kanäle behalten ihr
 5. „Alte Steuerung wiederherstellen“ verbindet die Originalaktion wieder und stellt die vorherigen Ereigniszustände her. Das inaktive Eingangsskript bleibt zur Wiederverwendung bestehen. Vor Modulwechsel, Deinstallation oder Abschalten der manuellen Einzelbedienung zuerst wiederherstellen.
 
 Die optionalen Wind- und Kontaktprüfungen sperren nach Übernahme neue Fahrbefehle. Sie lösen keine Schutzfahrt aus und halten laufende Fahrten nicht selbst an. Stop bleibt von diesen beiden Prüfungen ausgenommen. Der Kontakt benötigt eine bestätigte Polarität, geprüften Schutz und frische Daten. Ohne diese Prüfungen nur bei freiem Fahrweg und unter Sicht bedienen.
+
+## Build 66 – Visualisierung nach der Übernahme
+
+WebFront und Tile Home verwenden die gemeinsamen EG-/OG-Verknüpfungen. Beim nächsten Analyselauf nach der manuellen Büro-Übernahme oder der geprüften Einzelfreigabe im regulären Modul wird das eindeutige Linkziel gesichert und auf den jeweiligen Modulbefehl umgestellt. Die bestehende Struktur und die alten Gruppeneingänge bleiben erhalten. Bei fremdem Ziel oder fehlender Zuordnung die Hausanalyse unter views prüfen. Die Rückkehr zur vorherigen Büro-Steuerung stellt den Link wieder her.
+
+Die Positionsanzeige kommt vom KNX-Rückmeldeobjekt. Für die übernommene Büro-Einzelbedienung gelten Auf 0 %, Mitte 44 %, Lüften 70 %, Zu 100 % sowie Stop. Der Alexa-Renderer nutzt die Einzelroute und die direkte KNX-Rückmeldung. Für beliebige Zwischenwerte steht über diese Einzelroute kein freier Prozentbefehl zur Verfügung. Beim Büro ist Beschatten nicht eingerichtet. Das Widget danach über „Status jetzt aktualisieren“ neu laden.
+
+Die Froggit-Vorwarnung löst bei Wind ab 20 km/h oder Böen ab 25 km/h eine Zustandsänderung aus. Sie löst keine Fahrt aus und ändert weder KNX-Alarm noch Schutzgrenzen. Wieder scharf nach zehn Minuten mit beiden Messwerten mindestens 5 km/h unter ihrer Warnschwelle. In „Automatische Durchsagen“ die Vorlagen aktualisieren, Echo auswählen und „Windvorwarnung Raffstores“ aktivieren. Vor Freigabe mit der Testfunktion prüfen. Keine Sicherheitsfunktion.

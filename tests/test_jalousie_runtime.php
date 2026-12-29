@@ -19,7 +19,9 @@ class IPSModule
     public function WriteAttributeString($n,$v){$this->attrs[$n]=$v;}
     public function ReadAttributeString($n){return $this->attrs[$n];}
     public function RegisterVariableString($n,...$rest){$this->values[$n]='';}
-    public function RegisterVariableInteger($n,...$rest){$this->values[$n]=0;}
+    public function RegisterVariableBoolean($n,...$rest){$this->values[$n]=false;}
+    public function GetIDForIdent($n){return 9002;}
+    public function RegisterVariableInteger($n,...$rest){$this->values[$n]=0;return 9002;}
     public function EnableAction($n){}
     public function RegisterTimer($n,$v,$script){$this->timers[$n]=$v;}
     public function SetTimerInterval($n,$v){$this->timers[$n]=$v;}
@@ -181,6 +183,10 @@ function IPS_SetEventActive($id,$flag){$GLOBALS['eventStates'][$id]=$flag;}
 function IPS_CreateScript($type){return 9001;}
 function IPS_SetParent($id,$parent){$GLOBALS['officeParents'][$id]=$parent;}
 function IPS_SetName($id,$name){}
+function IPS_GetChildrenIDs($id){return $id===59828?[17756]:[];}
+function IPS_LinkExists($id){return $id===17756;}
+function IPS_GetLink($id){return ['TargetID'=>$GLOBALS['linkTarget']];}
+function IPS_SetLinkTargetID($id,$target){$GLOBALS['linkTarget']=$target;}
 function IPS_SetScriptContent($id,$contents){$GLOBALS['bridgeScripts'][$id]=$contents;}
 function IPS_SetVariableCustomAction($id,$action){if(empty($GLOBALS['rejectAction']))$GLOBALS['inputAction']=$action;}
 $test=new TestOfficeTransfer();
@@ -189,7 +195,8 @@ $test->props=array_replace($module->props,['OfficeManualWidget'=>true,'Ownership
 $one=json_decode($test->props['Mappings'],true)[0];
 $one['legacyRetired']=false;
 $test->props['Mappings']=json_encode([$one]);
-$officeParents+=[24205=>40042,28160=>40042,44986=>28628,21235=>53510,52839=>15153];
+$linkTarget=28160;
+$officeParents+=[59828=>14818,17756=>59828,24205=>40042,28160=>40042,44986=>28628,21235=>53510,52839=>15153];
 $officeGa[15153]=6;
 $vals+=[24205=>false,28160=>100,52839=>false];
 $updated+=[24205=>time(),28160=>time(),52839=>time()];
@@ -202,6 +209,12 @@ runtimeCheck($eventStates===[44986=>true,21235=>false]&&$inputAction===44513&&$t
 $rejectAction=false;
 $result=$test->OfficeTransfer('apply');
 runtimeCheck($inputAction===9001&&!$eventStates[44986]&&$calls===$prev,'transfer does not move: '.$result);
+$test->Tick();
+$visualReport=json_decode($test->GetReport(),true);
+runtimeCheck($linkTarget===9002&&$calls===$prev,'shared link updated without movement '.json_encode($visualReport['items'][0]['views']??$test->values['Summary']));
+runtimeCheck((json_decode($test->VisualRoutes(500),true)[28160]['feedback']??0)===38429,'Alexa route reads feedback');
+$test->RequestAction('Blind'.substr($ref,0,20),70);
+runtimeCheck(end($calls)===[21163,70],'vent from shared link');
 runtimeCheck($test->OfficeInput(50)&&end($calls)===[21163,44],'preserve original middle position');
 runtimeCheck($test->OfficeWidgetKey('DEVICE:'.$ref,'close')&&end($calls)===[21163,100],'widget after transfer');
 $vals[52839]=true;
@@ -213,6 +226,14 @@ $test->props['OfficeGuardWind']=false;$test->props['OfficeGuardWindow']=true;
 runtimeCheck(!$test->OfficeInput(70),'unknown contact holds travel');
 $prev=$calls;
 $test->OfficeTransfer('restore');
-runtimeCheck($inputAction===44513&&$eventStates===[44986=>true,21235=>false]&&$prev===$calls&&!$test->OfficeInput(100),'rollback preserves original event states and retires bridge');
+runtimeCheck($linkTarget===28160&&$inputAction===44513&&$eventStates===[44986=>true,21235=>false]&&$prev===$calls&&!$test->OfficeInput(100),'rollback preserves original event states and retires bridge');
+$noticeSample=static function($t,$g,$last=[]){
+    $w=['available'=>true,'value'=>0,'updated'=>$t];
+    return IAHOfficeWind::notice($last,['at'=>$t,'wind'=>$w,'gust'=>['value'=>$g]+$w,'maxAge'=>180],20,25);
+};
+$n=$noticeSample(1,25);
+runtimeCheck($n['active'],'gust notice');
+for($i=11;$i<611;$i+=10)$n=$noticeSample($i,14,$n);
+runtimeCheck($n['active']&&!$noticeSample(611,14,$n)['active'],'continuous calm releases warning');
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
 

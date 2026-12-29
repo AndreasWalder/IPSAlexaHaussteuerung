@@ -116,6 +116,9 @@ $officeReport=['mode'=>'analysis_only','items'=>[['ref'=>$officeRef,'officeKey'=
 $officeTree=IAHWidgetManager::blindDetails($officeCatalog,$officeReport,true,$detailRead,800,json_encode($officeConfig),'catalog',true);
 widgetCheck(array_column($officeTree['commands'],'scene')===['open','close','middle','stop'],'only four office keys');
 foreach($officeTree['commands'] as $officeCmd)widgetCheck(!empty($officeCmd['officeKey'])&&$officeCmd['group']==='DEVICE:'.$officeRef,'single office device only');
+$officeReport['items'][0]['views']=['state'=>'linked','office'=>true];
+$withVent=IAHWidgetManager::blindDetails($officeCatalog,$officeReport,true,$detailRead,800,json_encode($officeConfig),'catalog',true);
+widgetCheck(array_column($withVent['commands'],'scene')===['open','close','middle','vent','stop'],'vent after office takeover');
 $officeConfig['OfficeOnly']=false;
 widgetCheck(!IAHWidgetManager::blindDetails($officeCatalog,$officeReport,true,$detailRead,800,json_encode($officeConfig),'catalog',true)['commands'],'office test disabled');
 $nativeTree=IAHWidgetManager::blindDetails($detailsCatalog,$detailReport,true,$detailRead,800,json_encode($detailCfg),'catalog');

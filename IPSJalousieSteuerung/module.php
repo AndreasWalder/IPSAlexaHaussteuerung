@@ -10,9 +10,14 @@ require_once __DIR__.'/../libs/OfficeWind.php';
 
 require_once __DIR__.'/../libs/OfficeTransfer.php';
 
+require_once __DIR__.'/../libs/BlindViews.php';
+
 class IPSJalousieSteuerung extends IPSModule
 {
-    use IAHOfficeTransfer;
+    use IAHOfficeTransfer, IAHBlindViews;
+    private const VIEW_PARENTS=['EG'=>59*1000+828,'OG'=>54*1000+819];
+    private const VIEW_COMMANDS=[0=>'open',100=>'close',50=>'middle',70=>'vent',888=>'shade',999=>'stop'];
+
     private const INPUT=28*1000+160;
     private const ORIGINAL=44*1000+513;
     private const OBSERVERS=[
@@ -33,6 +38,10 @@ class IPSJalousieSteuerung extends IPSModule
         foreach(['CatalogScriptID'=>0,'LegacyShadeVariableID'=>0,'DayStatusID'=>0,'NightStatusID'=>0,'WindID'=>0,'GustID'=>0,'SolarID'=>0,'SunAzimuthID'=>0,'SunElevationID'=>0,'Interval'=>10,'WeatherAge'=>180,'SolarAge'=>600,'TravelTimeout'=>90] as $name=>$value)$this->RegisterPropertyInteger($name,$value);
         foreach(['WindMax'=>0.0,'GustMax'=>0.0,'SolarOn'=>0.0,'SolarOff'=>0.0,'TemperatureOn'=>23.0,'SunAngle'=>70.0,'MinElevation'=>5.0] as $name=>$value)$this->RegisterPropertyFloat($name,$value);
         $this->RegisterPropertyString('Mappings','[]');
+        $this->RegisterAttributeString('VisualBindings','[]');
+        $this->RegisterPropertyFloat('WindNotice',20.0);
+        $this->RegisterPropertyFloat('GustNotice',25.0);
+        $this->RegisterVariableBoolean('WindNoticeActive','Windvorwarnung Raffstores','',7);
         $this->RegisterAttributeString('OfficeBackup','[]');
         $this->RegisterAttributeString('OfficeBridge','0');
         $this->RegisterVariableString('OfficeFeedback','Büro – KNX-Istposition','',8);
@@ -94,6 +103,9 @@ class IPSJalousieSteuerung extends IPSModule
             $state=IAHOfficeWind::evaluate($last,IAHOfficeWind::station(52*1000+763,'windspeedmph'),
                 IAHOfficeWind::station(31*1000+520,'windgustmph'),$this->ReadPropertyFloat('WindMax'),
                 $this->ReadPropertyFloat('GustMax'),$this->ReadPropertyInteger('WeatherAge'),$now);
+            $notice=IAHOfficeWind::notice($last['notice']??[],$state,$this->ReadPropertyFloat('WindNotice'),$this->ReadPropertyFloat('GustNotice'));
+            $state['notice']=$notice;
+            if($this->GetValue('WindNoticeActive')!==$notice['active'])$this->SetValue('WindNoticeActive',$notice['active']);
             $state['sentAt']=$last['sentAt']??0;
             $state['sentValue']=$last['sentValue']??null;
             $state['target']=$last['target']??0;
@@ -275,12 +287,14 @@ class IPSJalousieSteuerung extends IPSModule
     /** Restore configuration only, with disarm and approval reset. No legacy script changes. */
     public function RestoreLastMappingBackup(): string
     {
+        if($this->officeBackup())return 'Zuerst manuelle Büro-Übernahme zurückstellen.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             $backup=json_decode($this->ReadAttributeString('MappingBackups'),true)?:[];
             $last=end($backup);if(!is_array($last['mappings']??null))return 'Keine Mappingsicherung vorhanden.';
             $current=array_values($this->mappings());[,,$hash]=$this->catalog();
             if(($last['catalogHash']??'')!==$hash)return 'Katalogänderung seit Sicherung: bitte Zuordnungen manuell prüfen.';
+            foreach(array_keys($this->visualBindings()) as $key)$this->visualRestore($key);
             $weather=array_intersect_key($last['weather']??[],array_flip(self::WEATHER_FIELDS));
             $undo=[];
             foreach($weather as $name=>$value)$undo[$name]=$this->ReadPropertyInteger($name);
@@ -334,7 +348,7 @@ class IPSJalousieSteuerung extends IPSModule
         return array_values(array_unique(array_merge($issues,IAHJalousieCore::safety($m,$c,[IAHJalousieRuntime::class,'read'],time(),$stop))));
     }
 
-    private const OFFICE_KEYS=['open'=>0,'close'=>100,'middle'=>50,'stop'=>999];
+    private const OFFICE_KEYS=['open'=>0,'close'=>100,'middle'=>50,'vent'=>70,'stop'=>999];
 
     private function officeKeyStatus(array $m,array $live,array $duplicates):string
     {
@@ -378,6 +392,7 @@ class IPSJalousieSteuerung extends IPSModule
             $dup=IAHJalousieRuntime::duplicates($rows,[IAHJalousieRuntime::class,'metadata']);
             if($this->officeKeyStatus($m,IAHJalousieCore::catalogRows($catalog),$dup)!=='bereit')return false;
             if($this->officeBackup())return $this->officeDrive(self::OFFICE_KEYS[$scene],$m);
+            if($scene==='vent')return false;
             $ok=(bool)RequestAction($m['legacyAction'],self::OFFICE_KEYS[$scene]);
             $this->SetValue('LastCommand','Büro-Taster '.$scene.($ok?' angefordert – Position prüfen':' abgelehnt'));
             if($ok)$this->SetBuffer('DeviceActions',(string)((int)$this->GetBuffer('DeviceActions')+1));
@@ -469,6 +484,9 @@ class IPSJalousieSteuerung extends IPSModule
 
     public function RequestAction($Ident,$Value)
     {
+        if(is_string($Ident)&&str_starts_with($Ident,'Blind')&&is_int($Value)){
+            $this->visualCommand($Ident,$Value);return;
+        }
         if(!isset(self::ACTIONS[$Ident])||!is_int($Value)||!isset(self::COMMANDS[$Value]))throw new InvalidArgumentException('Ungültiger Jalousieauftrag.');
         $this->SetValue($Ident,0);
         $message=$this->ExecuteScene(self::ACTIONS[$Ident],self::COMMANDS[$Value]);
@@ -615,6 +633,14 @@ class IPSJalousieSteuerung extends IPSModule
                         foreach(['wind','gust'] as $name)$item['officeTest']['weather'][$name]=[
                             'id'=>$c[$name.'Id'],'max'=>$c[$name.'Max'],'state'=>$read($c[$name.'Id'])];
                     }
+                    if(isset($rows[$ref])&&IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1)){
+                        try{
+                            $office=($this->officeBackup()['ref']??'')===$ref&&($item['officeKey']??'')==='bereit';
+                            $native=$c['control']&&$c['ownership']&&!empty($m['legacyRetired'])&&!empty($m['reviewed'])&&!empty($m['safetyVerified'])&&!$issues;
+                            $item['views']=$this->visualSync($m,$item,$live[$ref]??[],$office,$native);
+                        }catch(Throwable $e){$item['views']=['state'=>'error','message'=>$e->getMessage()];}
+                        finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+                    }
                     $item['solarProposal']=IAHJalousieCore::solar($m,$c,$read,time());
                     $item['imported']=isset($rows[$ref]);
                 }
@@ -671,6 +697,11 @@ class IPSJalousieSteuerung extends IPSModule
                 ['type'=>'Label','caption'=>'Letzte Diagnose: '.($report['houseMode']??'unknown').' – '.($report['houseModeInputs']['reason']??'Noch nicht beobachtet')],
                 ['type'=>'SelectVariable','name'=>'DayStatusID','caption'=>'Nur ohne IPSHouseMode: Tag=1 / Nacht=0'],
                 ['type'=>'SelectVariable','name'=>'NightStatusID','caption'=>'Nur ohne IPSHouseMode: Nacht=1 / Tag=0']]],
+            ['type'=>'ExpansionPanel','caption'=>'Windvorwarnung für Alexa (ohne Fahrt)','items'=>[
+                ['type'=>'NumberSpinner','name'=>'WindNotice','caption'=>'Vorwarnung Wind km/h','digits'=>1,'minimum'=>0],
+                ['type'=>'NumberSpinner','name'=>'GustNotice','caption'=>'Vorwarnung Böen km/h','digits'=>1,'minimum'=>0],
+                ['type'=>'Label','caption'=>'Froggit. Nur Hinweis, keine Schutzgrenze. Durchsage bei Alexa aktivieren. Entwarnung nach 10 ruhigen Minuten.']
+            ]],
             ['type'=>'ExpansionPanel','caption'=>'Büro – Windalarm (eigene Froggit-Station, automatisch)','items'=>[
                 ['type'=>'Label','caption'=>'Wind und Böen in km/h. Bei Grenzwert, fehlenden oder alten Daten Alarm. Rücknahme nach 10 ruhigen Minuten.'],
                 ['type'=>'Label','caption'=>'Nur nach ETS-Inbetriebnahme 2/0/9, DPT 1.005, EG Büro Windalarm. Zyklus 60 s, Überwachung im Aktor 180 s.'],
