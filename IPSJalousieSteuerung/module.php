@@ -10,12 +10,13 @@ require_once __DIR__.'/../libs/OfficeWind.php';
 
 require_once __DIR__.'/../libs/OfficeTransfer.php';
 require_once __DIR__.'/../libs/KitchenTransfer.php';
+require_once __DIR__.'/../libs/HouseTransfer.php';
 
 require_once __DIR__.'/../libs/BlindViews.php';
 
 class IPSJalousieSteuerung extends IPSModule
 {
-    use IAHOfficeTransfer, IAHBlindViews, IAHKitchenTransfer;
+    use IAHOfficeTransfer, IAHBlindViews, IAHKitchenTransfer, IAHHouseTransfer;
     private const VIEW_PARENTS=['EG'=>59*1000+828,'OG'=>54*1000+819];
     private const VIEW_COMMANDS=[0=>'open',100=>'close',50=>'middle',70=>'vent',888=>'shade',999=>'stop'];
 
@@ -44,6 +45,9 @@ class IPSJalousieSteuerung extends IPSModule
         $this->RegisterPropertyFloat('GustNotice',25.0);
         $this->RegisterVariableBoolean('WindNoticeActive','Windvorwarnung Raffstores','',7);
         $this->RegisterAttributeString('OfficeBackup','[]');
+        $this->RegisterAttributeString('HouseBackup','[]');
+        $this->RegisterAttributeString('HouseBridge','0');
+        $this->RegisterAttributeString('TransferStage','');
         $this->RegisterAttributeString('KitchenBackup','[]');
         $this->RegisterAttributeString('KitchenBridge','0');
         $this->RegisterAttributeString('OfficeBridge','0');
@@ -180,6 +184,7 @@ class IPSJalousieSteuerung extends IPSModule
 
     public function ApplyHousePreparation(string $token):string
     {
+        if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             if(IPS_HasChanges($this->InstanceID))return 'Änderungen zuerst übernehmen und neu öffnen.';
@@ -227,6 +232,7 @@ class IPSJalousieSteuerung extends IPSModule
     /** Explicit import; writes only this instance's configuration. Existing mappings remain intact. */
     public function ImportLegacy(): string
     {
+        if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         if($this->kitchenBackup())return 'Zuerst Küche Fenster zurückstellen.';
         if($this->officeBackup())return 'Vor Neuimport Büro zurückstellen.';
         [$id,$catalog,$hash]=$this->catalog();
@@ -270,6 +276,7 @@ class IPSJalousieSteuerung extends IPSModule
     /** Explicit, hash-bound batch transfer to EDIT only. No write to PROD or actuators. */
     public function ApplyCatalogMigration(string $token): string
     {
+        if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         if($this->ReadPropertyBoolean('ControlEnabled'))return 'Zuerst manuelle Jalousiesteuerung deaktivieren.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
@@ -297,6 +304,7 @@ class IPSJalousieSteuerung extends IPSModule
     /** Restore configuration only, with disarm and approval reset. No legacy script changes. */
     public function RestoreLastMappingBackup(): string
     {
+        if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         if($this->kitchenBackup())return 'Zuerst Küche Fenster zurückstellen.';
         if($this->officeBackup())return 'Zuerst manuelle Büro-Übernahme zurückstellen.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
@@ -340,6 +348,7 @@ class IPSJalousieSteuerung extends IPSModule
 
     public function SingleBlind(string $ref,string $operation):string
     {
+        if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             $rows=$this->mappings();$m=$rows[$ref]??null;
@@ -377,6 +386,7 @@ class IPSJalousieSteuerung extends IPSModule
 
     public function ReviewMappings(): string
     {
+        if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         [, $catalog]=$this->catalog();$live=IAHJalousieCore::catalogRows($catalog);
         $rows=$this->mappings();$metadata=[IAHJalousieRuntime::class,'metadata'];
         $duplicates=IAHJalousieRuntime::duplicates($rows,$metadata);$approved=[];
@@ -394,6 +404,16 @@ class IPSJalousieSteuerung extends IPSModule
     {
         $metadata=[IAHJalousieRuntime::class,'metadata'];$ref=$m['ref'];
         $issues=IAHJalousieCore::mappingIssues($m,$metadata);
+        $stage=$this->houseModeState();
+        if($stage!==''){
+            if($stage!=='manual')$issues[]='house_transfer_busy';
+            else{
+                $issues=array_merge($issues,$this->houseGuard($m));
+                if((IPS_GetVariable($m['legacyAction'])['VariableCustomAction']??0)!==(int)$this->ReadAttributeString('HouseBridge'))$issues[]='house_input_changed';
+                $wind=json_decode($this->GetBuffer('WindState'),true)?:[];
+                if(($wind['alarm']??true)||time()-($wind['at']??0)>25||($wind['at']??0)>time())$issues[]='house_wind_hold';
+            }
+        }
         $kb=$this->kitchenBackup();
         if($kb&&($ref===$kb['ref']||$m['legacyAction']===self::KINPUT)){
             if($ref!==$kb['ref']||$kb['state']!=='manual'||!$this->kitchenChannel($m)
@@ -510,6 +530,7 @@ class IPSJalousieSteuerung extends IPSModule
 
     public function OfficeWidgetTest(bool $enable):string
     {
+        if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             if($enable&&IPS_HasChanges($this->InstanceID))return 'Zuerst Änderungen übernehmen und neu öffnen.';
@@ -616,6 +637,10 @@ class IPSJalousieSteuerung extends IPSModule
                 elseif($bad=$this->blockers($m,$live,$duplicates,$approved,$ctx,!empty($target['stop'])))$reason=implode(', ',$bad);
                 elseif($stage==='wait_position'||$stage==='wait_tilt'){
                     $isTilt=$stage==='wait_tilt';$state=IAHJalousieRuntime::read($m[$isTilt?'tiltFeedback':'positionFeedback']);
+                    if($isTilt){
+                        $format=IAHJalousieCore::slatEncoding($meta($m['tiltFeedback']));
+                        if($format!=='')$state=IAHJalousieCore::slatValue($state,$format);
+                    }
                     $want=$target[$isTilt?'tilt':'position'];$actual=IAHJalousieCore::percent($state['value']??null);
                     if($actual!==null&&abs($actual-$want)<=2&&($state['updated']??0)>$p['sentAt']){
                         if(!$isTilt&&$target['tilt']!==null){$p['stage']='tilt';continue;}
@@ -683,6 +708,7 @@ class IPSJalousieSteuerung extends IPSModule
             }
             unset($row);
             $report=IAHJalousieCore::report($analysis,$meta,$read);
+            $report['houseTransfer']=$this->houseModeState()?:'legacy';
             $report['kitchenTransfer']=$this->kitchenBackup()?:['state'=>'legacy'];
             $duplicates=IAHJalousieRuntime::duplicates($inspect,$meta);
             $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
@@ -859,6 +885,15 @@ class IPSJalousieSteuerung extends IPSModule
         $mcols=[];foreach(['title'=>'Jalousie','expected'=>'KNX Soll-GA','actual'=>'Katalog-GA','old'=>'Alt Pos/Lam/Status','new'=>'Vorschlag Pos/Lam/Status','note'=>'Prüfung'] as $k=>$caption)$mcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
+            ['type'=>'ExpansionPanel','caption'=>'Hausübernahme – alle 26 Jalousien','expanded'=>true,'items'=>[
+                ['type'=>'Label','caption'=>'Stand: '.($this->houseModeState()?:'bisherige Steuerung').' · Nur manuelle Bedienung. Keine automatische Windfahrt. Beide Wohnzimmer-Schiebetürkontakte werden gemeinsam geprüft.'],
+                ['type'=>'Label','caption'=>'Mitte wie bisher 44 % bei Rollläden und 50 % bei Raffstores, Lüften 70 % (eigene Vorgaben bleiben). 58 Anzeigeereignisse werden pausiert.'],
+                ['type'=>'Button','caption'=>'Übernahme vorab prüfen (optional)','onClick'=>'echo IJS_HouseTransfer($id, "check");'],
+                ['type'=>'Button','caption'=>'Alle 26 Jalousien übernehmen','enabled'=>!$this->houseSnapshot(),
+                    'confirm'=>'Ich bestätige Stillstand und freie Fahrwege, geprüfte KNX-Aktorsperren, Türkontakte (Aus = geschlossen) und keine konkurrierende Automatik. Alle manuellen Eingänge einschließlich Gruppen und Alexa umstellen, Büro-Test beenden und Stopp Wohnzimmer Ost korrigieren? Keine Fahrt.',
+                    'onClick'=>'echo IJS_HouseTransfer($id, "confirmedManual");'],
+                ['type'=>'Button','caption'=>'Gesamte Hausübernahme zurücknehmen','enabled'=>(bool)$this->houseSnapshot(),'confirm'=>'Bei Stillstand alle bisherigen Aktionen, Anzeigeereignisse, Verknüpfungen und Modulzuordnungen wiederherstellen?','onClick'=>'echo IJS_HouseTransfer($id, "restore");']
+            ]],
             ['type'=>'ExpansionPanel','caption'=>'Lamellenrückmeldungen – 21 Raffstores','items'=>[
                 ['type'=>'Label','caption'=>'DPT 5.001 und bestätigte Byte-Instanzen. Nur lesend. Bei aktiver Emulation kann der Wert lokal gesetzt worden sein.'],
                 ['type'=>'List','caption'=>'Rückmeldungen','columns'=>$slatColumns,'values'=>$slats,'rowCount'=>12,'add'=>false,'delete'=>false]
