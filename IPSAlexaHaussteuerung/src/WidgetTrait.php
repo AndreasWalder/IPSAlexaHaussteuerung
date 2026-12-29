@@ -210,6 +210,20 @@ trait IAHWidgetTrait
             $r=IAHWidgetManager::rule((array)$ctx['rules'],(string)$key);
             if($r!==null)$options[]=['caption'=>$r['title'],'value'=>(string)$key];
         }
+        $items[]=['type'=>'ExpansionPanel','caption'=>'Allgemein','expanded'=>true,'items'=>[
+            ['type'=>'CheckBox','name'=>'WidgetGeneral','caption'=>'Allgemein aktivieren (Hausvisu, WebFront, Kachelvisu und Hausstatus)'],
+            ['type'=>'Label','caption'=>'Lokale Visualisierung für WebFront und Kachelvisu'],
+            ['type'=>'Select','name'=>'GeneralBrowserMode','caption'=>'Öffnungsmodus','options'=>[
+                ['caption'=>'Automatisch (lokal bevorzugen, sonst Alexa)','value'=>'auto'],
+                ['caption'=>'Lokaler Browser (manueller Wechsel zu Alexa)','value'=>'local'],
+                ['caption'=>'Alexa Web API wie bisher','value'=>'alexa']]],
+            ['type'=>'ValidationTextBox','name'=>'GeneralBrowserBase','caption'=>'Lokale Basisadresse mit http:// oder https:// und Port'],
+            ['type'=>'Label','caption'=>'Nur private IPv4-Adresse, kein Pfad oder Passwort. Leer verwendet die bisherige Alexa-Ansicht.'],
+            ['type'=>'NumberSpinner','name'=>'GeneralBrowserWebId','caption'=>'WebFront-ID (0 übernimmt WfcId)','minimum'=>0,'maximum'=>99999],
+            ['type'=>'NumberSpinner','name'=>'GeneralBrowserTileId','caption'=>'Kachelvisu-ID (0 übernimmt TileTestVisualizationId)','minimum'=>0,'maximum'=>99999],
+            ['type'=>'CheckBox','name'=>'GeneralBrowserFullscreen','caption'=>'Vollbildtaste verwenden (vorher /user/IAHVisu.html installieren)'],
+            ['type'=>'Label','caption'=>'Patami ab Build 8 erforderlich. Die Browserfreigabe bestätigt keinen Seitenaufbau.']
+        ]];
         foreach(['blinds'=>'Jalousien','lights'=>'Licht'] as $kind=>$label) {
             $panel=[['type'=>'CheckBox','name'=>$kind==='blinds'?'WidgetBlinds':'WidgetLights','caption'=>$label.' aktivieren'],
                 ['type'=>'Label','caption'=>'Status aus expliziten Rückmeldungen im PROD-RoomsCatalog. Aktionen nutzen bestätigte PROD-Sprachregeln oder explizit vorbereitete Modul-Zuordnungen. Ohne Zuordnung/Freigabe bleibt die Taste gesperrt.']];
@@ -246,19 +260,6 @@ trait IAHWidgetTrait
         $items[]=['type'=>'ExpansionPanel','caption'=>'Zuordnungsprüfung (nur gespeicherte Einstellungen)','items'=>[['type'=>'List','caption'=>'Bereitschaft','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>[['name'=>'target','caption'=>'Schaltfläche','width'=>'auto','save'=>false],['name'=>'state','caption'=>'Bereitschaft / Sperrgrund','width'=>'auto','save'=>false]],'values'=>$bindingRows]]];
         $items[]=['type'=>'Label','caption'=>'Erst Einstellungen übernehmen. Vorbereitung füllt nur freie Jalousie-/Tag-Nacht-Felder, Schaltfreigabe bleibt aus.'];
         $items[]=['type'=>'Button','caption'=>'Modul-Zuordnungen automatisch vorbereiten','onClick'=>'echo IAH_PrepareWidgetBindings($id);'];
-        $items[]=['type'=>'CheckBox','name'=>'WidgetGeneral','caption'=>'Allgemein (Hausvisu, WebFront, Kachelvisu und Hausstatus)'];
-        $items[]=['type'=>'ExpansionPanel','caption'=>'Allgemein – lokale Visualisierung','expanded'=>false,'items'=>[
-            ['type'=>'Select','name'=>'GeneralBrowserMode','caption'=>'Öffnungsmodus','options'=>[
-                ['caption'=>'Automatisch (lokal bevorzugen, sonst Alexa)','value'=>'auto'],
-                ['caption'=>'Lokaler Browser (manueller Wechsel zu Alexa)','value'=>'local'],
-                ['caption'=>'Alexa Web API wie bisher','value'=>'alexa']]],
-            ['type'=>'ValidationTextBox','name'=>'GeneralBrowserBase','caption'=>'Lokale Basisadresse mit http:// oder https:// und Port'],
-            ['type'=>'Label','caption'=>'Nur private IPv4-Adresse, kein Pfad oder Passwort. Leer verwendet die bisherige Alexa-Ansicht.'],
-            ['type'=>'NumberSpinner','name'=>'GeneralBrowserWebId','caption'=>'WebFront-ID (0 übernimmt WfcId)','minimum'=>0,'maximum'=>99999],
-            ['type'=>'NumberSpinner','name'=>'GeneralBrowserTileId','caption'=>'Kachelvisu-ID (0 übernimmt TileTestVisualizationId)','minimum'=>0,'maximum'=>99999],
-            ['type'=>'CheckBox','name'=>'GeneralBrowserFullscreen','caption'=>'Vollbildtaste verwenden (vorher /user/IAHVisu.html installieren)'],
-            ['type'=>'Label','caption'=>'Patami ab Build 8 erforderlich. Die Browserfreigabe bestätigt keinen Seitenaufbau.']
-        ]];
         $items[]=['type'=>'CheckBox','name'=>'WidgetMusic','caption'=>'Hausmusik (Titel, Interpret, Steuerung des jeweiligen Echos)'];
         $devices=$this->widgetRead('WidgetDevices');
         $delivery=$this->widgetRead('WidgetDelivery');
