@@ -7,3 +7,15 @@
 5. Die Anzeige nutzt Hausmodus, VarAussenTemp und Licht-Rückmeldungen aus RoomsCatalog PROD. Die Uhrzeit unten ist der letzte übertragene Stand. Antippen fordert neue Daten an. Zwischen zwei Aufrufen mindestens zwei Sekunden abwarten.
 
 Die Eingabedateien unter integrations/alexa-widgets/general bearbeiten und generate.py ausführen. Die Widget-Diagnose meldet general_open_home, general_open_webfront bzw. general_open_tile bei angenommener Navigation. Den tatsächlichen Seitenaufbau am Gerät prüfen.
+
+## Lokaler Browser ab Build 76
+
+Zuerst Patami 3.7 Build 8 installieren, dann Haussteuerung Build 76 und in der Instanz übernehmen. Die bisherigen Alexa-Widget-Dateien bleiben gleich. Bei widget_patch_custom_block_preserved das eigene Action-Skript mit dem aktuellen Widget-Block abgleichen.
+
+Unter Alexa Widgets → Allgemein → Lokale Visualisierung die interne Basisadresse ohne Pfad und Zugangsdaten eintragen, z. B. http://192.168.10.20:3777. Zulässig sind private IPv4-Adressen (10/8, 172.16/12, 192.168/16). Die beiden IDs auf 0 lassen, um die bestehenden Instanzen zu verwenden, oder getrennt eintragen. Im Heimnetz zunächst direkt in Silk testen. Die lokale URL wird über Alexa an das Gerät übermittelt. Bei HTTP ist die Verbindung im LAN unverschlüsselt. Keine Portfreigabe einrichten.
+
+- Automatisch prüft beim Öffnen die APL-Eigenschaft environment.allowOpenURL. Bei Ablehnung oder gemeldetem Fehler geht es zur bisherigen Alexa-Ansicht.
+- Lokaler Browser zeigt bei Ablehnung eine Meldung und ermöglicht den manuellen Wechsel. Eine leere Basisadresse oder ungültige Zuordnung verwendet die bisherige Ansicht.
+- Alexa Web API behält den bisherigen Aufruf bei. Hausvisu bleibt unverändert.
+- Pro Echo steht das letzte Ergebnis in der Geräteliste. „erlaubt“ ist keine Bestätigung, dass der Browser die Website laden konnte. Bei leerer Seite zur APL-Ansicht zurückkehren und „In Alexa öffnen“ wählen. Nach 120 Sekunden erneut vom Widget starten.
+- Optional integrations/alexa-widgets/IAHVisu.html nach C:\ProgramData\Symcon\webfront\user\ kopieren. Erst wenn /user/IAHVisu.html#tile/12345 mit der eigenen ID erreichbar ist, die Vollbildtaste aktivieren. Vollbild erfordert einen Tipp und Browserunterstützung. Bei blockierter Einbettung „Direkt öffnen“ wählen. Kein erzwungener Dauerbetrieb. Im lokalen Browser gilt die normale Symcon-Anmeldung.

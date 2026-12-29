@@ -1586,6 +1586,13 @@ function Execute($request = null)
                 if($hasSession&&($iahWidgetArgs[2]??null)==='pair'&&isset($widgetResult['pair'])){
                     return TellResponse::CreatePlainText($widgetResult['pair']==='approved'?'Echo ist bereits freigegeben.':'Echo ist angemeldet. Bitte in IP-Symcon freigeben.');
                 }
+                if($hasSession&&($iahWidgetArgs[1]??null)==='general'&&isset($widgetResult['browser'])){
+                    $directive=$widgetResult['browser'];
+                    if(!in_array($directive['type']??null,['Alexa.Presentation.APL.RenderDocument','Alexa.Presentation.APL.ExecuteCommands'],true))return null;
+                    $response=AskResponse::Create();
+                    $response->AddDirective($directive);
+                    return $response;
+                }
                 if($hasSession&&($iahWidgetArgs[1]??null)==='general'
                     &&in_array($widgetResult['navigation']??null,['home','webfront','tile'],true)){
                     $iahGeneralTarget=$widgetResult['navigation'];

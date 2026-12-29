@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Hausvisualisierung</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101d2b;color:white;font:18px system-ui}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
+nav{position:fixed;right:12px;bottom:12px;display:flex;align-items:center;gap:8px;
+background:#102238f5;border:1px solid #486078;border-radius:16px;padding:8px}
+button,a{font:inherit;color:white;border:0;border-radius:10px;padding:12px;background:#156c64;text-decoration:none}
+a{background:#254569}span{padding:0 10px}nav.min>*:not(#toggle){display:none}
+@media(max-width:600px){nav{font-size:14px;max-width:95vw;flex-wrap:wrap}span{display:none}}
+</style>
+<iframe title="Symcon" id="view"></iframe>
+<nav id="bar"><span id="label">Ungültiges Ziel</span><button hidden id="full">Vollbild</button><a hidden id="direct">Direkt öffnen</a><button id="toggle" aria-label="Leiste umschalten">−</button></nav>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const match=/^#(webfront|tile)\/([1-9][0-9]{0,4})$/.exec(location.hash);
+const bar=byId('bar'),full=byId('full'),toggle=byId('toggle');
+function collapse(small){bar.classList.toggle('min',small);toggle.textContent=small?'☰':'−'}
+toggle.onclick=()=>collapse(!bar.classList.contains('min'));
+if(match){
+ const tile=match[1]==='tile',path=(tile?'/tile/#/':'/#')+match[2];
+ byId('view').src=path;
+ byId('label').textContent=tile?'Kachelvisu':'WebFront';
+ byId('direct').href=path;byId('direct').hidden=false;
+ const root=document.documentElement;
+ const enter=root.requestFullscreen||root.webkitRequestFullscreen;
+ const leave=document.exitFullscreen||document.webkitExitFullscreen;
+ const active=()=>document.fullscreenElement||document.webkitFullscreenElement;
+ function update(){full.textContent=active()?'Vollbild beenden':'Vollbild';collapse(!!active())}
+ document.addEventListener('fullscreenchange',update);
+ document.addEventListener('webkitfullscreenchange',update);
+ full.hidden=false;
+ if(!enter||!leave){full.disabled=true;full.textContent='Kein Vollbild'}
+ full.onclick=async()=>{
+   try{if(active())await leave.call(document);else await enter.call(root)}
+   catch(e){full.textContent='Vollbild gesperrt'}
+ };
+}
+</script>
+</html>
