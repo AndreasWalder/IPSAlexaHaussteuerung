@@ -243,7 +243,7 @@ final class IAHUnifiedHouseDiagnostics
         foreach($r['items'] as $row){
             if(($row['ids']['legacyAction']??null)!==($expected[$row['ref']]['legacyAction']??0))return null;
         }
-        return array_intersect_key($r,array_flip(['items','variables','counts','findings','at','handoverAudit']))
+        return array_intersect_key($r,array_flip(['items','variables','counts','findings','at','handoverAudit','legacyControllers']))
             +['mode'=>'passive','deviceActions'=>0,'source'=>'jalousieController'];
     }
 

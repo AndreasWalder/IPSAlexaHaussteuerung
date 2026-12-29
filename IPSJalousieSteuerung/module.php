@@ -47,6 +47,7 @@ class IPSJalousieSteuerung extends IPSModule
         $this->RegisterAttributeString('OfficeBackup','[]');
         $this->RegisterAttributeString('WindHistory','[]');
         $this->RegisterAttributeString('CommandHistory','[]');
+        $this->RegisterAttributeString('LegacySlats','[]');
         $this->RegisterAttributeString('HouseBackup','[]');
         $this->RegisterAttributeString('HouseBridge','0');
         $this->RegisterAttributeString('TransferStage','');
@@ -739,6 +740,12 @@ class IPSJalousieSteuerung extends IPSModule
             $report['houseTransfer']=$this->houseModeState()?:'legacy';
             $audit=$this->auditHandover();
             $report['handoverAudit']=$audit;
+            $report['legacyControllers']=$this->oldControllerReport();
+            foreach($report['legacyControllers']['items'] as $old){
+                if($old['state']==='inactive'||($old['state']==='active'&&$report['houseTransfer']!=='manual'))continue;
+                $report['findings'][]=['kind'=>'review','code'=>'jalousie_legacy_'.$old['state'],'ref'=>'legacy-'.$old['instance'],
+                    'id'=>$old['instance'],'note'=>$old['name'].' · '.($old['status']??'?').' · '.$old['detail'].' · Automatik '.$old['automation']];
+            }
             foreach($audit['issues']??[] as $issue)$report['findings'][]=['kind'=>'review','code'=>'jalousie_handover','ref'=>'house','id'=>$this->InstanceID,'note'=>$issue];
             $report['kitchenTransfer']=$this->kitchenBackup()?:['state'=>'legacy'];
             $duplicates=IAHJalousieRuntime::duplicates($inspect,$meta);
@@ -881,6 +888,14 @@ class IPSJalousieSteuerung extends IPSModule
         foreach($report['items']??[] as $item)$preview[]=['test'=>$item['testEvidence']['label']??'Offen','wind'=>$item['windHoldLabel']??'','room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
         try{$prep=$this->housePreparation();}catch(Throwable $e){$prep=['error'=>$e->getMessage()];}
         $audit=$report['handoverAudit']??[];
+        $old=$report['legacyControllers']??[];
+        $legacyRows=[];
+        foreach($old['items']??[] as $row)$legacyRows[]=['instance'=>(string)$row['instance'],'name'=>$row['name'],'status'=>(string)($row['status']??'?'),
+            'automation'=>$row['automation'],'detail'=>($row['matches']??true)?$row['detail']:'Zuordnung prüfen · '.$row['detail'],
+            'slats'=>(string)($row['slatsId']??'–')];
+        $legacyCols=[];
+        foreach(['instance'=>'ID','name'=>'Blind Controller','automation'=>'Automatik','status'=>'Status','detail'=>'Prüfhinweis','slats'=>'Alte Lamellen-ID'] as $key=>$label)
+            $legacyCols[]=['name'=>$key,'caption'=>$label,'width'=>'auto','save'=>false];
         $slats=[];
         foreach($report['items']??[] as $item){
             $p=$item['slatPlan']??null;
@@ -941,6 +956,14 @@ class IPSJalousieSteuerung extends IPSModule
         $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','test'=>'Fahrtest','wind'=>'Windsperre','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
             ['type'=>'ExpansionPanel','caption'=>'Hausübernahme – alle 26 Jalousien','expanded'=>true,'items'=>[
+                ['type'=>'Label','caption'=>'Alte Blind Controller · '.($old['inactive']??0).'/26 inaktiv · '.($old['active']??0).' aktiv · '.($old['error']??0).' Fehler · '.($old['unknown']??0).' unklar'],
+                ['type'=>'List','caption'=>'Altinstanzen laut letzter Analyse','rowCount'=>6,'add'=>false,'delete'=>false,'columns'=>$legacyCols,'values'=>$legacyRows],
+                ['type'=>'Button','caption'=>'Alte Blind Controller stilllegen','enabled'=>$this->houseModeState()==='manual',
+                    'confirm'=>'Bei Stillstand alte Automatiken ausschalten und nur bei Lamellenfehlern die alte Lamellen-ID sichern und lösen? KNX und neue Steuerung bleiben erhalten.',
+                    'onClick'=>'echo IJS_HouseTransfer($id, "retireOld");'],
+                ['type'=>'Button','caption'=>'Alte Lamellenzuordnungen wiederherstellen','enabled'=>$this->ReadAttributeString('LegacySlats')!=='[]',
+                    'confirm'=>'Gesicherte Zuordnungen in den alten Instanzen wiederherstellen? Frühere Fehler können zurückkehren. Die Automatik bleibt aus.',
+                    'onClick'=>'echo IJS_HouseTransfer($id, "restoreOld");'],
                 ['type'=>'Label','caption'=>isset($audit['at'])?'Kontrolle '.date('H:i:s',$audit['at']).' · Aktionen '.$audit['actions'].'/26 · Links '.$audit['links'].'/26 · pausierte Ereignisse '.$audit['paused'].'/58 '.implode(', ',$audit['issues']):'Noch keine aktuelle Übernahmekontrolle'],
                 ['type'=>'Label','caption'=>'Stand: '.($this->houseModeState()?:'bisherige Steuerung').' · Nur manuelle Bedienung. Keine automatische Windfahrt. Beide Wohnzimmer-Schiebetürkontakte werden gemeinsam geprüft.'],
                 ['type'=>'Label','caption'=>'Mitte wie bisher 44 % bei Rollläden und 50 % bei Raffstores, Lüften 70 % (eigene Vorgaben bleiben). 58 Anzeigeereignisse werden pausiert.'],
