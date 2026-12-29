@@ -322,7 +322,7 @@ final class IAHUnifiedHouseDiagnostics
                             $events[$context]['stateRejected']=true;
                     }
                     // Overlapping log files can contain the same timestamped entry.
-                    if(isset($source)&&trim($source)==='DataServer'&&$context===null&&str_contains($line,' | MESSAGE '))continue;
+                    if(preg_match('/\\|\\s*MESSAGE\\s*\\|\\s*DataServer\\s*\\|.*(?:registriere|register)/i',$line))continue;
                     if(!preg_match('/warning|warnung|fatal|error|fehler|konnte daten nicht konvertieren|timerpool|Warteschlange|MessageSink|message queue|verarbeitet ihre Nachrichten nicht|HueDim\.|ROUTE_ALL|ExternalHTML\./i',$line))continue;
                     if(preg_match('/\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}/',$line)){
                         $key=hash('sha256',trim($line));
@@ -354,6 +354,10 @@ final class IAHUnifiedHouseDiagnostics
             $time=strtotime($event['at']);
             foreach($reloads as $stamp=>$families){
                 $dt=$time-strtotime($stamp);
+                if($dt<0&&$dt>=-5&&-$dt<($event['nextRegistrationSeconds']??6)){
+                    $event['nextRegistrationSeconds']=-$dt;
+                    $event['nextPrefixes']=array_keys($families);
+                }
                 if($dt>=0&&$dt<=30&&$dt<($event['registrationSecondsAgo']??31)){
                     $event['registrationSecondsAgo']=$dt;
                     $event['registeredPrefixes']=array_keys($families);

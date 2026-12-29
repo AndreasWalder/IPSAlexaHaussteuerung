@@ -120,6 +120,10 @@ final class IAHHouseHealth
             $paths[$gateway]??=['gateway'=>$gw,'io'=>$io,'connectionState'=>!$gw||!$io?'unknown':
                 ($gw['status']===102&&$io['status']===102?'active':'check_connection'),'addresses'=>[]];
             $paths[$gateway]['addresses'][$id]=$row;
+            foreach($row['values'] as $var=>$value){
+                $status=$value['state'];
+                $paths[$gateway]['freshness'][$status]=($paths[$gateway]['freshness'][$status]??0)+1;
+            }
         }
         return ['at'=>$now,'counts'=>$counts,'exceptions'=>$rows,'unreadable'=>$missing,'sources'=>$sources,
             'modbus'=>$paths,'homeConnect'=>$devices,'scope'=>'Momentaufnahme. Inaktiv erfordert Prüfung, Status 102 bestätigt keine erfolgreiche Abfrage.'];
