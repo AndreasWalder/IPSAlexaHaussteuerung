@@ -647,7 +647,8 @@ class IPSJalousieSteuerung extends IPSModule
         foreach($discovered['rows'] as $ref=>$candidate)if(!isset($rows[$ref])&&IAHJalousieCore::selected($candidate,$group))
             $plan[]=['ref'=>$ref,'title'=>$candidate['title'],'target'=>null,'blockers'=>['not_imported']];
         foreach($rows as $ref=>$m){
-            if($named!==null?!in_array($ref,$named,true):!IAHJalousieCore::selected($m,$group))continue;
+            $selected=$named!==null?in_array($ref,$named,true):IAHJalousieCore::selected($m,$group);
+            if(!$selected)continue;
             $target=IAHJalousieCore::target($m,$named!==null?'DEVICE:'.$ref:$group,$scene);
             if($target===null){$skip=$scene==='shade'&&($group==='LEGACY_SHADE'?($m['legacyShadePolicy']??'none'):($m['shadePolicy']??'none'))==='none';$plan[]=['ref'=>$ref,'title'=>$m['title']??$ref,'target'=>null,'blockers'=>[$skip?'shade_not_applicable':'scene_not_configured']];continue;}
             $issues=$this->blockers($m,$live,$duplicates,$approved,$c,$scene==='stop');
@@ -1006,7 +1007,7 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'ExpansionPanel','caption'=>'Zentrale Jalousien-Szenen','expanded'=>true,'items'=>[
                 ['type'=>'Label','caption'=>'Je Jalousie eine Zeile anlegen. Gleiche Namen bilden eine Szene über Räume und Etagen hinweg. Die Wintergarten-Tür fährt nur bei ausdrücklicher Auswahl mit.'],
                 ['type'=>'List','name'=>'NamedScenes','rowCount'=>5,'add'=>true,'delete'=>true,'columns'=>[
-                    ['name'=>'name','caption'=>'Szenenname','width'=>'35%','save'=>true,'edit'=>['type'=>'ValidationTextBox']],
+                    ['name'=>'name','caption'=>'Szenenname','width'=>'250px','save'=>true,'edit'=>['type'=>'ValidationTextBox']],
                     ['name'=>'member','caption'=>'Jalousie','width'=>'auto','save'=>true,'edit'=>['type'=>'Select','options'=>$options]]]],
                 ['type'=>'Label','caption'=>$summary.' · Nach Übernehmen steht je Szene eine Variable „Szene · Name“ zum Verlinken im WebFront bereit. Beim Umbenennen oder Entfernen entfällt die bisherige Variable.']
             ]],

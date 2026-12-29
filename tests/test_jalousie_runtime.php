@@ -493,6 +493,11 @@ runtimeCheck(str_starts_with($pilot->ExecuteScene($group,'close'),'Kein Auftrag'
 $vals[12464]=false;
 $pilot->RequestAction(array_key_first(json_decode($pilot->attrs['SceneControls'],true)),2);
 runtimeCheck(count(json_decode($pilot->GetBuffer('Queue'),true))===2,'WebFront submits exact named scene');
+$dispatchProbe=clone $pilot;
+$oldCalls=$calls;
+$dispatchProbe->Dispatch();
+runtimeCheck(count($calls)===count($oldCalls)+1&&in_array(end($calls)[0],[20659,$upper['positionSet']],true),'one named device per tick');
+$calls=$oldCalls;
 $pilot->props['NamedScenes']=json_encode([$members[1]]);
 $beforeCalls=$calls;$pilot->Dispatch();
 runtimeCheck($calls===$beforeCalls&&!json_decode($pilot->GetBuffer('Queue'),true),'stale scene revoked before dispatch');
