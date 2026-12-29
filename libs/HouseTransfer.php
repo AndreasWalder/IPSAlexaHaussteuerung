@@ -94,6 +94,8 @@ trait IAHHouseTransfer
         57*1000+409=>[47*1000+608,51*1000+366,'40NST8Bopt/zldDPcneTlkad5eEJgCtdHF7X1jVG1DQ='],
         59*1000+591=>[27*1000+959,45*1000+691,'A6i3pxeYauK4BMQ35lMDR4H4AL6+hwilwZnBm/il+Vw='],
     ];
+    // ETS lock objects use contiguous suffixes even across the gap in position commands.
+    private const HOUSE_LOCKS=IAHOfficeWind::LOCKS;
     private const HOUSE_DOORS=[
         17=>[12*1000+464=>20],6=>[17*1000+300=>0],8=>[14*1000+601=>6],
         20=>[36*1000+107=>24,22*1000+582=>25],23=>[36*1000+107=>24,22*1000+582=>25],
@@ -140,6 +142,10 @@ SCRIPT
         [$n,$parent,$auto]=self::HOUSE_CHANNELS[$input];
         $issues=[];
         if(!IPS_VariableExists($auto)||IPS_GetParent($auto)!==$parent||GetValue($auto)!==false)$issues[]='legacy_auto_active_or_unknown';
+        $suffix=$n>=19?$n-1:$n;
+        $lock=self::HOUSE_LOCKS[$suffix];
+        // An asserted command is a veto. False is not proof of physical release.
+        if((IAHJalousieRuntime::metadata($lock)['ga']??'')!=='2/6/'.$suffix||GetValue($lock)!==false)$issues[]='Sperrbefehl aktiv oder unbekannt #'.$lock;
         foreach(self::HOUSE_DOORS[$n]??[] as $id=>$sub){
             $info=IAHJalousieRuntime::metadata($id);
             $state=IAHJalousieRuntime::read($id);
@@ -191,11 +197,11 @@ SCRIPT
                 $m['tiltFeedback']=$p['source'];
             }
             if($issues=$this->houseGuard($m))throw new RuntimeException($m['title'].' – '.implode(', ',$issues));
-            if($m['doorPolicy']==='unknown'){
+            if(($m['doorPolicy']??'unknown')==='unknown'){
                 $m['doorPolicy']=isset(self::HOUSE_DOORS[$n])?'contact':'not_door';
                 if(isset(self::HOUSE_DOORS[$n])){$m['door']=array_key_first(self::HOUSE_DOORS[$n]);$m['doorClosed']=false;}
             }
-            if($m['lockPolicy']==='unknown')$m['lockPolicy']='hardware_verified';
+            if(($m['lockPolicy']??'unknown')==='unknown')$m['lockPolicy']='hardware_verified';
             $m['reviewed']=$m['legacyRetired']=$m['safetyVerified']=true;
             $m['exterior']=true;
             if($m['middlePosition']===-1)$m['middlePosition']=$tilt?50:44;

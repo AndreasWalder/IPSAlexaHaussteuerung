@@ -334,6 +334,9 @@ foreach($constants['HOUSE_CHANNELS'] as $input=>[$n,$parent,$auto,$action,$diges
         if($g===9){$slatInstances[]=$p;$children[$p]=[$id];}
     }
 }
+foreach($constants['HOUSE_LOCKS'] as $suffix=>$id){
+    $vals[$id]=false;$officeParents[$id]=400000+$id;$cfgs[400000+$id]=['Address1'=>2,'Address2'=>6,'Address3'=>$suffix];
+}
 foreach($constants['HOUSE_DOORS'] as $contacts)foreach($contacts as $id=>$sub){
     $vals[$id]=false;$officeParents[$id]=300000+$id;$cfgs[300000+$id]=['GroupAddress1'=>6,'GroupAddress2'=>2,'GroupAddress3'=>$sub];
 }
@@ -347,6 +350,9 @@ $module->props=array_replace($module->props,['Active'=>true,'CatalogScriptID'=>5
 $original=[$actions,$targets,$eventStates,$module->props,$calls];
 $check=$module->HouseTransfer('check');
 runtimeCheck(str_contains($check,'26 Kanäle')&&count($targets)===26,'house check '.$check);
+$vals[21423]=true;
+runtimeCheck(str_contains($module->HouseTransfer('confirmedManual'),'Sperrbefehl'),'actual ETS kitchen lock blocks');
+$vals[21423]=false;
 $vals[12464]=true;
 runtimeCheck(str_contains($module->HouseTransfer('confirmedManual'),'Tür offen'),'open door blocks');
 $vals[12464]=false;$failure=25136;
@@ -354,6 +360,16 @@ $failed=$module->HouseTransfer('confirmedManual');
 runtimeCheck(str_contains($failed,'Zurückgesetzt')&&$original===[$actions,$targets,$eventStates,$module->props,$calls],'atomic recovery '.$failed);
 $failure=0;$ok=$module->HouseTransfer('confirmedManual');
 runtimeCheck(count(array_unique($targets))===26&&!array_filter($eventStates)&&count(array_unique($actions))===1&&$original[4]===$calls,'house transfer '.$ok);
+$module->SetBuffer('WindState',json_encode(['at'=>time(),'alarm'=>false]));
+$vals[52763]=2.0;$vals[31520]=3.0;$updated[52763]=$updated[31520]=time();
+$groupPlan=json_decode($module->PlanScene('ALL','open'),true)['plan'];
+$bad=array_filter(array_column($groupPlan,'blockers'));
+runtimeCheck(count($groupPlan)===26&&!$bad,'all channels in plan '.json_encode(array_slice($bad,0,2)));
+$vals[22582]=true;
+runtimeCheck(!$module->HouseInput(12353,100),'second living room door blocks transfer input');
+$vals[22582]=false;
+runtimeCheck($module->HouseInput(46924,50),'kitchen via old input');
+$module->SetBuffer('Queue','[]');
 $restore=$module->HouseTransfer('restore');
 runtimeCheck($original===[$actions,$targets,$eventStates,$module->props,$calls],'whole house restore '.$restore);
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
