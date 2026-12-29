@@ -62,11 +62,12 @@ function IPS_ScriptExists($id){return in_array($id,[500,501,502],true);}
 function IPS_GetScriptContent($id){return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],502=>$GLOBALS['shade']};}
 function IPS_VariableExists($id){return array_key_exists($id,$GLOBALS['vals']);}
 function IPS_GetVariableList(){return array_keys($GLOBALS['vals']);}
-function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>$id+1000,'VariableCustomAction'=>match($id){101=>501,102=>502,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
-function IPS_GetParent($id){return $id<1000?$id+1000:0;}
+function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>match($id){101=>501,102=>502,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
+function IPS_HasChanges($id){return false;}
+function IPS_GetParent($id){if(isset($GLOBALS['officeParents'][$id]))return $GLOBALS['officeParents'][$id];return $id<1000?$id+1000:0;}
 function IPS_InstanceExists($id){return $id>=1000;}
-function IPS_GetInstance($id){return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$id===1202?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
-function IPS_GetConfiguration($id){if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
+function IPS_GetInstance($id){return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[1202,14588],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
+function IPS_GetConfiguration($id){if(isset($GLOBALS['officeGa'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['officeGa'][$id],'Address3'=>0,'Dimension'=>1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
 function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
 function GetValue($id){return $GLOBALS['vals'][$id];}
 function IPS_GetObjectIDByIdent($ident,$id){return $id===900&&$ident==='Report'?910:false;}
@@ -148,5 +149,25 @@ $module->RequestAction('SceneEG',6);$module->Dispatch();
 runtimeCheck(end($calls)===[201,20],'vent sends only position');
 $module->RequestAction('SceneEG',4);$module->Dispatch();
 runtimeCheck(end($calls)===[202,true],'stop replaces pending travel with verified stop telegram');
+$beforeCalls=$calls;
+runtimeCheck(str_contains($module->OfficeWidgetTest(false),'Büro beschränken'),'office preview requires restricted scope');
+$module->props['OfficeOnly']=true;
+runtimeCheck(str_contains($module->OfficeWidgetTest(false),'nicht eindeutig')&&$calls===$beforeCalls,'unrelated channel cannot qualify');
+$officeParents=[10698=>14588,21163=>35707,38429=>27789];
+$officeGa=[14588=>2,35707=>5,27789=>4];
+foreach([10698=>false,21163=>100,38429=>100,52763=>1.8,31520=>3.6] as $oid=>$v){$vals[$oid]=$v;$updated[$oid]=time();}
+$catalog=str_replace(["'raum'=>[",'101','203'],["'buero'=>['floor'=>'EG',",'28160','38429'],$catalog);
+$module->props['ControlEnabled']=false;
+$module->props['WindID']=52763;$module->props['GustID']=31520;
+$ref=hash('sha256',json_encode(['buero','domains','jalousie','fenster']));
+$module->props['Mappings']=json_encode([array_replace($rows[0],['ref'=>$ref,'room'=>'buero','floor'=>'EG',
+    'legacyAction'=>28160,'positionSet'=>21163,'positionFeedback'=>38429,'stop'=>10698,'tiltSet'=>0,'tiltFeedback'=>0,
+    'catalogPosition'=>38429,'catalogTilt'=>0,'catalogStatus'=>0,'doorPolicy'=>'not_door','lockPolicy'=>'hardware_verified',
+    'door'=>0,'lock'=>0,'exterior'=>true,'shadePolicy'=>'none','shadeTilt'=>-1,'closedTilt'=>-1])]);
+$module->SetBuffer('WindState','{}');
+runtimeCheck(str_contains($module->OfficeWidgetTest(true),'office_wind_hold')&&!$module->props['ControlEnabled'],'no activation without station history');
+$module->SetBuffer('WindState',json_encode(['at'=>time(),'alarm'=>false]));
+$result=$module->OfficeWidgetTest(true);
+runtimeCheck($module->props['ControlEnabled']&&$calls===$beforeCalls&&array_keys(json_decode($module->attrs['Approvals'],true))===[$ref],'restricted approval without movement: '.$result);
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
 
