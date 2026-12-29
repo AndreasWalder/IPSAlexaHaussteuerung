@@ -412,7 +412,9 @@ trait IAHWidgetTrait
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'IAH_ForceWidgetRefresh($id);']
         ]];
         $homeOptions=[['caption'=>'Zuordnung entfernen','value'=>0]];
-        foreach(IPS_GetInstanceListByModuleID(self::ECHO_REMOTE_DEVICE_MODULE) as $remote){
+        $remoteIds=function_exists('IPS_GetInstanceListByModuleID')&&function_exists('IPS_GetName')
+            ? IPS_GetInstanceListByModuleID(self::ECHO_REMOTE_DEVICE_MODULE) : [];
+        foreach($remoteIds as $remote){
             $homeOptions[]=['caption'=>IPS_GetName($remote).' (#'.$remote.')','value'=>$remote];
         }
         $items[]=['type'=>'Select','name'=>'WidgetHomeRemote','caption'=>'Alexa-Hausvisualisierung auf diesem Echo (Echo Remote 2)','options'=>$homeOptions,'value'=>0];
