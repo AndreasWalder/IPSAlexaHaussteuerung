@@ -6,7 +6,7 @@ $calls=[];
 function IPS_GetScriptFile($id){return $GLOBALS['fixture'];}
 function IPS_GetInstanceListByModuleID($id){return [40];}
 function IJS_VisualRoutes($id,$catalog){
-    return json_encode([21=>['control'=>42,'feedback'=>22,'office'=>false,
+    return json_encode([20090=>['control'=>43,'feedback'=>23,'office'=>false],21=>['control'=>42,'feedback'=>22,'office'=>false,
         'windHold'=>in_array($GLOBALS['scenario'],['blocked','stop'],true)?'Die Windwartezeit läuft noch.':'']]);
 }
 function IPS_VariableExists($id){return true;}
@@ -33,15 +33,30 @@ if($scenario==='invalid'){
     return;
 }
 $fixture=tempnam(sys_get_temp_dir(),'blind');
-file_put_contents($fixture,'<?php return '.var_export(['kueche'=>['floor'=>'EG','domains'=>['jalousie'=>[
+file_put_contents($fixture,'<?php return '.var_export(['wintergarten'=>['floor'=>'EG','domains'=>['jalousie'=>[
+    'door'=>['title'=>'Wintergarten Tür','wert'=>20090,'lesen'=>23]]]],'kueche'=>['floor'=>'EG','domains'=>['jalousie'=>[
     'fenster'=>['title'=>'Küche Fenster','wert'=>21,'lesen'=>22]]]]],true).';');
 $_IPS=['payload'=>json_encode(['CFG'=>['actions_vars'=>['jalousie_steuern'=>1],'script'=>['ROOMS_CATALOG'=>2]],
     'action'=>'mit automatisch','args1'=>$scenario==='stop'?'stop':'schließen',
     'args2'=>'jalousie.kueche.fenster','aplSupported'=>true])];
+if(in_array($scenario,['door','ambiguous','named'],true)){
+    $request=json_decode($_IPS['payload'],true);
+    if($scenario==='door')$request['args2']='jalousie.wintergarten.door';
+    else{
+        unset($request['args1'],$request['args2']);
+        $request['action']='schließen';$request['room']='Wintergarten';
+        if($scenario==='named')$request['object']='Tür';
+    }
+    $_IPS['payload']=json_encode($request);
+}
 ob_start();
 try{require __DIR__.'/../IPSAlexaHaussteuerung/resources/renderers/RenderJalousie.php';}
 finally{unlink($fixture);}
 $result=json_decode(ob_get_clean(),true,512,JSON_THROW_ON_ERROR);
+if(in_array($scenario,['door','ambiguous','named'],true)){
+    if($calls!==($scenario==='ambiguous'?[]:[[43,100]]))throw new RuntimeException('winter door selection '.$scenario);
+    return;
+}
 $expected=match($scenario){'blocked'=>'Windwartezeit','ready'=>'schließt','warning'=>'nicht bestätigt','stop'=>'stop'};
 if(!str_contains($result['speech'],$expected)||empty($result['apl']['ds']['imageListData']['rows'])
     ||$calls!==($scenario==='blocked'?[]:[[42,$scenario==='stop'?999:100]]))

@@ -241,7 +241,7 @@ if (isset($GF['section']) && is_array($GF['section'])) $floorSectionDefault = ar
    ========================= */
 $entity2Var     = [];
 $entity2PosRead = [];
-$blindViews=[];$boundViews=[];
+$blindViews=[];$boundViews=[];$directOnly=[];
 if(function_exists('IJS_VisualRoutes')&&function_exists('IPS_GetInstanceListByModuleID')){
     foreach(IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}') as $controller){
         foreach(json_decode(IJS_VisualRoutes($controller,(int)$roomsFileId),true)?:[] as $inputId=>$route){
@@ -281,10 +281,12 @@ foreach ($ROOMS as $roomKey => $def) {
         $floorKey = $floorKeyUnit !== '' ? $floorKeyUnit : ($roomFloor !== '' ? $roomFloor : '');
 
         $entityId = 'jalousie.'.$roomKey.'.'.$unitKey;
+        $single=$wert===20*1000+90;
         if(isset($blindViews[$wert])){
             $route=$blindViews[$wert];$boundViews[$entityId]=$route;
             $wert=(int)$route['control'];$lesen=(int)($route['feedback']??0);
         }
+        if($single)$directOnly[$entityId]=$wert;
         $entity2Var[$entityId] = $wert;
         if ($lesen > 0) $entity2PosRead[$entityId] = $lesen;
 
@@ -370,6 +372,22 @@ if (in_array($actionNorm, ['zu','zumachen','close'], true))  { $actionNorm = 'sc
 if (in_array($actionNorm, ['auf','aufmachen','open'], true)) { $actionNorm = 'öffnen'; }
 $percent = ($number !== null)  ? max(0, min(100, (int)$number))
          : (($prozent !== null) ? max(0, min(100, (int)$prozent)) : null);
+
+// Preserve an explicit APL selection before fuzzy room/title matching.
+$explicitTarget=$targetEntityId;
+$singleName=trim(implode(' ',array_filter([$roomNorm,$objectNorm])));
+$doorNamed=in_array($singleName,['wintergarten tür','wintergartentür'],true)
+    ||($roomNorm==='wintergarten'&&$deviceNorm==='tür')
+    ||($roomNorm===''&&in_array($deviceNorm,['wintergarten tür','wintergartentür'],true));
+if($targetEntityId===''&&$doorNamed&&count($directOnly)===1&&$szene===''&&$allesNorm===''){
+    $targetEntityId=array_key_first($directOnly);
+    $explicitTarget=$targetEntityId;
+}
+if($directOnly){
+    $protected=array_merge(array_values($directOnly),[20*1000+90,20*1000+659,40*1000+778,48*1000+188]);
+    if(in_array($GLOBAL_OPEN_CLOSE_VAR,$protected,true))$GLOBAL_OPEN_CLOSE_VAR=0;
+    $scene2Var=array_filter($scene2Var,static fn($id)=>!in_array($id,$protected,true));
+}
 
 /* ===== Frühes TARGET_PRE-Log (immer) ===== */
 $preVarId = null;
@@ -587,6 +605,10 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
         $targetEntityId = findEntityId($flatRows, $roomNorm, $deviceNorm, $objectNorm);
     }
 
+    if(isset($directOnly[$targetEntityId])&&($explicitTarget!==$targetEntityId||$szene!==''||$allesNorm!=='')){
+        $targetEntityId='';
+        $speech='Bitte wähle die Wintergarten Tür einzeln aus.';
+    }
     /* TARGET-Log */
     $wertIdForLog = null;
     if ($targetEntityId !== '') {

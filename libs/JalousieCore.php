@@ -359,7 +359,7 @@ final class IAHJalousieCore
             elseif(!empty($ids['tiltFeedback'])&&self::percent($states['tiltFeedback']['value']??null)===null)$issues[]='tilt_feedback_pending';
             foreach(array_unique($issues) as $code)$findings[]=['kind'=>'review','code'=>'jalousie_'.$code,'ref'=>$ref,'room'=>$room,'title'=>$title,
                 'id'=>$ids['positionFeedback']??$ids['legacyAction']??0,'note'=>self::issueLabel($code)];
-            $items[]=['ref'=>$ref,'room'=>$room,'roomLabel'=>$m['roomLabel']??$room,'floor'=>$m['floor']??'','title'=>$title,'ids'=>$ids,'states'=>$states,
+            $items[]=['ref'=>$ref,'directOnly'=>self::directOnly($m),'room'=>$room,'roomLabel'=>$m['roomLabel']??$room,'floor'=>$m['floor']??'','title'=>$title,'ids'=>$ids,'states'=>$states,
                 'position'=>$pos,'catalogPosition'=>$other,'tilt'=>self::percent($states['tiltFeedback']['value']??null),
                 'positionGA'=>$metadata($ids['positionFeedback']??0)['ga']??null,'commandGA'=>$metadata($ids['positionSet']??0)['ga']??null,
                 'channelAudit'=>$audit,'tiltSetpoint'=>self::percent($states['tiltSet']['value']??null),'issues'=>array_values(array_unique($issues)),'legacyShadePolicy'=>$m['legacyShadePolicy']??'none',
@@ -391,9 +391,18 @@ final class IAHJalousieCore
         };
     }
 
+    /** EG Wintergarten Tür, KNX channel 17. Keep independent of the display name. */
+    public static function directOnly(array $m): bool
+    {
+        $ids=$m+(array)($m['ids']??[]);
+        return self::id($ids['legacyAction']??0)===20*1000+90
+            ||self::id($ids['positionSet']??0)===20*1000+659;
+    }
+
     public static function selected(array $m,string $group): bool
     {
         return match(true){
+            self::directOnly($m)=>!empty($m['ref'])&&$group==='DEVICE:'.$m['ref'],
             $group==='ALL'=>true,
             $group==='LEGACY_SHADE'=>in_array($m['legacyShadePolicy']??'none',['open','shade'],true),
             str_starts_with($group,'ROOM:')=>($m['room']??'')===substr($group,5),
@@ -452,6 +461,7 @@ final class IAHJalousieCore
     /** Solar proposal only; configurable day mode is provided by the external central controller. */
     public static function solar(array $m,array $context,callable $read,int $now): string
     {
+        if(self::directOnly($m))return 'hold';
         if(empty($context['auto'])||empty($m['auto'])||($context['mode']??'unknown')!=='day')return 'hold';
         $az=(float)($m['azimuth']??-1);
         if($az<0||$az>=360||($context['solarOn']??0)<=0||($context['solarOff']??0)<0||$context['solarOff']>=$context['solarOn'])return 'hold';

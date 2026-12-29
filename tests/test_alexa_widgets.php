@@ -109,6 +109,22 @@ foreach($detailLive as $ref=>$entry){
 }
 $detailCfg=['Active'=>true,'ControlEnabled'=>true,'OwnershipConfirmed'=>true,'Mappings'=>json_encode($detailMappings)];
 $detailReport=['mode'=>'manual','items'=>$detailItems];
+$doorCatalog=['wintergarten'=>['floor'=>'EG','domains'=>['jalousie'=>[
+    'door'=>['title'=>'Tür','wert'=>20090,'lesen'=>16071],
+    'west'=>['title'=>'West','wert'=>17521,'lesen'=>201]]]]];
+$doorMappings=$doorItems=[];
+foreach(IAHJalousieCore::catalogRows($doorCatalog) as $key=>$entry){
+    $doorMappings[]=$entry+['openPosition'=>0,'closedPosition'=>100,'shadePosition'=>75,'shadePolicy'=>'shade','shadeTilt'=>-1,'stop'=>702];
+    $doorItems[]=$entry+['imported'=>true,'reviewed'=>true,'activationBlockers'=>[],'ids'=>['positionFeedback'=>$entry['catalogPosition']],'position'=>33,'issues'=>[]];
+}
+$doorTree=static fn($items)=>IAHWidgetManager::blindDetails($doorCatalog,['mode'=>'manual','items'=>$items],true,$detailRead,800,
+    json_encode(['Mappings'=>json_encode($doorMappings)]+$detailCfg),'catalog',true);
+$dt=$doorTree($doorItems);
+$winterRoom=$dt['pages']['EG']['rows'][0];
+widgetCheck($winterRoom['action1']&&$dt['pages'][$winterRoom['next']]['rows'][0]['action1'],'individual and remaining room command');
+$doorItems[0]['activationBlockers']=['door_open_or_unknown'];
+$dt=$doorTree($doorItems);
+widgetCheck($dt['pages']['EG']['rows'][0]['action1']&&!$dt['pages'][$winterRoom['next']]['rows'][0]['action1'],'blocked door only disables direct door action');
 $officeCatalog=['buero'=>['floor'=>'EG','domains'=>['jalousie'=>['fenster'=>['title'=>'Büro','wert'=>28160,'ai'=>['variables'=>['action'=>28160,'position'=>38429]]]]]]];
 $officeRef=array_key_first(IAHJalousieCore::catalogRows($officeCatalog));
 $officeConfig=['Active'=>true,'OfficeManualWidget'=>true,'OfficeOnly'=>true,'Mappings'=>json_encode([['ref'=>$officeRef,'legacyAction'=>28160]])];
@@ -537,7 +553,7 @@ $windTest['officeWind']=['at'=>time(),'remainingSeconds'=>450];
 $GLOBALS['widgetValues'][801]=json_encode($windTest);
 widgetCheck(str_contains($probePanel($probeEcho)['can_blinds'],'Windsperre'),'wind hold visible');
 $GLOBALS['widgetValues'][801]=$savedReport;
-foreach(['blocked','ready','warning','stop','invalid'] as $case){
+foreach(['blocked','ready','warning','stop','invalid','door','ambiguous','named'] as $case){
     passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/test_blind_renderer.php').' '.$case,$exitCode);
     widgetCheck($exitCode===0,'blind renderer '.$case);
 }

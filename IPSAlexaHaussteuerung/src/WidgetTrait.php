@@ -211,7 +211,7 @@ trait IAHWidgetTrait
                 $reportId=$this->widgetBlindReportId();
                 $report=$reportId?IAHWidgetManager::controllerReport(GetValue($reportId),(int)($ctx['catalogId']??0),(string)($ctx['catalogHash']??''),time()):[];
                 if(($report['mode']??'')!=='manual'){$reason='blind_report_missing_stale_or_not_manual';return null;}
-                $items=array_values(array_filter($report['items']??[],static fn($r)=>$slot[1]==='ALL'||($r['floor']??'')===$slot[1]));
+                $items=array_values(array_filter($report['items']??[],static fn($r)=>!IAHJalousieCore::directOnly($r)&&($slot[1]==='ALL'||($r['floor']??'')===$slot[1])));
                 if(!$items){$reason='blind_group_empty';return null;}
                 foreach($items as $item)if(empty($item['imported'])||!isset($item['activationBlockers'])||$item['activationBlockers']!==[]){$reason='blind_mapping_or_safety_blocked';return null;}
                 $scene=match($slot[3]){'Auf'=>'open','Zu'=>'close','Beschatten'=>'shade','Mitte'=>'middle','Lüften'=>'vent','Stop'=>'stop'};
