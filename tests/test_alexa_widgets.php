@@ -619,7 +619,13 @@ $customCfg['ScenePrograms']=json_encode([['name'=>'Morgen','members'=>[
     ['member'=>IJSNamedScenes::option($detailMappings[0]),'mode'=>'custom','position'=>32,'tilt'=>-1],
     ['member'=>IJSNamedScenes::option($detailMappings[2]),'mode'=>'close']]]]);
 $GLOBALS['widgetBlindConfig']=$customCfg;
-$programRow=(new ReflectionMethod($fake,'widgetSnapshot'))->invoke($fake,'blinds',$ctx,[])['details']['SCENES']['rows'][0];
+set_error_handler(static function($level,$message,$file,$line){
+    throw new ErrorException($message,0,$level,$file,$line);
+},E_WARNING|E_NOTICE);
+try{
+    $programRow=(new ReflectionMethod($fake,'widgetSnapshot'))->invoke($fake,'blinds',$ctx,[])['details']['SCENES']['rows'][0];
+    widgetCheck(!str_contains($programRow['status'],'gesperrt')&&!isset($programRow['action0'])&&!isset($programRow['action1']),'program refresh needs no numbered open/close keys');
+}finally{restore_error_handler();}
 widgetCheck($programRow['program']&&$programRow['actionRun']&&!isset($programRow['hash0']),'explicit run button only');
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','ALL',0,$programRow['hashRun']],'program-run'));
 widgetCheck(count($GLOBALS['nativeWidgetCalls'])===1&&$GLOBALS['nativeWidgetCalls'][0][2]==='run','widget executes diverse positions');
