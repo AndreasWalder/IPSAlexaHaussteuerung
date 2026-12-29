@@ -50,10 +50,12 @@ def blinds_doc():
         out['onPress']={'type':'Sequential','commands':commands}
         return out
     def go(value):
-        return [local(0,'Offset'),local(value,'PageKey')]
+        # The target expression indexes the current page with Offset. Resolve it
+        # before resetting the offset, otherwise later pages open the wrong room.
+        return [local(dp('Offset'),'FloorOffset'),local(value,'PageKey'),local(0,'Offset')]
     detail='state && state.enabled && state.details && state.details[PageKey]'
     page='state.details[PageKey]'
-    back=nav('‹',go(dp(detail+" ? "+page+".parent : 'home'")),'true',dp(w+' * 0.13'),dp(h+' * 0.080'),'Zurück')
+    back=nav('‹',[local(dp(detail+" ? "+page+".parent : 'home'"),'PageKey'),local(dp('FloorOffset'),'Offset')],'true',dp(w+' * 0.13'),dp(h+' * 0.080'),'Zurück')
     back['display']=dp("PageKey == 'home' ? 'none' : 'normal'")
     header={'type':'Container','width':'100%','height':dp(h+' * 0.095'),'direction':'row','alignItems':'center','justifyContent':'spaceBetween','items':[
         back,
@@ -130,7 +132,7 @@ def blinds_doc():
     return {'type':'APL','version':'1.9','theme':'dark','extensions':[{'name':'DataStore','uri':'alexaext:datastore:10'}],
        'settings':{'DataStore':{'dataBindings':[{'namespace':'iah.home.widgets','key':'blinds','dataBindingName':'state','dataType':'OBJECT'}]}},
        'mainTemplate':{'parameters':[],'items':[{'type':'Frame','width':'100vw','height':'100vh','backgroundColor':bg,
-          'item':{'type':'Container','id':'blindNavigation','bind':[{'name':'PageKey','type':'string','value':'home'},{'name':'Offset','type':'number','value':0},{'name':'HomeOffset','type':'number','value':0}],'paddingLeft':dp(w+' * 0.04'),'paddingRight':dp(w+' * 0.04'),
+          'item':{'type':'Container','id':'blindNavigation','bind':[{'name':'PageKey','type':'string','value':'home'},{'name':'Offset','type':'number','value':0},{'name':'FloorOffset','type':'number','value':0},{'name':'HomeOffset','type':'number','value':0}],'paddingLeft':dp(w+' * 0.04'),'paddingRight':dp(w+' * 0.04'),
                   'paddingTop':dp(h+' * 0.018'),'paddingBottom':dp(h+' * 0.018'),
                   'height':'100%','width':'100%','items':items}}]}}
 
@@ -195,6 +197,6 @@ def main():
                 'name':title,'description':'IP-Symcon Haussteuerung – '+title,'keywords':['Haussteuerung',title],
                 'iconUri':'https://d3ozx4qyxcxwzd.cloudfront.net/default_icon.png',
                 'previews':['https://d3ozx4qyxcxwzd.cloudfront.net/default_preview.png']}}]}},
-            'manifest':{'id':package,'version':'1.6.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
+            'manifest':{'id':package,'version':'1.7.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
                 'presentationDefinitions':[{'url':'presentations/default.tpl'}],'appliesTo':"${viewport.mode == 'HUB'}"}})
 if __name__=='__main__':main()
