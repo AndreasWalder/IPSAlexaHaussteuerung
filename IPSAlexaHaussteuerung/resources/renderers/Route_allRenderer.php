@@ -502,6 +502,8 @@ try {
     if ($route === 'jalousie') {
         IPS_LogMessage('Alexa', 'ROUTE_ALL['.$cid.'] → jalousie');
         $flags['setDomainFlag'] = 'jalousie';
+        $failure='';
+        try {
         $data = IPS_RunScriptWaitEx((int)$S['RENDER_JALOUSIE'], [
             'payload' => json_encode([
                 'aplSupported'    => $aplSupported,
@@ -521,9 +523,20 @@ try {
                 'ACTIONS_ENABLED' => $ACTIONS_ENABLED,
             ], $JSON),
         ]);
-        if (is_string($data)) { $tmp = json_decode($data, true); if (is_array($tmp) && !empty($tmp['resetDomainFlag'])) { $flags['setDomainFlag'] = ''; } }
-        IPS_LogMessage('Alexa', 'ROUTE_ALL['.$cid.'] jalousie result='.($data ? 'ok' : 'null'));
-        $dataArr = is_string($data) ? (json_decode($data, true) ?: null) : $data;
+        } catch(Throwable $e) {
+            $data=null;
+            $failure='script_exception';
+        }
+        $dataArr=is_string($data)?json_decode($data,true):$data;
+        if(!is_array($dataArr)||!isset($dataArr['speech'])){
+            if($failure==='')$failure=empty($data)?'empty_result':(is_array($dataArr)?'invalid_shape':'invalid_json');
+            IPS_LogMessage('Alexa','Render.error '.json_encode(['route'=>'jalousie','reason'=>$failure,
+                'script'=>(int)($S['RENDER_JALOUSIE']??0),'bytes'=>is_string($data)?strlen($data):0],$JSON));
+            // No retry: a command may already have reached the controller.
+            $dataArr=['speech'=>'Die Rückmeldung der Jalousiesteuerung fehlt. Bitte prüfe die Position.',
+                'reprompt'=>'','apl'=>null,'endSession'=>false];
+        }
+        if(!empty($dataArr['resetDomainFlag']))$flags['setDomainFlag']='';
         echo json_encode(['ok'=> (bool)$dataArr,'route'=>$route,'data'=>$dataArr,'flags'=>$flags,'aplToken'=>'hv-jalousie'], $JSON);
         return;
     }

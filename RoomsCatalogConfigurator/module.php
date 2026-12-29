@@ -7072,6 +7072,7 @@ class RoomsCatalogConfigurator extends IPSModule
             ]
         ];
         $main[]=$this->lightingPanel();
+        array_unshift($main, require dirname(__DIR__).'/libs/ModuleVersion.php');
         $form['elements']=$main;
         $form['actions']=[];
         $payload=json_encode($form);

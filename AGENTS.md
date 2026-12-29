@@ -8,3 +8,5 @@
 - Skriptvorlagen und beim Installieren eingebettete Helfer gemeinsam prüfen. Für neue Skriptquellen `IAHSymconScriptSource::normalize()` verwenden. Katalogdaten weiterhin mit dem vorhandenen statischen Array-Format lesen und speichern.
 - Alexa-Dialoge und Auswahlmenüs enthalten ausschließlich Frage und Optionen. Zusätze wie „Sage zum Beispiel …“ weder sprechen noch auf dem Display oder in Alexa-Karten ausgeben. Das gilt auch für Rückfragen, Wiederholungen, Hilfetexte und Reprompts.
 - Auswahloptionen einheitlich mit bloßen Ziffern „1“, „2“, … beschriften, ohne „Nummer“. Dafür die gemeinsame Dialogdarstellung verwenden; gesprochene Auswahlantworten weiterhin unterstützen.
+
+- Bei allen IPS-Modulen in der Instanzkonfiguration die installierte Version und den Build als erstes Element aus library.json anzeigen.

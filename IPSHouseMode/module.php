@@ -203,6 +203,7 @@ class IPSHouseMode extends IPSModule
         $legacy=$this->legacyInventory();
         $r=json_decode((string)$this->GetValue('Report'),true)?:[];
         return IAHLightingCatalog::json(['elements'=>[
+            (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Eine zentrale, komplementäre KNX-Hausbetriebsart. Keine Uhrzeit überschreibt Tag/Nacht.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Beobachten'],
             ['type'=>'SelectVariable','name'=>'NightVariableID','caption'=>'Nacht=1 / Tag=0 (5/0/3)'],

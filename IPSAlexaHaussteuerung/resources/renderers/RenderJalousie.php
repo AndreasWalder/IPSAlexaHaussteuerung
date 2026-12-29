@@ -37,7 +37,23 @@ $CFG = is_array($in['CFG'] ?? null) ? $in['CFG'] : [];
 if (!function_exists('iah_renderer_action_dispatch')) {
     require_once __DIR__ . '/../helpers/RendererActionDiagnostics.php';
 }
-$iahDispatch = iah_renderer_action_dispatch((int)($CFG['diagnosticsInstanceId'] ?? 0), 'Jalousie');
+$dispatchRaw = iah_renderer_action_dispatch((int)($CFG['diagnosticsInstanceId'] ?? 0), 'Jalousie');
+
+// A native warning in script output breaks the JSON contract of IPS_RunScriptWaitEx.
+$iahDispatch = static function(string $op,int $id,mixed $value) use ($dispatchRaw): bool {
+    set_error_handler(static function(int $level,string $message,string $file,int $line): bool {
+        if(!(error_reporting() & $level))return false;
+        throw new ErrorException($message,0,$level,$file,$line);
+    }, E_WARNING|E_USER_WARNING);
+    try {
+        if($dispatchRaw($op,$id,$value)!==false)return true;
+        $reason='returned_false';
+    } catch(Throwable $e) {
+        $reason=get_class($e).' line '.$e->getLine();
+    } finally {restore_error_handler();}
+    IPS_LogMessage('Alexa','Render.error '.json_encode(['route'=>'jalousie','reason'=>'dispatch_failed','detail'=>$reason,'target'=>$id]));
+    return false;
+};
 
 $VAR = [];
 if (is_array($CFG['actions_vars'] ?? null)) {
@@ -96,7 +112,7 @@ if (is_string($rawArgs)) {
 }
 
 $logV("JalousieRenderer ENTER");
-$logV("Raw Input → a:$action s:$szene d:$device r:$room o:$object n:$number p:$prozent al:$alles ent:$entityIdIn rawA1:$rawA1 rawA2:$rawA2");
+$logV("Raw Input → a:$action s:$szene d:$device r:$room o:$object n:$number p:$prozent al:$alles ent:$entityIdIn");
 
 /* =========================
    Globale Konfig / Katalog
@@ -123,7 +139,7 @@ if ($token   === '' && isset($V['Token']))   $token   = $readVarValue($V['Token'
 $roomsFileId = $S['ROOMS_CATALOG'] ?? null;
 if ($roomsFileId === null) {
     IPS_LogMessage($LOG_TAG, 'ROOMS_CATALOG not set.');
-    echo json_encode(['speech'=>'Konfiguration fehlt.','reprompt'=>'','apl'=>null,'endSession'=>false], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['speech'=>'Konfiguration fehlt.','reprompt'=>'','apl'=>null,'endSession'=>false], JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
     return;
 }
 $ROOMS = require IPS_GetScriptFile($roomsFileId);
@@ -320,7 +336,7 @@ $targetEntityId = $entityIdIn;
 if (is_array($aplArgs) && count($aplArgs) >= 3) {
     $maybeAction = j_norm((string)$aplArgs[1]);
     $maybeId     = (string)$aplArgs[2];
-    if (in_array($maybeAction, ['öffnen','oeffnen','schließen','schliessen','stop','mitte','lueften','beschatten'], true)) {
+    if (in_array($maybeAction, ['öffnen','oeffnen','schließen','schliessen','stop','mitte','lueften','lüften','beschatten','zu','auf','open','close'], true)) {
         $actionNorm = $maybeAction;
     }
     if ($targetEntityId === '' && $maybeId !== '' && ($jal_starts_with($maybeId, 'jalousie.') || $jal_starts_with($maybeId, 'szene.'))) {
@@ -330,7 +346,7 @@ if (is_array($aplArgs) && count($aplArgs) >= 3) {
 /* Getrennte args1/args2 Strings */
 if (is_string($rawA1) && $rawA1 !== '') {
     $maybeAction = j_norm($rawA1);
-    if (in_array($maybeAction, ['öffnen','oeffnen','schließen','schliessen','stop','mitte','lueften','beschatten'], true)) {
+    if (in_array($maybeAction, ['öffnen','oeffnen','schließen','schliessen','stop','mitte','lueften','lüften','beschatten','zu','auf','open','close'], true)) {
         $actionNorm = $maybeAction;
     }
 }
@@ -343,6 +359,12 @@ if ($targetEntityId === '' && $entityIdIn !== '' && ($jal_starts_with($entityIdI
 }
 
 /* Synonyme + Prozent */
+if ($actionNorm==='lüften') $actionNorm='lueften';
+if (($rawA2!==null && !is_string($rawA2)) || (is_string($rawA2) && $rawA2!=='' && $targetEntityId===''
+    && in_array(j_norm((string)$rawA1),['close','open','zu','auf','schließen','öffnen'],true))) {
+    $actionNorm=''; $number=$prozent=null;
+    $speech='Bitte wähle eine Jalousie aus.';
+}
 if (in_array($actionNorm, ['zu','zumachen','close'], true))  { $actionNorm = 'schliessen'; }
 if (in_array($actionNorm, ['auf','aufmachen','open'], true)) { $actionNorm = 'öffnen'; }
 $percent = ($number !== null)  ? max(0, min(100, (int)$number))
@@ -460,8 +482,9 @@ if (
         if ($varId > 0) {
             $val = $isOpen ? 1 : 2;
             $logKV('WRITE', ['entityId'=>null,'wertVarId'=>$varId,'value'=>$val]);
-            $iahDispatch('RequestAction', $varId, $val);
+            if(!$iahDispatch('RequestAction', $varId, $val))$speech='Der Gruppenauftrag wurde nicht bestätigt.';
         } else {
+            $speech='Für die Gruppe ist kein Schaltziel eingerichtet.';
             $logB("GLOBAL var not set → no write");
         }
     } else {
@@ -479,6 +502,10 @@ if (
         return;
     }
 
+    if ($speech !== $text.'.') {
+        echo json_encode(['speech'=>$speech,'reprompt'=>'','apl'=>null,'endSession'=>false]);
+        return;
+    }
     $textVisu  = "- Küche \n- Wohnzimmer \n- Elternzimmer \n- Bad \n- Stiegenhaus \n\n";
     $textVisu .= $isOpen ? "Schönen Tag! \n\n" : "Schönen Abend! \n\n";
     $textVisu .= "\n von: ".$alexa;
@@ -528,8 +555,7 @@ function applySceneAction(array $scene2Var, string $sceneId, string $action, boo
 
     $a = j_norm($action);
     $val = ($a === 'öffnen' || $a === 'oeffnen') ? 1 : 2;
-    $iahDispatch('RequestAction', $varId, $val);
-    return true;
+    return $iahDispatch('RequestAction', $varId, $val);
 }
 
 /* =========================
@@ -577,6 +603,7 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
     /* Szene schreiben */
     if ($targetEntityId !== '' && isset($scene2Var[$targetEntityId])) {
         $ok = applySceneAction($scene2Var, $targetEntityId, $actionNorm, $CAN_JAL, $logB, $iahDispatch);
+        if (!$ok) $speech="Der Szenenauftrag wurde nicht bestätigt.";
         if ($ok) {
             $key = (string)mb_substr($targetEntityId, 6);
             $title = $sceneTitles[$key] ?? mb_convert_case(str_replace(['_','-'],' ',$key), MB_CASE_TITLE, 'UTF-8');
@@ -622,21 +649,23 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
             if($percent===null&&$actionNorm==='lueften')$valueToWrite=70;
             if($percent===null&&$actionNorm==='beschatten')$valueToWrite=888;
         }
-        if ($valueToWrite !== null) {
+        $hold=$boundViews[$targetEntityId]['windHold']??'';
+        $accepted=false;
+        if ($valueToWrite!==999 && $hold!=='') {
+            $speech=$hold.' Keine Fahrt ausgelöst.';
+            $logKV('BLOCKED',['entityId'=>$targetEntityId,'reason'=>'wind_hold']);
+        } elseif ($valueToWrite !== null) {
             $logKV('WRITE', ['entityId'=>$targetEntityId,'wertVarId'=>$wertId,'value'=>$valueToWrite]);
-            try{
-                $accepted=$iahDispatch('RequestAction', $wertId, $valueToWrite);
-            }catch(Throwable $e){$accepted=false;}
-            if($accepted===false){
-                echo json_encode(['speech'=>'Auftrag abgelehnt. Bitte prüfe die Jalousiesteuerung.','reprompt'=>'','apl'=>null,'endSession'=>false]);
-                return;
-            }
+            $accepted=$iahDispatch('RequestAction', $wertId, $valueToWrite);
+            if(!$accepted)$speech='Auftrag nicht bestätigt. Bitte prüfe die Jalousiesteuerung.';
         }
 
         $title  = titleByEntity($rows, $targetEntityId);
         $prefix = 'Jalousie'.($title !== '' ? ' '.$title : '');
 
-        if ($percent !== null) {
+        if (!$accepted) {
+            $reprompt='Bitte prüfe den Status.';
+        } elseif ($percent !== null) {
             $speech = 'Fahre '.$prefix.' auf '.$percent.' Prozent.';
         } else {
             $verb = ($actionNorm === 'oeffnen') ? 'öffnen' : $actionNorm;
@@ -721,7 +750,7 @@ $ds = [
    ========================= */
 $shrinkApl = static function(array $doc, array $ds, int $limitBytes = (240 * 1000)) {
     $calc = static function(array $d, array $s): int {
-        return strlen(json_encode(['apl'=>['doc'=>$d,'ds'=>$s,'token'=>'hv-jalousie']], JSON_UNESCAPED_UNICODE));
+        return strlen(json_encode(['apl'=>['doc'=>$d,'ds'=>$s,'token'=>'hv-jalousie']], JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE));
     };
     $size = $calc($doc,$ds);
     if ($size <= $limitBytes) return [$doc,$ds];
@@ -743,7 +772,7 @@ $shrinkApl = static function(array $doc, array $ds, int $limitBytes = (240 * 100
 
 if ($aplSupported) {
     list($doc, $ds) = $shrinkApl($doc, $ds);
-    $dbgSize = strlen(json_encode(['apl'=>['doc'=>$doc,'ds'=>$ds,'token'=>'hv-jalousie']], JSON_UNESCAPED_UNICODE));
+    $dbgSize = strlen(json_encode(['apl'=>['doc'=>$doc,'ds'=>$ds,'token'=>'hv-jalousie']], JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE));
     $logV('APL payload bytes='.$dbgSize);
 }
 
@@ -755,4 +784,4 @@ echo json_encode([
     'reprompt'    => $reprompt,
     'apl'         => $aplSupported ? ['doc' => $doc, 'ds' => $ds, 'token' => 'hv-jalousie'] : null,
     'endSession'  => false
-], JSON_UNESCAPED_UNICODE);
+], JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
