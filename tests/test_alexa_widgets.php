@@ -205,7 +205,7 @@ function IPS_SemaphoreLeave(string $name): bool { $GLOBALS['widgetReleased'][]=$
 function IPS_LogMessage(string $name,string $message): void {}
 function IPS_VariableExists(int $id): bool { return isset($GLOBALS['widgetValues'][$id]); }
 function GetValue(int $id): mixed { return $GLOBALS['widgetValues'][$id]??null; }
-function IPS_GetInstanceListByModuleID(string $id): array{if($id==='{F528D4D0-5729-4315-AE88-9BBABDBD0392}')return $GLOBALS['widgetGatewayOwners']??[];return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):($id==='{441A16EE-8215-43C5-B11A-6BAE0FCB1635}'?($GLOBALS['widgetBlindInstances']??[]):[]);}
+function IPS_GetInstanceListByModuleID(string $id): array{if($id==='mock-echo')return [987];if($id==='{F528D4D0-5729-4315-AE88-9BBABDBD0392}')return $GLOBALS['widgetGatewayOwners']??[];return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):($id==='{441A16EE-8215-43C5-B11A-6BAE0FCB1635}'?($GLOBALS['widgetBlindInstances']??[]):[]);}
 function IPS_GetConfiguration(int $id): string{return json_encode($id===800?($GLOBALS['widgetBlindConfig']??[]):($GLOBALS['widgetCentralConfig']??[]));}
 const KR_READY=10103;
 function IPS_GetKernelRunlevel():int{return $GLOBALS['widgetRunlevel']??KR_READY;}
@@ -244,8 +244,13 @@ final class WidgetHookInstanceForTest extends WidgetHookOwnerForTest
 }
 widgetCheck(class_exists(WidgetHookInstanceForTest::class),'Symcon hook wrapper is compatible');
 
+function ECHOREMOTE_TextCommand(int $remote,string $command): bool {
+    $GLOBALS['widgetHomeCalls'][]=[$remote,$command];return true;
+}
 final class FakeWidgets
 {
+    private const ECHO_REMOTE_DEVICE_MODULE='mock-echo';
+    private function echoRemoteTarget(int $id): array{return ['ready'=>$id===987,'allDevices'=>false];}
     use IAHWidgetTrait;
     public int $InstanceID=123;
     public array $props=[],$attr=[],$buffers=[],$scripts=[];
@@ -370,16 +375,29 @@ foreach(['webfront','tile'] as $target)foreach(['auto','local'] as $mode)foreach
     widgetCheck(!str_contains(json_encode($first),'manual'),'hide Alexa button');
     widgetCheck($send('manual',$first['token'])===[],'manual denied while hidden');
     $cmd=$send('allowed',$first['token'])['browser']['commands'][1];
-    widgetCheck(str_starts_with($cmd['source'],$origin.'/hook/iah-visu-123?v=80#'),'hook target');
+    widgetCheck(str_starts_with($cmd['source'],$origin.'/hook/iah-visu-123?v=81#'),'hook target');
     $ticket=explode('#',$cmd['source'])[1];
     $redeem=new ReflectionMethod($client,'widgetRedeemScreen');
     widgetCheck($redeem->invoke($client,$ticket)===['target'=>$target,'id'=>$target==='tile'?23456:12345],'screen path');
     widgetCheck($redeem->invoke($client,$ticket)===null,'one use');
     $resetTime();
+    $client->SetWidgetHomeEcho($id['key'],987);
     $fast=$send()['browser'];
     $start=$fast['document']['onMount'][0];
     widgetCheck($start['type']==='OpenURL'&&$start['source']!==$cmd['source'],'fast fresh open');
+    $homeScreen=$redeem->invoke($client,explode('#',$start['source'])[1]);
+    $returnHome=new ReflectionMethod($client,'widgetReturnHome');
+    $GLOBALS['widgetHomeCalls']=[];
+    widgetCheck($returnHome->invoke($client,$homeScreen['home'])===['status'=>'sent'],'home command');
+    widgetCheck($returnHome->invoke($client,$homeScreen['home'])===['status'=>'expired'],'home replay');
+    widgetCheck($GLOBALS['widgetHomeCalls']===[[987,'öffne Haussteuerung']],'only paired echo receives fixed command');
+    $resetTime();
+    $next=$send()['browser']['document']['onMount'][0];
+    $another=$redeem->invoke($client,explode('#',$next['source'])[1]);
+    $resetTime();
+    $start=$send()['browser']['document']['onMount'][0];
     $client->SetWidgetDevice($id['key'],'Test',false);
+    widgetCheck($returnHome->invoke($client,$another['home'])===['status'=>'expired'],'home revoked');
     widgetCheck($redeem->invoke($client,explode('#',$start['source'])[1])===null,'revoked screen');
 
 }

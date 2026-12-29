@@ -91,7 +91,7 @@ trait IAHWidgetTrait
     {
         try{
             $devices=$this->widgetRead('WidgetDevices');$delivery=$this->widgetRead('WidgetDelivery');$rows=[];$opts=[['caption'=>'Echo auswählen','value'=>'']];
-            foreach($devices as $key=>$d){$label=($d['label']??'')?:'Echo '.substr((string)$key,0,8);$approved=!empty($d['approved']);$opts[]=['caption'=>$label.' · '.($approved?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];$rows[]=['label'=>$label,'state'=>$approved?'freigegeben':'gesperrt','seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];}
+            foreach($devices as $key=>$d){$label=($d['label']??'')?:'Echo '.substr((string)$key,0,8);$approved=!empty($d['approved']);$opts[]=['caption'=>$label.' · '.($approved?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];$rows[]=['label'=>$label,'state'=>$approved?'freigegeben':'gesperrt','seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),'remote'=>(string)($d['homeEcho']??0),'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];}
             $this->UpdateFormField('WidgetDevicesView','values',json_encode($rows,JSON_THROW_ON_ERROR));
             $this->UpdateFormField('WidgetSelectedDevice','options',json_encode($opts,JSON_THROW_ON_ERROR));
             $this->UpdateFormField('WidgetDiagnosticsView','values',json_encode($this->widgetDiagnosticRows(),JSON_THROW_ON_ERROR));
@@ -176,7 +176,61 @@ trait IAHWidgetTrait
         if(!$this->ReadPropertyBoolean('GeneralBrowserFullscreen'))return $url;
         $ticket=bin2hex(random_bytes(24));
         $device['screenTicket']=['hash'=>hash('sha256',$ticket),'target'=>$target,'id'=>$id,'until'=>time()+60];
-        return rtrim($base,'/').'/hook/iah-visu-'.$this->InstanceID.'?v=80#'.$ticket;
+        return rtrim($base,'/').'/hook/iah-visu-'.$this->InstanceID.'?v=81#'.$ticket;
+    }
+
+    /** Pair an approved widget with exactly one local Echo Remote device. */
+    public function SetWidgetHomeEcho(string $key,int $remote): void
+    {
+        $lock='IAH.Widget.Registry.'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,1000))return;
+        try{
+            $devices=$this->widgetRead('WidgetDevices');
+            if(empty($devices[$key]['approved'])||($devices[$key]['skill']??'')!==trim($this->ReadPropertyString('WidgetSkillId'))
+                ||($remote!==0&&!in_array($remote,IPS_GetInstanceListByModuleID(self::ECHO_REMOTE_DEVICE_MODULE),true))){
+                $this->UpdateFormField('WidgetNotice','caption','Freigegebenes Echo und passende Echo-Remote-Instanz auswählen.');
+                return;
+            }
+            unset($devices[$key]['homeTicket']);
+            $devices[$key]['homeEcho']=$remote;
+            $this->widgetWrite('WidgetDevices',$devices);
+            $this->RefreshWidgetPanel();
+            $this->UpdateFormField('WidgetNotice','caption',$remote>0?'Echo Remote #'.$remote.' zugeordnet. Visualisierung neu öffnen.':'Zuordnung entfernt.');
+        }finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    // The browser supplies only a single-use token, never a device ID or command.
+    private function widgetReturnHome(string $ticket): array
+    {
+        $error=['status'=>'expired'];
+        if(!preg_match('/^[a-f0-9]{48}$/D',$ticket)||!$this->widgetEnabled('general')
+            ||!$this->ReadPropertyBoolean('WidgetAllowActions')||!$this->ReadPropertyBoolean('GeneralBrowserFullscreen')
+            ||!in_array($this->ReadPropertyString('GeneralBrowserMode'),['auto','local'],true))return $error;
+        $lock='IAH.Widget.Registry.'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,1000))return $error;
+        $remote=0;
+        try{
+            $devices=$this->widgetRead('WidgetDevices');
+            foreach($devices as $key=>$device){
+                $row=$device['homeTicket']??null;
+                if(!is_array($row)||!hash_equals((string)$row['hash'],hash('sha256',$ticket)))continue;
+                unset($devices[$key]['homeTicket']);
+                $this->widgetWrite('WidgetDevices',$devices);
+                if($row['until']<time()||empty($device['approved'])||!in_array('general',$device['packages']??[],true)
+                    ||($device['skill']??'')!==trim($this->ReadPropertyString('WidgetSkillId'))
+                    ||($device['homeEcho']??0)!==$row['remote'])return $error;
+                $remote=(int)$row['remote'];
+                break;
+            }
+        }finally{IPS_SemaphoreLeave($lock);}
+        if($remote<=0)return $error;
+        try{
+            $target=$this->echoRemoteTarget($remote);
+            if(!$target['ready']||$target['allDevices']||!function_exists('ECHOREMOTE_TextCommand'))return ['status'=>'unavailable'];
+            $sent=ECHOREMOTE_TextCommand($remote,'öffne Haussteuerung');
+        }catch(Throwable $e){$sent=false;}
+        $this->widgetDiagnostic($sent?'browser_home_sent':'browser_home_failed','','general',$key);
+        return ['status'=>$sent?'sent':'failed'];
     }
 
     private function widgetRedeemScreen(string $ticket): ?array
@@ -200,7 +254,15 @@ trait IAHWidgetTrait
                     ||($device['skill']??'')!==trim($this->ReadPropertyString('WidgetSkillId'))
                     ||($tile&&!$this->ReadPropertyBoolean('TileTestEnabled'))||$id!==$row['id']
                     ||IAHWidgetBrowser::url($this->ReadPropertyString('GeneralBrowserBase'),$target,$id)===null)return null;
-                return ['target'=>$target,'id'=>$id];
+                $result=['target'=>$target,'id'=>$id];
+                $remote=(int)($device['homeEcho']??0);
+                if($remote>0){
+                    $nonce=bin2hex(random_bytes(24));
+                    $devices[$key]['homeTicket']=['hash'=>hash('sha256',$nonce),'remote'=>$remote,'until'=>time()+3600];
+                    $this->widgetWrite('WidgetDevices',$devices);
+                    $result['home']=$nonce;
+                }
+                return $result;
             }
             return null;
         }finally{IPS_SemaphoreLeave($lock);}
@@ -224,7 +286,8 @@ trait IAHWidgetTrait
         }
         header('Cache-Control: no-store');
         header('Content-Type: application/json; charset=utf-8');
-        $data=$method==='POST'?$this->widgetRedeemScreen((string)file_get_contents('php://input',false,null,0,49)):null;
+        $body=$method==='POST'?(string)file_get_contents('php://input',false,null,0,54):'';
+        $data=str_starts_with($body,'home:')?$this->widgetReturnHome(substr($body,5)):$this->widgetRedeemScreen($body);
         if($data===null){http_response_code(403);echo '{}';return;}
         echo json_encode($data,JSON_THROW_ON_ERROR);
     }
@@ -285,7 +348,7 @@ trait IAHWidgetTrait
             ['type'=>'NumberSpinner','name'=>'GeneralBrowserTileId','caption'=>'Kachelvisu-ID (0 übernimmt TileTestVisualizationId)','minimum'=>0,'maximum'=>99999],
             ['type'=>'CheckBox','name'=>'GeneralHideAlexa','caption'=>'„In Alexa öffnen“ ausblenden'],
             ['type'=>'CheckBox','name'=>'GeneralFastStart','caption'=>'Schnellstart (Browserfreigabe je Echo 24 Stunden merken)'],
-            ['type'=>'CheckBox','name'=>'GeneralBrowserFullscreen','caption'=>'Vollbildtaste über lokalen WebHook verwenden'],
+            ['type'=>'CheckBox','name'=>'GeneralBrowserFullscreen','caption'=>'Automatisches Vollbild mit Menü über lokalen WebHook'],
             ['type'=>'Label','caption'=>'Für ausschließlich lokale Aufrufe „Lokaler Browser“ wählen. Automatisch wechselt bei Startfehlern weiterhin zu Alexa.'],
             ['type'=>'Label','caption'=>'Patami ab Build 8 erforderlich. Die Browserfreigabe bestätigt keinen Seitenaufbau.']
         ]];
@@ -335,12 +398,12 @@ trait IAHWidgetTrait
             $opts[]=['caption'=>$label.' · '.(!empty($d['approved'])?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];
             $rows[]=['label'=>$label,'state'=>!empty($d['approved'])?'freigegeben':'gesperrt',
                 'seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),
-                'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];
+                'remote'=>(string)($d['homeEcho']??0),'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];
         }
         $items[]=['type'=>'Label','caption'=>'Geräte: Widget auf einem Echo installieren bzw. Aktualisieren antippen. Liste neu öffnen, Gerät anhand der letzten Anmeldung auswählen und eindeutig benennen. Erst danach erhält es Daten.'];
         $items[]=['type'=>'List','name'=>'WidgetDevicesView','caption'=>'Bekannte Echos','rowCount'=>5,'add'=>false,'delete'=>false,
             'columns'=>[['name'=>'label','caption'=>'Echo','width'=>'auto'],['name'=>'state','caption'=>'Freigabe','width'=>'120px'],
-                ['name'=>'browser','caption'=>'OpenURL','width'=>'145px'],['name'=>'layout','caption'=>'Darstellung','width'=>'100px'],['name'=>'seen','caption'=>'Letzter Kontakt','width'=>'140px'],['name'=>'delivery','caption'=>'Data Store','width'=>'180px']],'values'=>$rows];
+                ['name'=>'remote','caption'=>'Echo Remote','width'=>'110px'],['name'=>'browser','caption'=>'OpenURL','width'=>'145px'],['name'=>'layout','caption'=>'Darstellung','width'=>'100px'],['name'=>'seen','caption'=>'Letzter Kontakt','width'=>'140px'],['name'=>'delivery','caption'=>'Data Store','width'=>'180px']],'values'=>$rows];
         $items[]=['type'=>'Select','name'=>'WidgetSelectedDevice','caption'=>'Echo','options'=>$opts,'value'=>''];
         $items[]=['type'=>'ValidationTextBox','name'=>'WidgetDeviceLabel','caption'=>'Gerätename (z. B. Show 15 Wand)','value'=>''];
         $items[]=['type'=>'RowLayout','items'=>[
@@ -348,6 +411,15 @@ trait IAHWidgetTrait
             ['type'=>'Button','caption'=>'Freigabe entziehen','onClick'=>'IAH_SetWidgetDevice($id, $WidgetSelectedDevice, "", false);'],
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'IAH_ForceWidgetRefresh($id);']
         ]];
+        $homeOptions=[['caption'=>'Zuordnung entfernen','value'=>0]];
+        $remoteIds=function_exists('IPS_GetInstanceListByModuleID')&&function_exists('IPS_GetName')
+            ? IPS_GetInstanceListByModuleID(self::ECHO_REMOTE_DEVICE_MODULE) : [];
+        foreach($remoteIds as $remote){
+            $homeOptions[]=['caption'=>IPS_GetName($remote).' (#'.$remote.')','value'=>$remote];
+        }
+        $items[]=['type'=>'Select','name'=>'WidgetHomeRemote','caption'=>'Alexa-Hausvisualisierung auf diesem Echo (Echo Remote 2)','options'=>$homeOptions,'value'=>0];
+        $items[]=['type'=>'Button','caption'=>'Echo für Hausvisualisierung zuordnen','onClick'=>'IAH_SetWidgetHomeEcho($id, $WidgetSelectedDevice, $WidgetHomeRemote);'];
+        $items[]=['type'=>'Label','caption'=>'Oben das freigegebene Echo auswählen und die passende Instanz zuordnen. Zentrale Echo-Ausgabe aktivieren. 0 entfernt die Zuordnung.'];
         $items[]=['type'=>'Select','name'=>'WidgetDeviceLayout','caption'=>'Jalousien-Darstellung für gewählten Echo','options'=>$this->widgetLayoutOptions(true),'value'=>'inherit'];
         $items[]=['type'=>'Button','caption'=>'Darstellung für Echo speichern','onClick'=>'IAH_SetWidgetDeviceLayout($id, $WidgetSelectedDevice, $WidgetDeviceLayout);'];
         $items[]=['type'=>'Button','caption'=>'Echo- und Diagnoseliste neu laden','onClick'=>'IAH_RefreshWidgetPanel($id);'];
@@ -438,7 +510,7 @@ trait IAHWidgetTrait
             $label=trim($label);
             if($approved&&($label===''||strlen($label)>80))throw new RuntimeException('Bitte einen eindeutigen Gerätenamen eingeben.');
             $devices[$key]['approved']=$approved;
-            if(!$approved)unset($devices[$key]['localPending'],$devices[$key]['screenTicket'],$devices[$key]['openUntil']);
+            if(!$approved)unset($devices[$key]['localPending'],$devices[$key]['screenTicket'],$devices[$key]['openUntil'],$devices[$key]['homeTicket'],$devices[$key]['homeEcho']);
             if($approved)$devices[$key]['label']=$label;
             $this->widgetWrite('WidgetDevices',$devices);
             $this->SetBuffer('WidgetForce','1');

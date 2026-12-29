@@ -7,21 +7,58 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101d2b;color:white;font:18px system-ui}
 iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
-nav{position:fixed;right:12px;bottom:12px;display:flex;align-items:center;gap:8px;
+nav{position:fixed;right:12px;bottom:12px;display:flex;max-height:94vh;overflow:auto;flex-direction:column;align-items:stretch;max-width:94vw;text-align:center;gap:8px;
 background:#102238f5;border:1px solid #486078;border-radius:16px;padding:8px}
 button,a{font:inherit;color:white;border:0;border-radius:10px;padding:12px;background:#156c64;text-decoration:none}
-a{background:#254569}span{padding:0 10px}nav.min>*:not(#toggle){display:none}
+a{background:#254569}#home{background:#176297}#toggle{align-self:flex-end}#label{max-width:320px}span{padding:0 10px}nav.min>*:not(#toggle){display:none}
 @media(max-width:600px){nav{font-size:14px;max-width:95vw;flex-wrap:wrap}span{font-size:13px}}
 </style>
 <iframe title="Symcon" id="view"></iframe>
-<nav id="bar"><span id="label">Ungültiges Ziel</span><button hidden id="full">Vollbild</button><a hidden id="direct">Direkt öffnen</a><button hidden id="login">Lokale Inhalte</button><button id="toggle" aria-label="Leiste umschalten">−</button></nav>
+<nav id="bar" class="min"><span id="label">Ungültiges Ziel</span><button hidden id="home">Alexa-Hausvisualisierung</button><button hidden id="full">Vollbild</button><a hidden id="direct">Direkt öffnen</a><button hidden id="login">Lokale Inhalte</button><button id="toggle" aria-label="Leiste umschalten">☰</button></nav>
 <script>
 'use strict';
 const byId=id=>document.getElementById(id);
 
 const bar=byId('bar'),full=byId('full'),toggle=byId('toggle');
 function collapse(small){bar.classList.toggle('min',small);toggle.textContent=small?'☰':'−'}
-toggle.onclick=()=>collapse(!bar.classList.contains('min'));
+const root=document.documentElement, view=byId('view');
+const enter=root.requestFullscreen||root.webkitRequestFullscreen;
+const leave=document.exitFullscreen||document.webkitExitFullscreen;
+const active=()=>document.fullscreenElement||document.webkitFullscreenElement;
+let auto=false, busy=false;
+function update(){
+ if(active()){auto=false;collapse(true)}
+ full.textContent=active()?'Vollbild beenden':'Vollbild';
+}
+document.onfullscreenchange=update;
+document.onwebkitfullscreenchange=update;
+async function tryFull(){
+ if(!enter||busy||active())return;
+ busy=true;
+ try{await enter.call(root);if(active())update()}
+ catch(e){full.textContent='Vollbild versuchen'}
+ finally{busy=false}
+}
+function firstTap(e){if(auto&&e.isTrusted&&!active())tryFull()}
+function watch(doc){
+ for(const type of ['touchend','click','keydown'])doc.addEventListener(type,firstTap,true);
+}
+view.addEventListener('load',()=>{
+ try{if(view.contentDocument)watch(view.contentDocument)}catch(e){}
+});
+toggle.onclick=()=>{
+ const opening=bar.classList.contains('min');
+ collapse(!opening);
+
+};
+full.onclick=async()=>{
+ auto=false;
+ try{if(active()&&leave)await leave.call(document);else await tryFull()}
+ catch(e){full.textContent='Vollbild gesperrt'}
+};
+const home=byId('home');
+function notice(message){byId('label').textContent=message;collapse(false)}
+
 async function start(){
  const ticket=location.hash.slice(1);
  if(!/^[a-f0-9]{48}$/.test(ticket))return;
@@ -35,7 +72,10 @@ async function start(){
   if(!['tile','webfront'].includes(data.target)||!Number.isInteger(data.id)||data.id<1||data.id>99999)throw Error();
  }catch(e){byId('label').textContent='Bitte erneut über das Widget öffnen';collapse(false);return}
  const tile=data.target==='tile',path=(tile?'/tile/#/':'/#')+data.id;
- byId('view').src=path;
+ collapse(true);
+ auto=!!enter&&!active();
+ if(auto)tryFull();
+ view.src=path;
  byId('label').textContent=tile?'Kachelvisu':'WebFront';
  byId('direct').href=path;byId('direct').hidden=false;
  const login=byId('login');
@@ -60,18 +100,23 @@ async function start(){
   probe.src='/user/iah-visu-check.txt?check='+Date.now();
   document.body.appendChild(probe);
  };
- const root=document.documentElement;
- const enter=root.requestFullscreen||root.webkitRequestFullscreen;
- const leave=document.exitFullscreen||document.webkitExitFullscreen;
- const active=()=>document.fullscreenElement||document.webkitFullscreenElement;
- function update(){full.textContent=active()?'Vollbild beenden':'Vollbild';collapse(!!active())}
- document.onfullscreenchange=update;
- document.onwebkitfullscreenchange=update;
  full.hidden=false;
- if(!enter||!leave){full.disabled=true;full.textContent='Kein Vollbild'}
- full.onclick=async()=>{
-   try{if(active())await leave.call(document);else await enter.call(root)}
-   catch(e){full.textContent='Vollbild gesperrt'}
+ full.disabled=!enter||!leave;
+ if(full.disabled)full.textContent='Kein Vollbild';
+ home.hidden=false;
+ home.disabled=false;
+ home.onclick=async()=>{
+  if(!data.home){notice('In Symcon zuerst Echo Remote im Widget-Konfigurator zuordnen.');return}
+  home.disabled=true;
+  notice('Alexa-Hausvisualisierung wird angefordert …');
+  try{
+   const res=await fetch(location.pathname,{method:'POST',body:'home:'+data.home,cache:'no-store',credentials:'omit'});
+   const reply=await res.json();
+   if(reply.status==='sent')notice('Befehl gesendet. Falls Alexa nicht öffnet, im Widget Hausvisu wählen.');
+   else if(reply.status==='unavailable')notice('Echo Remote und zentrale Echo-Ausgabe prüfen.');
+   else if(reply.status==='expired')notice('Sitzung abgelaufen. Widget erneut öffnen.');
+   else notice('Start fehlgeschlagen. Im Widget Hausvisu wählen.');
+  }catch(e){notice('Symcon nicht erreichbar. Im Widget Hausvisu wählen.')}
  };
 }
 window.addEventListener('hashchange',start);
