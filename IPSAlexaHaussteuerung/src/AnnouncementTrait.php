@@ -414,6 +414,20 @@ trait IAHAnnouncementTrait
             ]];
     }
 
+    public function WindNoticeDiagnostics():string
+    {
+        $state=$this->announcementRead('AnnouncementState');
+        $data=['enabled'=>$this->ReadPropertyBoolean('AnnouncementsEnabled'),'rules'=>[]];
+        foreach($this->announcementRead('AnnouncementRules') as $key=>$r){
+            if(!str_starts_with((string)$key,'wind_notice_'))continue;
+            $echo=(int)($r['echoDeviceId']??0);
+            $data['rules'][]=['source'=>(int)$r['variableId'],'enabled'=>!empty($r['enabled']),
+                'valid'=>$this->announcementValid($r),'echo'=>$echo,'armed'=>!empty($state[$key]['armed']),
+                'lastAttempt'=>$state[$key]['lastSent']??0,'result'=>$state[$key]['result']??''];
+        }
+        return json_encode($data,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
     public function EnableWindNotice(): void
     {
         $lock='IAH.Announcements.'.$this->InstanceID;

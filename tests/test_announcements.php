@@ -141,6 +141,8 @@ hcAssert(isset($windRules['wind_notice_800'])&&!$windRules['wind_notice_800']['e
 ob_start();$a->EnableWindNotice();ob_end_clean();
 hcAssert(json_decode($a->attributes['AnnouncementRules'],true)['wind_notice_800']['enabled'],'activate only the wind rule');
 $a->RefreshAnnouncements();
+$windDiag=json_decode($a->WindNoticeDiagnostics(),true);
+hcAssert($windDiag['rules'][0]['armed']&&!isset($windDiag['rules'][0]['text']),'safe wind diagnostics');
 $a->MessageSink(time(),801,VM_UPDATE,[true,true]);
 $a->MessageSink(time(),801,VM_UPDATE,[true,false]);
 hcAssert(count($a->queue())===1,'one notice per wind episode');

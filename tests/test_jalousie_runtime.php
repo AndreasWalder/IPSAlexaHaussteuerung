@@ -106,6 +106,9 @@ $module->props['Mappings']=json_encode($rows);
 $module->props['WindID']=701;$module->props['GustID']=702;$module->props['WindMax']=15.0;$module->props['GustMax']=20.0;
 $module->props['OwnershipConfirmed']=true;$module->props['ControlEnabled']=true;
 $module->ApplyChanges();
+$check=json_decode($module->SingleBlind($rows[0]['ref'],'check'),true);
+runtimeCheck(($check['deviceActions']??1)===0,'individual preview no action');
+runtimeCheck(str_contains($module->SingleBlind('unknown','approve'),'auswählen'),'reject unknown reference');
 $module->ReviewMappings();
 $plan=json_decode($module->PlanScene('EG','close'),true);
 runtimeCheck($plan['plan'][0]['blockers']===[],'valid reviewed manual preflight');
@@ -227,6 +230,15 @@ runtimeCheck(!$test->OfficeInput(70),'unknown contact holds travel');
 $prev=$calls;
 $test->OfficeTransfer('restore');
 runtimeCheck($linkTarget===28160&&$inputAction===44513&&$eventStates===[44986=>true,21235=>false]&&$prev===$calls&&!$test->OfficeInput(100),'rollback preserves original event states and retires bridge');
+foreach([[1,10412,51366,43006,58504,45441,24808,59062],[2,32291,13472,14875,22353,42253,53020,28173],[3,45259,33056,13394,36836,11940,52428,50101],[4,43222,30907,32826,28030,38282,59422,37190]] as [$n,$input,$stop,$sp,$set,$wp,$feedback,$fp]){
+    $roller=['legacyAction'=>$input,'stop'=>$stop,'positionFeedback'=>$feedback,'positionSet'=>$set];
+    $metadata=static fn($id)=>match($id){
+        $stop=>['module'=>IAHJalousieCore::DPT1,'parent'=>$sp,'type'=>0,'ga'=>"2/2/$n",'dimension'=>1,'write'=>true,'action'=>$sp,'customAction'=>0],
+        $set=>['parent'=>$wp,'ga'=>"2/5/$n"],$feedback=>['parent'=>$fp,'ga'=>"2/4/$n"],default=>[]};
+    runtimeCheck(empty(IAHJalousieCore::channelAudit($roller,$metadata)['stop']['reasons']),'specific ETS stop accepted');
+    $roller['legacyAction']++;
+    runtimeCheck(!empty(IAHJalousieCore::channelAudit($roller,$metadata)['stop']['reasons']),'no generic switch as stop');
+}
 $noticeSample=static function($t,$g,$last=[]){
     $w=['available'=>true,'value'=>0,'updated'=>$t];
     return IAHOfficeWind::notice($last,['at'=>$t,'wind'=>$w,'gust'=>['value'=>$g]+$w,'maxAge'=>180],20,25);
