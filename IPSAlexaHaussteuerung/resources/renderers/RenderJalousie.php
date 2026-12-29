@@ -161,7 +161,7 @@ function stateFromPercent(int $p): string {
     if ($p <= 25) return 'lueften';
     return 'mitte';
 }
-function applyLivePercentAndState(array $rows, array $entity2PosRead, array $entity2Var): array {
+function applyLivePercentAndState(array $rows, array $entity2PosRead, array $entity2Var, array $boundViews=[]): array {
     foreach ($rows as &$r) {
         if (empty($r['entityId'])) continue;
         $eid = $r['entityId'];
@@ -176,7 +176,7 @@ function applyLivePercentAndState(array $rows, array $entity2PosRead, array $ent
             } else {
                 $r['title'] = rtrim($title).' '.$p.'%';
             }
-            $r['state'] = stateFromPercent($p);
+            $r['state'] = !empty($boundViews[$eid]['office'])&&abs($p-70)<=5?'lueften':stateFromPercent($p);
         }
     }
     unset($r);
@@ -371,7 +371,7 @@ $logKV('TARGET_PRE', [
 /* =========================
    Rows + Floors sortieren
    ========================= */
-$rows = applyLivePercentAndState($baseRows, $entity2PosRead, $entity2Var);
+$rows = applyLivePercentAndState($baseRows, $entity2PosRead, $entity2Var, $boundViews);
 
 $rowsByFloor = [];
 $unknown = 'Z';
@@ -624,7 +624,13 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
         }
         if ($valueToWrite !== null) {
             $logKV('WRITE', ['entityId'=>$targetEntityId,'wertVarId'=>$wertId,'value'=>$valueToWrite]);
-            $iahDispatch('RequestAction', $wertId, $valueToWrite);
+            try{
+                $accepted=$iahDispatch('RequestAction', $wertId, $valueToWrite);
+            }catch(Throwable $e){$accepted=false;}
+            if($accepted===false){
+                echo json_encode(['speech'=>'Auftrag abgelehnt. Bitte prüfe die Jalousiesteuerung.','reprompt'=>'','apl'=>null,'endSession'=>false]);
+                return;
+            }
         }
 
         $title  = titleByEntity($rows, $targetEntityId);
@@ -640,7 +646,7 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
         }
 
         /* Visual re-sync */
-        $rows = applyLivePercentAndState($rows, $entity2PosRead, $entity2Var);
+        $rows = applyLivePercentAndState($rows, $entity2PosRead, $entity2Var, $boundViews);
         $rowsByFloor = [];
         foreach ($rows as $r) {
             $fk = strtoupper((string)($r['floorKey'] ?? ''));

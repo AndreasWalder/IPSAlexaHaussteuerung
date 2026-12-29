@@ -130,4 +130,18 @@ $queue[0]['created']-=121;$a->attributes['AnnouncementQueue']=json_encode($queue
 $count=count($a->sent);$a->ProcessAnnouncements();
 $state=json_decode($a->attributes['AnnouncementState'],true);
 hcAssert(count($a->sent)===$count && $state['hc_33267_BeanContainerEmpty']['result']==='Verworfen', 'Expired queue items are visible as discarded, not spoken');
+function IPS_GetObjectIDByIdent($ident,$parent){return $parent===800&&$ident==='WindNoticeActive'?801:false;}
+$GLOBALS['hcInstances'][800]=['ModuleInfo'=>['ModuleID'=>'{441A16EE-8215-43C5-B11A-6BAE0FCB1635}']];
+$GLOBALS['hcObjects'][801]=['ParentID'=>800,'ObjectIdent'=>'WindNoticeActive'];
+$GLOBALS['hcVariables'][801]=['VariableType'=>0];
+$GLOBALS['hcValues'][801]=false;
+$a->RefreshAnnouncements();
+$windRules=json_decode($a->attributes['AnnouncementRules'],true);
+hcAssert(isset($windRules['wind_notice_800'])&&!$windRules['wind_notice_800']['enabled'],'wind announcement starts disabled');
+$windRules['wind_notice_800']['enabled']=true;
+$a->attributes['AnnouncementRules']=json_encode($windRules);
+$a->RefreshAnnouncements();
+$a->MessageSink(time(),801,VM_UPDATE,[true,true]);
+$a->MessageSink(time(),801,VM_UPDATE,[true,false]);
+hcAssert(count($a->queue())===1,'one notice per wind episode');
 echo "PASS automatic announcement templates, generic rules, events, queue, cooldown, identity checks and deletion persistence\n";
