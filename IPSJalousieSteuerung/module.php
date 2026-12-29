@@ -56,6 +56,7 @@ class IPSJalousieSteuerung extends IPSModule
             $this->RegisterVariableInteger($ident,IAHJalousieCore::GROUPS[$group],'IJS.Scene',10+array_search($ident,array_keys(self::ACTIONS),true));
             $this->EnableAction($ident);
         }
+        $this->RegisterVariableString('WindPreview','Wind und Böen – Vergleichswert','',10);
         $this->RegisterVariableString('WindStatus','Windalarm Büro', '', 9);
         $this->RegisterTimer('WindWatch',0,'IJS_WindWatch($_IPS["TARGET"]);');
         $this->RegisterTimer('Observe',0,'IJS_Tick($_IPS["TARGET"]);');
@@ -75,6 +76,7 @@ class IPSJalousieSteuerung extends IPSModule
     {
         parent::ApplyChanges();
         $this->SetBuffer('WindState','{}');
+        $this->SetValue('WindPreview','Keine aktuelle Auswertung');
         $this->SetTimerInterval('WindWatch',$this->ReadPropertyBoolean('Active')?10*1000:0);
         $this->ensureSceneProfile();
         $this->SetBuffer('Queue','[]');
@@ -105,6 +107,10 @@ class IPSJalousieSteuerung extends IPSModule
                 $this->ReadPropertyFloat('GustMax'),$this->ReadPropertyInteger('WeatherAge'),$now);
             $notice=IAHOfficeWind::notice($last['notice']??[],$state,$this->ReadPropertyFloat('WindNotice'),$this->ReadPropertyFloat('GustNotice'));
             $state['notice']=$notice;
+            $preview=IAHOfficeWind::notice([],$state,50.0,50.0);
+            $state['preview50']=$preview;
+            $label=$preview['active']?'erreicht':($preview['valid']?'unterschritten':'Messwerte fehlen oder veraltet');
+            $this->SetValue('WindPreview','50 km/h Wind oder Böe · '.$label.' · nur Beobachtung, keine Schutzfahrt');
             if($this->GetValue('WindNoticeActive')!==$notice['active'])$this->SetValue('WindNoticeActive',$notice['active']);
             $state['sentAt']=$last['sentAt']??0;
             $state['sentValue']=$last['sentValue']??null;
@@ -125,7 +131,7 @@ class IPSJalousieSteuerung extends IPSModule
             $this->SetBuffer('WindState',IAHLightingCatalog::json($state));
             $this->SetValue('WindStatus',$state['output'].' · '.($state['alarm']?'Alarm: '.implode(', ',$state['reason']):'Wind ruhig'));
         }catch(Throwable $e){
-            $this->SetBuffer('WindState','{}');$this->SetValue('WindStatus','Fehler: '.$e->getMessage());
+            $this->SetBuffer('WindState','{}');$this->SetValue('WindPreview','Messung fehlgeschlagen');$this->SetValue('WindStatus','Fehler: '.$e->getMessage());
         }finally{IPS_SemaphoreLeave('IJSWind'.$this->InstanceID);}
     }
 
@@ -698,6 +704,7 @@ class IPSJalousieSteuerung extends IPSModule
                 ['type'=>'SelectVariable','name'=>'DayStatusID','caption'=>'Nur ohne IPSHouseMode: Tag=1 / Nacht=0'],
                 ['type'=>'SelectVariable','name'=>'NightStatusID','caption'=>'Nur ohne IPSHouseMode: Nacht=1 / Tag=0']]],
             ['type'=>'ExpansionPanel','caption'=>'Windvorwarnung für Alexa (ohne Fahrt)','items'=>[
+                ['type'=>'Label','caption'=>(string)$this->GetValue('WindPreview')],
                 ['type'=>'NumberSpinner','name'=>'WindNotice','caption'=>'Vorwarnung Wind km/h','digits'=>1,'minimum'=>0],
                 ['type'=>'NumberSpinner','name'=>'GustNotice','caption'=>'Vorwarnung Böen km/h','digits'=>1,'minimum'=>0],
                 ['type'=>'Label','caption'=>'Froggit. Nur Hinweis, keine Schutzgrenze. Durchsage bei Alexa aktivieren. Entwarnung nach 10 ruhigen Minuten.']

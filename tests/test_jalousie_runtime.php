@@ -231,6 +231,13 @@ $noticeSample=static function($t,$g,$last=[]){
     $w=['available'=>true,'value'=>0,'updated'=>$t];
     return IAHOfficeWind::notice($last,['at'=>$t,'wind'=>$w,'gust'=>['value'=>$g]+$w,'maxAge'=>180],20,25);
 };
+$sample=['available'=>true,'updated'=>100,'value'=>49.9];
+$state=['at'=>100,'wind'=>$sample,'gust'=>$sample,'maxAge'=>180];
+runtimeCheck(!IAHOfficeWind::notice([],$state,50,50)['active'],'below preview');
+$state['gust']['value']=50;
+runtimeCheck(IAHOfficeWind::notice([],$state,50,50)['active'],'gust reaches preview');
+$state['at']=300;
+runtimeCheck(!IAHOfficeWind::notice([],$state,50,50)['valid'],'expired preview');
 $n=$noticeSample(1,25);
 runtimeCheck($n['active'],'gust notice');
 for($i=11;$i<611;$i+=10)$n=$noticeSample($i,14,$n);
