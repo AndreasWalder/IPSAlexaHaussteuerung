@@ -70,3 +70,22 @@ Das LWA-Testergebnis HTTP 200 prüft nur die ausgehende Token-Verbindung. Eine l
 5. Ohne Ankunft am Gateway: Amazon-Endpoint und Test-/Installationskontext kontrollieren. Bei Gateway-Fehler: Diagnose mit Fehlercode, Ereignistyp und Session vorhanden ja/nein kopieren. `gateway_widget_provenance_missing` weist auf fehlenden neuen Vertrauenspfad hin, `gateway_action_route_missing` auf eine falsche lokale Skriptzuordnung. Das Feld `patamiWidgetApiAvailable` ist nur ein Hinweis auf die installierte API, kein Nachweis einer aktiven Route. Keine Schlüssel, Nutzungs- oder Geräte-IDs kopieren.
 
 Keine Geräteaktionen durch Installation, Diagnose oder Anmeldung. Die tatsächliche Amazon-/Echo-Kompatibilität muss auf Show 15/10/8 geprüft werden.
+
+## Jalousien-Widget 1.5.0 (Build 57)
+
+- Keller entfällt im Jalousien-Widget und in dessen Zuordnungsformular; alte Keller-Tasten sind serverseitig gesperrt. Licht-Keller bleibt unverändert. Alte Widget-Versionen behalten die ursprünglichen Positionsindizes, damit keine falsche Etagenaktion möglich ist.
+- Obergeschoss/Erdgeschoss: Etagenname antippen → Räume, Raumpfeil → Einzeljalousien. Zurück und Seitenwechsel erfolgen lokal (je drei Zeilen), ohne eine Alexa-Sitzung zu starten. Tag/Nacht und Ganzes Haus bleiben auf der Startseite.
+- Raum-/Geräteliste stammt aus dem aktuellen PROD-RoomsCatalog. Bei ausgewählter IPSJalousieSteuerung werden nur aktuelle separate Positionsrückmeldungen gelesen. Kein Rückgriff auf alte Positionsbefehle.
+- Neue Option „Räume und einzelne Jalousien über IPSJalousieSteuerung steuern“ ist standardmäßig aus. Nach Auswahl der Instanz und geprüfter Migration kann sie zusammen mit der bestehenden Widget-Schaltfreigabe aktiviert werden. Auf, Zu und Beschatten nutzen ausschließlich geprüfte aktuelle Modulaufträge (ROOM / DEVICE); kein direkter Alt-Aktorzugriff, kein Umgehen von Wind-/Tür-/Sperrschutz. Nicht unterstützte Beschattung bleibt gesperrt.
+- Patami 3.7 Build 5 genügt: Detailaktionen nutzen denselben signierten Floor/Action/Hash-Rahmen. Der Hash bindet genau Raum/Gerät, Aktion, Controller und aktuelle Katalog-/Konfigurationsversion. Der Empfänger rekonstruiert den Auftrag erneut und der Controller prüft ihn beim Schreiben.
+- Update auf Symcon: IPSAlexaHaussteuerung aktualisieren, Widget-Instanz konfigurieren, Status aktualisieren. In der Alexa Developer Console das vorhandene IAHJalousien-Widget auf 1.5.0 aktualisieren (Dokument und Package-Version); Install/Send to Device auf dem Show 15 prüfen. Die grafische APL-Vorschau und die reale Bedienung müssen am Echo geprüft werden.
+
+
+## Jalousien-Widget 1.6.0 (gemeinsamer Build 58, Patami 3.7 Build 6)
+
+Build 58 führt den parallel veröffentlichten Build 57 (Lichteditor) mit der Jalousien-Widget-Erweiterung zusammen.
+
+- Auf, Zu, Beschatten, Mitte, Lüften und Stop auf Etage, Raum und Einzeljalousie. Alte Indizes 0–2 bleiben erhalten; neu 3–5. Aktualisiere Patami zuerst: Nur bei verfügbarer neuer Gateway-API werden die zusätzlichen Tasten serverseitig freigegeben.
+- Mitte fährt standardmäßig 50 %, Lüften 20 % des bestätigten Wegs von Auf nach Zu. Pro Jalousie können abweichende absolute KNX-Positionen im Modul eingetragen werden (-1 = Standard); geänderte Zuordnungen erfordern erneute Prüfung. Keine erfundene Lamellenstellung. Stop nutzt nur den geprüften Schritt/Stop-Kanal, ersetzt betroffene wartende Fahrbefehle und wird priorisiert; keine Not-Aus-Funktion.
+- In der Haussteuerung → Alexa Widgets → Jalousien: Darstellung Automatisch / Kompakt / Normal / Groß. Bei Bekannte Echos einen Echo auswählen und seine Darstellung speichern oder Wie Standard wählen. Je nach tatsächlichem Viewport und Einstellung erscheinen bis zu drei, zwei bzw. eine Zeile pro Seite. Alle Aktionen und Seiten bleiben erreichbar. Amazon bestimmt die äußere Kachelgröße; das Paket verwendet weiterhin den unterstützten Zieltyp WIDGET_M.
+- Nach beiden Modulupdates Schaltfreigabe zunächst deaktivieren, neue Modul-Zuordnungen vorbereiten und einzeln prüfen; bestehende Zuordnungen bleiben erhalten. Widget-Dokument und Package-Version 1.6.0 in der Alexa Developer Console aktualisieren. Auf Show 15/10/8 visuell prüfen; bei der Installation, Diagnose und Layoutwahl wird kein KNX-Aktor angesteuert.

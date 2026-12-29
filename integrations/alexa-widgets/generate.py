@@ -20,8 +20,10 @@ def blinds_doc():
     bg='#101923'; card='#1D2B38'; line='#334957'; muted='#9EADBC'
     w='viewport.width'; h='viewport.height'
     narrow=w+' < 220'
-    font=lambda small,medium,large: dp(narrow+' ? '+str(small)+' : ('+w+' < 320 ? '+str(medium)+' : '+str(large)+')')
+    font=lambda small,medium,large: dp('('+narrow+' ? '+str(small)+' : ('+w+' < 320 ? '+str(medium)+' : '+str(large)+')) + (state && state.layout == \'large\' && '+w+' >= 240 ? 2 : 0)')
     heading=font(14,20,27); rowfont=font(10,15,18); subfont=font(8,11,14); btnfont=font(10,14,18)
+    layout="(state && state.layout ? state.layout : 'auto')"
+    count="("+layout+" == 'large' ? 1 : ("+layout+" == 'compact' ? ("+h+" >= 560 ? 3 : ("+h+" >= 360 ? 2 : 1)) : ("+layout+" == 'normal' ? ("+h+" >= 420 ? 2 : 1) : ("+h+" >= 640 ? 3 : ("+h+" >= 420 ? 2 : 1)))))"
     # 0.92w root content, 0.88w usable card content after inside margins.
     def button2(label,args,enabled,background,width,height,active='false',active_color=None,accessibility=None):
         active_color=active_color or background
@@ -39,8 +41,24 @@ def blinds_doc():
                 'item':{'type':'Container','width':'100%','height':'100%','direction':direction,
                         'paddingLeft':dp(w+' * 0.019'),'paddingRight':dp(w+' * 0.019'),
                         'justifyContent':'center','alignItems':'center','items':items,**fields}}
+    # All navigation is local, using live object bindings and fixed slots.
+    # No skill launch or network roundtrip is needed to choose a floor/room/page.
+    def local(value,prop):
+        return {'type':'SetValue','componentId':'blindNavigation','property':prop,'value':value}
+    def nav(label,commands,enabled,width,height,accessibility):
+        out=button2(label,['iahWidgetV1','blinds','pair'],enabled,'#304B5B',width,height,accessibility=accessibility)
+        out['onPress']={'type':'Sequential','commands':commands}
+        return out
+    def go(value):
+        return [local(0,'Offset'),local(value,'PageKey')]
+    detail='state && state.enabled && state.details && state.details[PageKey]'
+    page='state.details[PageKey]'
+    back=nav('‹',go(dp(detail+" ? "+page+".parent : 'home'")),'true',dp(w+' * 0.13'),dp(h+' * 0.080'),'Zurück')
+    back['display']=dp("PageKey == 'home' ? 'none' : 'normal'")
     header={'type':'Container','width':'100%','height':dp(h+' * 0.095'),'direction':'row','alignItems':'center','justifyContent':'spaceBetween','items':[
-        t('Jalousien',heading,width=dp(w+' * 0.70'),height='100%',textAlignVertical='center',fontWeight='bold'),
+        back,
+        t(dp("PageKey == 'home' ? 'Jalousien' : ("+detail+" ? "+page+".title : 'Jalousien')"),heading,
+          width=dp(w+" * (PageKey == 'home' ? 0.70 : 0.58)"),height='100%',textAlignVertical='center',fontWeight='bold'),
         button2('↻',['iahWidgetV1','blinds','pair'],'true','#304B5B',dp(w+' * 0.15'),dp(h+' * 0.080'))]}
     mode='state && state.enabled && state.mode'
     active_day=mode+" && state.mode.status == 'day'"
@@ -48,37 +66,71 @@ def blinds_doc():
     mode_title=t(dp(active_day+" ? 'Hausmodus · Tag' : ("+active_night+" ? 'Hausmodus · Nacht' : 'Hausmodus · unbekannt')"),
         rowfont,dp(active_day+" ? '#FFD58C' : ("+active_night+" ? '#B6C9FF' : '#CBD5E1')"),
         width='100%',height=dp(h+' * 0.056'),fontWeight='bold',textAlignVertical='center')
-    mode_controls={'type':'Container','direction':'row','width':'100%','height':dp(h+' * 0.109'),'justifyContent':'spaceBetween','alignItems':'center','items':[]}
+    mode_controls={'type':'Container','direction':'row','width':'100%','height':dp(h+' * 0.093'),'justifyContent':'spaceBetween','alignItems':'center','items':[]}
     for idx,(label,active,base,accent) in enumerate([('☀ Tag',active_day,'#775324','#8C641C'),('☾ Nacht',active_night,'#334E80','#4863A8')]):
         mode_controls['items'].append(button2(label,['iahWidgetV1','blinds','rule','MODE',idx,'${state.mode.hash'+str(idx)+'}'],
-            mode+' && state.actions && state.mode.action'+str(idx),base,dp(w+' * 0.425'),dp(h+' * 0.10'),active,accent))
-    mode_card=styled_card(dp(h+' * 0.196'),[mode_title,mode_controls],direction='column',alignItems='stretch')
-    items=[header,mode_card]
-    for n,(floor,abbr,code) in enumerate(zip(FLOORS,['OG','EG','KG','Haus'],['OG','EG','KG','ALL'])):
-        path='state.rows['+str(n)+']'
-        exists='state && state.enabled && '+path
-        label=t(dp(w+" < 300 ? '"+abbr+"' : '"+floor+"'"),rowfont,fontWeight='bold',width='100%')
-        # Fit compact status for the two smallest profiles; the underlying
-        # snapshot is never replaced with an assumed open/closed state.
-        status=t(dp(exists+" ? "+path+".status : 'Keine Daten'"),subfont,muted,
-                 width='100%',maxLines=2)
-        left={'type':'Container','width':dp(w+' * 0.365'),'height':'100%','justifyContent':'center','items':[label,status]}
-        cells=[left]
-        for idx,(label,compact,color,description) in enumerate([
-                ('↑ Auf','↑','#18695E','Öffnen'),('↓ Zu','↓','#395772','Schließen'),('☀','☀','#865C23','Beschatten')]):
-            caption=dp(w+" < 300 ? '"+compact+"' : '"+label+"'") if idx<2 else dp(w+" >= 600 ? '☀ Schatten' : '☀'")
-            cells.append(button2(caption,['iahWidgetV1','blinds','rule',code,idx,'${'+path+'.hash'+str(idx)+'}'],
-                exists+' && state.actions && '+path+'.action'+str(idx),color,dp(w+' * 0.158'),dp(h+' * 0.101'),
-                accessibility=floor+' · '+description))
-        items.append(styled_card(dp(h+' * 0.139'),cells,justifyContent='spaceBetween'))
+            mode+' && state.actions && state.mode.action'+str(idx),base,dp(w+' * 0.425'),dp(h+' * 0.082'),active,accent))
+    mode_card=styled_card(dp(h+' * 0.166'),[mode_title,mode_controls],direction='column',alignItems='stretch')
+    # Three fixed, live-bound slots. No dynamically inflated document or
+    # navigation network request. Keep the legacy wire index 2 unused.
+    specs=[('↑ Auf','↑','#18695E','Öffnen'),('↓ Zu','↓','#395772','Schließen'),
+           ('☀ Besch.','☀','#865C23','Beschatten'),('½ Mitte','½','#365F79','Mitte'),
+           ('↕ Lüften','↕','#386C79','Lüften'),('■ Stop','■','#944951','Stop')]
+    def action_line(path,exists,indices):
+        cells=[]
+        for idx in indices:
+            label,short,color,desc=specs[idx]
+            # At the smallest profile omit symbols for the short labels where
+            # they would not fit; the accessibility label remains explicit.
+            compact=['Auf','Zu','☀','Mitte','Lüft.','Stop'][idx]
+            caption=dp(w+" < 240 ? '"+compact+"' : '"+label+"'")
+            cells.append(button2(caption,['iahWidgetV1','blinds','rule',dp(path+'.floor' if 'details' in path else path+'.id'),idx,dp(path+'.hash'+str(idx))],
+                 exists+' && state.actions && '+path+'.action'+str(idx),color,dp(w+' * 0.28'),'100%',accessibility=desc))
+        return {'type':'Container','width':'100%','height':'31%','direction':'row','justifyContent':'spaceBetween','items':cells}
+    def card_row(path,exists,open_cmd,open_enabled,offset,slot,is_home):
+        # The same action rows are shown for floor, room and individual device.
+        # On a single-row page the font and buttons have more breathing room.
+        title=dp(exists+" ? "+path+".title : ''")
+        if is_home:
+            title=dp(exists+" ? ("+w+" < 240 ? ("+path+".id == 'OG' ? 'OG' : ("+path+".id == 'EG' ? 'EG' : 'Haus')) : "+path+".title) : ''")
+        label=t(title,rowfont,width=dp(w+' * 0.72'),fontWeight='bold',height='100%',textAlignVertical='center')
+        next_btn=nav('›',go(open_cmd),open_enabled,dp(w+' * 0.13'),'100%','Details öffnen')
+        next_btn['display']=dp(open_enabled+" ? 'normal' : 'none'")
+        label={'type':'TouchWrapper','width':dp(w+' * 0.72'),'height':'100%','disabled':dp('!('+open_enabled+')'),'accessibilityLabel':'Details öffnen','onPress':{'type':'Sequential','commands':go(open_cmd)},'item':{**label,'width':'100%'}}
+        top={'type':'Container','direction':'row','width':'100%','height':'17%','alignItems':'center','justifyContent':'spaceBetween','items':[label,next_btn]}
+        status=t(dp(exists+" ? "+path+".status : ''"),subfont,muted,width='100%',height='16%',textAlignVertical='center',maxLines=1)
+        height=dp(h+(' * 0.54 / ' if is_home else ' * 0.70 / ')+count+' - '+h+' * 0.012')
+        frame=styled_card(height,[top,status,action_line(path,exists,[0,1,2]),action_line(path,exists,[3,4,5])],direction='column',alignItems='stretch',justifyContent='spaceBetween')
+        frame['display']=dp(exists+' && '+str(slot)+' < '+count+" ? 'normal' : 'none'")
+        if slot>0:frame['spacing']=dp(h+' * 0.012')
+        return frame
+    home=[mode_card];detail_items=[]
+    for n in range(3):
+        i='HomeOffset + '+str(n)
+        path='state.rows[('+i+') == 2 ? 3 : ('+i+')]'
+        exists='state && state.enabled && ('+i+') < 3 && '+path
+        home.append(card_row(path,exists,dp(path+'.id'),exists+" && "+path+".id != 'ALL' && state.details && state.details["+path+".id]",'HomeOffset',n,True))
+        path=page+'.rows[Offset + '+str(n)+']'
+        exists=detail+' && '+path
+        detail_items.append(card_row(path,exists,dp(path+'.next'),exists+' && '+path+".next != ''",'Offset',n,False))
+    def pages(offset,length,valid):
+        prev=nav('‹',[local(dp('Math.max(0, (Math.ceil('+offset+' / '+count+') - 1) * '+count+')'),offset)],valid+' && '+offset+' > 0',dp(w+' * 0.18'),dp(h+' * 0.062'),'Vorherige Seite')
+        nxt=nav('›',[local(dp('(Math.floor('+offset+' / '+count+') + 1) * '+count),offset)],valid+' && '+offset+' + '+count+' < '+length,dp(w+' * 0.18'),dp(h+' * 0.062'),'Nächste Seite')
+        number=t(dp(valid+' && '+length+" > 0 ? (Math.floor("+offset+" / "+count+") + 1) + ' / ' + Math.ceil("+length+" / "+count+") : '–'"),subfont,muted)
+        return {'type':'Container','direction':'row','width':'100%','height':dp(h+' * 0.068'),'justifyContent':'spaceBetween','alignItems':'center','items':[prev,number,nxt]}
+    home.append(pages('HomeOffset','3','state && state.enabled'))
+    empty=t('Keine Jalousien vorhanden',rowfont,muted,textAlign='center',width='100%',height=dp(h+' * 0.18'))
+    empty['display']=dp(detail+" && "+page+".rows.length > Offset ? 'none' : 'normal'")
     footer=t(dp("state && state.updated ? (state.enabled ? 'Stand '+state.updated : 'Widget deaktiviert') : 'Echo in Symcon freigeben'"),
              subfont,muted,width='100%',height=dp(h+' * 0.052'),textAlign='center',textAlignVertical='center')
-    items.append(footer)
-    for item in items[1:]:item['spacing']=dp(h+' * 0.010')
+    items=[header,
+        {'type':'Container','width':'100%','height':dp(h+' * 0.80'),'display':dp("PageKey == 'home' ? 'normal' : 'none'"),'items':home},
+        {'type':'Container','width':'100%','height':dp(h+' * 0.80'),'display':dp("PageKey != 'home' ? 'normal' : 'none'"),'items':[empty,*detail_items,pages('Offset',page+'.rows.length',detail)]},
+        footer]
     return {'type':'APL','version':'1.9','theme':'dark','extensions':[{'name':'DataStore','uri':'alexaext:datastore:10'}],
        'settings':{'DataStore':{'dataBindings':[{'namespace':'iah.home.widgets','key':'blinds','dataBindingName':'state','dataType':'OBJECT'}]}},
        'mainTemplate':{'parameters':[],'items':[{'type':'Frame','width':'100vw','height':'100vh','backgroundColor':bg,
-          'item':{'type':'Container','paddingLeft':dp(w+' * 0.04'),'paddingRight':dp(w+' * 0.04'),
+          'item':{'type':'Container','id':'blindNavigation','bind':[{'name':'PageKey','type':'string','value':'home'},{'name':'Offset','type':'number','value':0},{'name':'HomeOffset','type':'number','value':0}],'paddingLeft':dp(w+' * 0.04'),'paddingRight':dp(w+' * 0.04'),
                   'paddingTop':dp(h+' * 0.018'),'paddingBottom':dp(h+' * 0.018'),
                   'height':'100%','width':'100%','items':items}}]}}
 
@@ -127,7 +179,12 @@ def write(path,content):
 def main():
     for package,kind,title in [('IAHJalousien','blinds','Jalousien'),('IAHLicht','lights','Licht'),('IAHHausmusik','music','Hausmusik')]:
         root=ROOT/package
-        write(root/'documents/document.json',doc(kind,title))
+        if kind=='blinds':
+            path=root/'documents/document.json'
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text(json.dumps(doc(kind,title),ensure_ascii=False,separators=(',',':'))+'\n')
+        else:
+            write(root/'documents/document.json',doc(kind,title))
         write(root/'datasources/default.json',{})
         write(root/'presentations/default.tpl',{'type':'APL_PRESENTATION','documentUrl':'documents/document.json','datasourceUrl':'datasources/default.json'})
         write(root/'manifest.json',{'packageVersion':'1.0','packageType':'APL_PACKAGE',
@@ -135,6 +192,6 @@ def main():
                 'name':title,'description':'IP-Symcon Haussteuerung – '+title,'keywords':['Haussteuerung',title],
                 'iconUri':'https://d3ozx4qyxcxwzd.cloudfront.net/default_icon.png',
                 'previews':['https://d3ozx4qyxcxwzd.cloudfront.net/default_preview.png']}}]}},
-            'manifest':{'id':package,'version':'1.4.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
+            'manifest':{'id':package,'version':'1.6.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
                 'presentationDefinitions':[{'url':'presentations/default.tpl'}],'appliesTo':"${viewport.mode == 'HUB'}"}})
 if __name__=='__main__':main()
