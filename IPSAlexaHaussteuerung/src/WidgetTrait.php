@@ -23,6 +23,7 @@ trait IAHWidgetTrait
         $this->RegisterPropertyBoolean('GeneralFastStart',true);
         $this->RegisterPropertyInteger('WidgetModeStatusId',0);
         $this->RegisterPropertyInteger('WidgetBlindControllerID',0);
+        $this->RegisterPropertyInteger('WidgetBlindHomeSeconds',60);
         $this->RegisterPropertyString('WidgetBlindLayout','auto');
         $this->RegisterPropertyString('WidgetModeDayValue','true');
         $this->RegisterPropertyString('WidgetModeNightValue','false');
@@ -423,6 +424,8 @@ trait IAHWidgetTrait
                 if($slot[1]==='MODE')$modeItems[]=$selector;else $panel[]=$selector;
             }
             if($kind==='blinds') {
+                $panel[]=['type'=>'NumberSpinner','name'=>'WidgetBlindHomeSeconds','caption'=>'Zur Startseite nach Inaktivität (Sekunden, 0 = aus)','minimum'=>0,'maximum'=>3600,'digits'=>0];
+                $panel[]=['type'=>'Label','caption'=>'Ab IAHJalousien 1.10.0 für alle Echos. Jede Bedienung startet die Zeit auf diesem Echo neu. Die Rückkehr ändert nur die Anzeige.'];
                 $panel[]=['type'=>'Select','name'=>'WidgetBlindLayout','caption'=>'Darstellung im Widget (Standard für alle Echos)','options'=>$this->widgetLayoutOptions(false)];
                 $panel[]=['type'=>'Label','caption'=>'Amazon bestimmt die äußere Kachelgröße (WIDGET_M). Darstellungsgröße und Einträge pro Seite sind einstellbar. Mitte, Lüften und Stop benötigen Patami 3.7 Build 6.'];
                 $panel[]=['type'=>'CheckBox','name'=>'WidgetBlindDetailActions','caption'=>'Räume, einzelne Jalousien und zentrale Szenen über IPSJalousieSteuerung steuern'];
@@ -688,6 +691,7 @@ trait IAHWidgetTrait
             }
         }
         if($kind==='blinds'){
+            $data['homeSeconds']=max(0,min(3600,$this->ReadPropertyInteger('WidgetBlindHomeSeconds')));
             $data['layout']=IAHWidgetManager::layout($device['blindLayout']??$this->ReadPropertyString('WidgetBlindLayout'));
             $data['details']=$this->widgetBlindDetails($ctx,$read)['pages'];
             foreach($data['rows'] as &$row)foreach(array_keys(IAHWidgetManager::BLIND_SCENES) as $idx){
