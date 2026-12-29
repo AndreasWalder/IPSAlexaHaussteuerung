@@ -375,7 +375,7 @@ foreach(['webfront','tile'] as $target)foreach(['auto','local'] as $mode)foreach
     widgetCheck(!str_contains(json_encode($first),'manual'),'hide Alexa button');
     widgetCheck($send('manual',$first['token'])===[],'manual denied while hidden');
     $cmd=$send('allowed',$first['token'])['browser']['commands'][1];
-    widgetCheck(str_starts_with($cmd['source'],$origin.'/hook/iah-visu-123?v=81#'),'hook target');
+    widgetCheck(str_starts_with($cmd['source'],$origin.'/hook/iah-visu-123?v=82#'),'hook target');
     $ticket=explode('#',$cmd['source'])[1];
     $redeem=new ReflectionMethod($client,'widgetRedeemScreen');
     widgetCheck($redeem->invoke($client,$ticket)===['target'=>$target,'id'=>$target==='tile'?23456:12345],'screen path');

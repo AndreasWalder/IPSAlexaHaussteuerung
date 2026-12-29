@@ -25,9 +25,15 @@ const root=document.documentElement, view=byId('view');
 const enter=root.requestFullscreen||root.webkitRequestFullscreen;
 const leave=document.exitFullscreen||document.webkitExitFullscreen;
 const active=()=>document.fullscreenElement||document.webkitFullscreenElement;
-let auto=false, busy=false;
+let auto=false, busy=false, tileMode=false, timer=0, activitySeen=false;
+const watched=new WeakSet();
+function stopAuto(){
+ auto=false;
+ clearInterval(timer);
+ timer=0;
+}
 function update(){
- if(active()){auto=false;collapse(true)}
+ if(active()){stopAuto();collapse(true)}
  full.textContent=active()?'Vollbild beenden':'Vollbild';
 }
 document.onfullscreenchange=update;
@@ -39,20 +45,59 @@ async function tryFull(){
  catch(e){full.textContent='Vollbild versuchen'}
  finally{busy=false}
 }
-function firstTap(e){if(auto&&e.isTrusted&&!active())tryFull()}
-function watch(doc){
- for(const type of ['touchend','click','keydown'])doc.addEventListener(type,firstTap,true);
+function firstTap(e){
+ if(!auto||!e.isTrusted||active())return;
+ if(e.type==='pointerdown'&&e.pointerType!=='mouse')return;
+ tryFull();
 }
-view.addEventListener('load',()=>{
- try{if(view.contentDocument)watch(view.contentDocument)}catch(e){}
-});
+function watch(doc){
+ if(!doc||watched.has(doc))return;
+ watched.add(doc);
+ const events=tileMode?['pointerdown','pointerup','touchend','click','keydown']:['touchend','click','keydown'];
+ // A capture listener on the window runs before handlers on the tile DOM.
+ const receiver=tileMode&&doc.defaultView?doc.defaultView:doc;
+ for(const type of events)receiver.addEventListener(type,firstTap,{capture:true,passive:true});
+ if(tileMode){
+  doc.addEventListener('load',e=>{
+   if(auto&&e.target&&e.target.tagName==='IFRAME')watchFrame(e.target);
+  },true);
+  for(const frame of doc.querySelectorAll('iframe'))watchFrame(frame);
+ }
+}
+function watchFrame(frame){
+ try{watch(frame.contentDocument)}catch(e){/* Cross-origin frame: use outer user activation only. */}
+}
+view.addEventListener('load',()=>{if(auto)watchFrame(view)});
+function beginAuto(tile){
+ stopAuto();
+ tileMode=tile;
+ auto=!!enter&&!active();
+ if(!auto)return;
+ tryFull();
+ if(!tile)return;
+ activitySeen=false;
+ // The tile loader can keep the load event pending. Check for the new
+ // document early. The browser may also report activation from nested frames.
+ let ticks=0;
+ timer=setInterval(()=>{
+  if(!auto||active()){stopAuto();return}
+  if(++ticks<=150)watchFrame(view);
+  const gesture=navigator.userActivation;
+  if(!gesture||!gesture.isActive)activitySeen=false;
+  else if(!activitySeen&&!busy&&document.activeElement===view&&bar.classList.contains('min')){
+   activitySeen=true;
+   tryFull();
+  }
+  if(ticks>=600){clearInterval(timer);timer=0}
+ },100);
+}
 toggle.onclick=()=>{
  const opening=bar.classList.contains('min');
  collapse(!opening);
 
 };
 full.onclick=async()=>{
- auto=false;
+ stopAuto();
  try{if(active()&&leave)await leave.call(document);else await tryFull()}
  catch(e){full.textContent='Vollbild gesperrt'}
 };
@@ -73,9 +118,8 @@ async function start(){
  }catch(e){byId('label').textContent='Bitte erneut über das Widget öffnen';collapse(false);return}
  const tile=data.target==='tile',path=(tile?'/tile/#/':'/#')+data.id;
  collapse(true);
- auto=!!enter&&!active();
- if(auto)tryFull();
  view.src=path;
+ beginAuto(tile);
  byId('label').textContent=tile?'Kachelvisu':'WebFront';
  byId('direct').href=path;byId('direct').hidden=false;
  const login=byId('login');

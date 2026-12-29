@@ -38,3 +38,9 @@ Die Vollbildtaste nutzt jetzt /hook/iah-visu-<Instanz-ID>. Die Seite kommt aus d
 Für ☰ → Alexa-Hausvisualisierung die zentrale Echo-Ausgabe aktivieren. Im Widget-Konfigurator das freigegebene Echo auswählen, die passende Echo-Remote-2-Instanz auswählen und „Echo für Hausvisualisierung zuordnen“ drücken. Danach die lokale Ansicht erneut über das Widget starten. Zum Entfernen der Bindung „Zuordnung entfernen“ wählen und speichern. Die Gerätezuordnung manuell prüfen.
 
 Die Seite erhält pro Aufruf ein einmaliges, maximal eine Stunde gültiges Ticket zum Anfordern des festen Befehls „öffne Haussteuerung“. Beim Antippen prüft Symcon erneut die Freigabe und das zugeordnete Einzelgerät. Kein Versand an eine Gruppe oder das Standardgerät. Echo Remote muss TextCommand unterstützen. Ob Alexa den Skill tatsächlich öffnet, hängt von der Geräte- und Skillkonfiguration ab. Der direkte Weg über das Widget bleibt verfügbar.
+
+## Kachelvisu ab Build 82
+
+Beim lokalen Start prüft die Vollbildseite schon während der Ladephase auf das Kacheldokument. Sie erfasst Berührungen auch am Fenster und in eingebetteten Dokumenten desselben Ursprungs. Für die erste Minute prüft sie zusätzlich, ob der Browser eine Nutzeraktion innerhalb der Ansicht meldet. Bei erfolgreichem Vollbild oder manuellem Beenden endet die Prüfung. Keine Berührung wird unterdrückt oder künstlich ausgelöst. Falls Silk die Anforderung ablehnt, bleibt ☰ → Vollbild verfügbar.
+
+Test mit node tests/test_iah_fullscreen.cjs. Auf dem Echo nach dem Update die Kachelvisu über das Widget neu starten und eine Kachel antippen.
