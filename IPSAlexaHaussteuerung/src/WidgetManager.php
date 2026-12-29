@@ -89,6 +89,7 @@ final class IAHWidgetManager
         $values=[];$unknown=0;$candidate=false;
         foreach($report['items'] as $item){
             if(!is_array($item)||($floor!=='ALL'&&self::floor((string)($item['floor']??''))!==$floor))continue;
+            if(IAHJalousieCore::directOnly($item))continue;
             $value=$item['position']??null;$id=$item['ids']['positionFeedback']??0;
             if(!is_int($id)||$id<=0||(!is_int($value)&&!is_float($value))||$value<0||$value>100
                 ||in_array('position_feedback_unverified',$item['issues']??[],true)
@@ -219,7 +220,7 @@ final class IAHWidgetManager
             foreach($rooms as $room=>$entries){
                 $room=(string)$room;$title=(string)reset($entries)['roomLabel'];$page='R'.hash('sha256',$floor.'|'.$room);
                 uasort($entries,static fn($a,$b)=>strnatcasecmp($a['title'],$b['title']));
-                $devices=[];$positions=[];
+                $devices=[];$positions=[];$groupRefs=[];
                 foreach($entries as $ref=>$entry){
                     $item=$items[$ref]??[];$value=null;$status='Keine Rückmeldung';
                     if($controllerSelected){
@@ -235,17 +236,21 @@ final class IAHWidgetManager
                         if(!in_array($entry['catalogPosition'],[(int)($vars['targetPosition']??0),(int)($vars['action']??0),(int)($leaf['wert']??0)],true))
                             $value=IAHJalousieCore::percent($read($entry['catalogPosition']));
                     }
-                    if($value!==null){$positions[]=$value;$status=$value.' % Position'.($controllerSelected&&empty($item['reviewed'])?' (ungeprüft)':'');}
+                    $single=IAHJalousieCore::directOnly($entry);
+                    if(!$single)$groupRefs[]=$ref;
+                    if($value!==null){if(!$single)$positions[]=$value;$status=$value.' % Position'.($controllerSelected&&empty($item['reviewed'])?' (ungeprüft)':'');}
                     $name=preg_replace('/\s+\d+%\s*(?:\(B\))?$/u','',$entry['title'])??$entry['title'];
                     $short=preg_replace('/^'.preg_quote($title,'/').'\s+/iu','',$name);
                     if(is_string($short)&&trim($short)!=='')$name=$short;
+                    if($single)$status.=' · Nur einzeln';
                     $devices[]=['title'=>$name,'status'=>$status,'next'=>'','floor'=>$floor]
                         +$actions($floor,'DEVICE:'.$ref,[$ref]);
                 }
-                $summary=count($devices).' Jalousien'.($positions?' · '.round(array_sum($positions)/count($positions)).' % Ø':'');
-                if(count($positions)<count($devices))$summary.=' · '.(count($devices)-count($positions)).' ohne Status';
+                $summary=count($groupRefs).' in Gruppe'.($positions?' · '.round(array_sum($positions)/count($positions)).' % Ø':'');
+                if(count($positions)<count($groupRefs))$summary.=' · '.(count($groupRefs)-count($positions)).' ohne Status';
+                if(count($groupRefs)<count($devices))$summary.=' · Tür separat';
                 $floorRows[]=['title'=>$title,'status'=>$summary,'next'=>$page,'floor'=>$floor]
-                    +$actions($floor,'ROOM:'.$room,array_keys($entries));
+                    +$actions($floor,'ROOM:'.$room,$groupRefs);
                 $pages[$page]=['title'=>$title,'parent'=>$floor,'rows'=>$devices];
             }
             $pages[$floor]=['title'=>self::FLOORS[$floor],'parent'=>'home','rows'=>$floorRows];

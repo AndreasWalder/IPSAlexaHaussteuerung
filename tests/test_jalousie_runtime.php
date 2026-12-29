@@ -459,7 +459,23 @@ runtimeCheck($beforeOld===$cfgs,'standalone restore');
 $module->HouseTransfer('retireOld');
 $groupPlan=json_decode($module->PlanScene('ALL','open'),true)['plan'];
 $bad=array_filter(array_column($groupPlan,'blockers'));
-runtimeCheck(count($groupPlan)===26&&!$bad,'all channels in plan '.json_encode(array_slice($bad,0,2)));
+$doorRef=hash('sha256',json_encode(['room17','domains','jalousie','single']));
+runtimeCheck(count($groupPlan)===25&&!in_array($doorRef,array_column($groupPlan,'ref'),true)&&!$bad,'all except door in plan '.json_encode(array_slice($bad,0,2)));
+foreach(['ALL','EG','ROOM:room17','LEGACY_SHADE'] as $scope)foreach(array_keys(IAHJalousieCore::SCENES) as $cmd){
+    $preview=json_decode($module->PlanScene($scope,$cmd),true);
+    runtimeCheck(isset($preview['plan'])&&!in_array($doorRef,array_column($preview['plan'],'ref'),true),'door excluded '.$scope.' '.$cmd);
+}
+$module->SetBuffer('Queue','[]');
+runtimeCheck($module->HouseInput(20090,100)&&!json_decode($module->GetBuffer('Queue'),true),'legacy fan-out skips door');
+$module->RequestAction('Blind'.substr($doorRef,0,20),100);
+runtimeCheck(array_keys(json_decode($module->GetBuffer('Queue'),true))===[$doorRef],'direct visual control still allowed');
+$module->SetBuffer('Queue','[]');
+$vals[12464]=true;
+runtimeCheck(str_starts_with($module->ExecuteScene('ALL','close'),'25 Aufträge'),'open door cannot block remaining blinds');
+runtimeCheck(!isset(json_decode($module->GetBuffer('Queue'),true)[$doorRef]),'door not in queue');
+$module->SetBuffer('Queue','[]');
+runtimeCheck(!empty(json_decode($module->PlanScene('DEVICE:'.$doorRef,'close'),true)['plan'][0]['blockers']),'direct door contact still enforced');
+$vals[12464]=false;
 $vals[22582]=true;
 runtimeCheck(!$module->HouseInput(12353,100),'second living room door blocks transfer input');
 $vals[22582]=false;

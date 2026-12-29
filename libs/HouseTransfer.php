@@ -486,7 +486,13 @@ SCRIPT
     {
         if($this->houseModeState()!=='manual'||!isset(self::VIEW_COMMANDS[$value]))return false;
         $b=$this->houseSnapshot();$ref=$b['refs'][$input]??'';
-        return $ref!==''&&IPS_GetVariable($input)['VariableCustomAction']===$b['bridge']
-            &&str_ends_with($this->ExecuteScene('DEVICE:'.$ref,self::VIEW_COMMANDS[$value]),'Aufträge vorgemerkt (noch nicht bestätigt).');
+        if($ref===''||IPS_GetVariable($input)['VariableCustomAction']!==$b['bridge'])return false;
+        // A legacy script can fan a group out to individual inputs. Skip the door
+        // without interrupting the rest. Direct controls use visualCommand or DEVICE.
+        if(IAHJalousieCore::directOnly(['legacyAction'=>$input])){
+            $this->SetValue('LastCommand','Wintergarten Tür übersprungen – nur direkt bedienbar.');
+            return true;
+        }
+        return str_ends_with($this->ExecuteScene('DEVICE:'.$ref,self::VIEW_COMMANDS[$value]),'Aufträge vorgemerkt (noch nicht bestätigt).');
     }
 }
