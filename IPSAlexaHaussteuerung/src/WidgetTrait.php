@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WidgetManager.php';
+require_once __DIR__.'/WidgetBrowser.php';
 require_once __DIR__.'/WidgetDataStore.php';
 require_once __DIR__.'/../../libs/HouseMode.php';
 
@@ -13,6 +14,11 @@ trait IAHWidgetTrait
             $this->RegisterPropertyBoolean($name,in_array($name,['WidgetBlinds','WidgetLights','WidgetMusic'],true));
         foreach(['WidgetSkillId','WidgetClientId','WidgetClientSecret'] as $name)$this->RegisterPropertyString($name,'');
         foreach(IAHWidgetManager::slots() as $name=>$slot)$this->RegisterPropertyString($name,'');
+        $this->RegisterPropertyString('GeneralBrowserMode','auto');
+        $this->RegisterPropertyString('GeneralBrowserBase','');
+        $this->RegisterPropertyInteger('GeneralBrowserWebId',0);
+        $this->RegisterPropertyInteger('GeneralBrowserTileId',0);
+        $this->RegisterPropertyBoolean('GeneralBrowserFullscreen',false);
         $this->RegisterPropertyInteger('WidgetModeStatusId',0);
         $this->RegisterPropertyInteger('WidgetBlindControllerID',0);
         $this->RegisterPropertyString('WidgetBlindLayout','auto');
@@ -57,7 +63,7 @@ trait IAHWidgetTrait
     public function GetWidgetDiagnostics(): string
     {
         $devices=$this->widgetRead('WidgetDevices');$delivery=$this->widgetRead('WidgetDelivery');$recent=$this->widgetRead('WidgetDiagnostics');
-        $echoes=[];foreach($devices as $key=>$d)$echoes[]=['echo'=>substr((string)$key,0,8),'approved'=>!empty($d['approved']),'seen'=>(int)($d['seen']??0),'blindLayout'=>$d['blindLayout']??'inherit','packages'=>array_values(array_intersect((array)($d['packages']??[]),IAHWidgetManager::PACKAGES)),'delivery'=>$delivery[$key]['code']??'not_sent'];
+        $echoes=[];foreach($devices as $key=>$d)$echoes[]=['echo'=>substr((string)$key,0,8),'approved'=>!empty($d['approved']),'seen'=>(int)($d['seen']??0),'browser'=>$d['browserStatus']??'ungeprüft','blindLayout'=>$d['blindLayout']??'inherit','packages'=>array_values(array_intersect((array)($d['packages']??[]),IAHWidgetManager::PACKAGES)),'delivery'=>$delivery[$key]['code']??'not_sent'];
         return json_encode(['generatedAt'=>date(DATE_ATOM),'widgetEnabled'=>$this->ReadPropertyBoolean('WidgetEnabled'),'actionsEnabled'=>$this->ReadPropertyBoolean('WidgetAllowActions'),
             'skillIdConfigured'=>str_starts_with(trim($this->ReadPropertyString('WidgetSkillId')),'amzn1.ask.skill.'),'clientConfigured'=>trim($this->ReadPropertyString('WidgetClientId'))!=='','secretConfigured'=>$this->ReadPropertyString('WidgetClientSecret')!=='',
             'extendedBlindActionsAvailable'=>IAHWidgetManager::extendedBlindActionsAvailable(),'blindLayout'=>IAHWidgetManager::layout($this->ReadPropertyString('WidgetBlindLayout')),
@@ -83,7 +89,7 @@ trait IAHWidgetTrait
     {
         try{
             $devices=$this->widgetRead('WidgetDevices');$delivery=$this->widgetRead('WidgetDelivery');$rows=[];$opts=[['caption'=>'Echo auswählen','value'=>'']];
-            foreach($devices as $key=>$d){$label=($d['label']??'')?:'Echo '.substr((string)$key,0,8);$approved=!empty($d['approved']);$opts[]=['caption'=>$label.' · '.($approved?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];$rows[]=['label'=>$label,'state'=>$approved?'freigegeben':'gesperrt','seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),'layout'=>$d['blindLayout']??'inherit','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];}
+            foreach($devices as $key=>$d){$label=($d['label']??'')?:'Echo '.substr((string)$key,0,8);$approved=!empty($d['approved']);$opts[]=['caption'=>$label.' · '.($approved?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];$rows[]=['label'=>$label,'state'=>$approved?'freigegeben':'gesperrt','seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];}
             $this->UpdateFormField('WidgetDevicesView','values',json_encode($rows,JSON_THROW_ON_ERROR));
             $this->UpdateFormField('WidgetSelectedDevice','options',json_encode($opts,JSON_THROW_ON_ERROR));
             $this->UpdateFormField('WidgetDiagnosticsView','values',json_encode($this->widgetDiagnosticRows(),JSON_THROW_ON_ERROR));
@@ -241,6 +247,18 @@ trait IAHWidgetTrait
         $items[]=['type'=>'Label','caption'=>'Erst Einstellungen übernehmen. Vorbereitung füllt nur freie Jalousie-/Tag-Nacht-Felder, Schaltfreigabe bleibt aus.'];
         $items[]=['type'=>'Button','caption'=>'Modul-Zuordnungen automatisch vorbereiten','onClick'=>'echo IAH_PrepareWidgetBindings($id);'];
         $items[]=['type'=>'CheckBox','name'=>'WidgetGeneral','caption'=>'Allgemein (Hausvisu, WebFront, Kachelvisu und Hausstatus)'];
+        $items[]=['type'=>'ExpansionPanel','caption'=>'Allgemein – lokale Visualisierung','expanded'=>false,'items'=>[
+            ['type'=>'Select','name'=>'GeneralBrowserMode','caption'=>'Öffnungsmodus','options'=>[
+                ['caption'=>'Automatisch (lokal bevorzugen, sonst Alexa)','value'=>'auto'],
+                ['caption'=>'Lokaler Browser (manueller Wechsel zu Alexa)','value'=>'local'],
+                ['caption'=>'Alexa Web API wie bisher','value'=>'alexa']]],
+            ['type'=>'ValidationTextBox','name'=>'GeneralBrowserBase','caption'=>'Lokale Basisadresse mit http:// oder https:// und Port'],
+            ['type'=>'Label','caption'=>'Nur private IPv4-Adresse, kein Pfad oder Passwort. Leer verwendet die bisherige Alexa-Ansicht.'],
+            ['type'=>'NumberSpinner','name'=>'GeneralBrowserWebId','caption'=>'WebFront-ID (0 übernimmt WfcId)','minimum'=>0,'maximum'=>99999],
+            ['type'=>'NumberSpinner','name'=>'GeneralBrowserTileId','caption'=>'Kachelvisu-ID (0 übernimmt TileTestVisualizationId)','minimum'=>0,'maximum'=>99999],
+            ['type'=>'CheckBox','name'=>'GeneralBrowserFullscreen','caption'=>'Vollbildtaste verwenden (vorher /user/IAHVisu.html installieren)'],
+            ['type'=>'Label','caption'=>'Patami ab Build 8 erforderlich. Die Browserfreigabe bestätigt keinen Seitenaufbau.']
+        ]];
         $items[]=['type'=>'CheckBox','name'=>'WidgetMusic','caption'=>'Hausmusik (Titel, Interpret, Steuerung des jeweiligen Echos)'];
         $devices=$this->widgetRead('WidgetDevices');
         $delivery=$this->widgetRead('WidgetDelivery');
@@ -251,12 +269,12 @@ trait IAHWidgetTrait
             $opts[]=['caption'=>$label.' · '.(!empty($d['approved'])?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];
             $rows[]=['label'=>$label,'state'=>!empty($d['approved'])?'freigegeben':'gesperrt',
                 'seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),
-                'layout'=>$d['blindLayout']??'inherit','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];
+                'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];
         }
         $items[]=['type'=>'Label','caption'=>'Geräte: Widget auf einem Echo installieren bzw. Aktualisieren antippen. Liste neu öffnen, Gerät anhand der letzten Anmeldung auswählen und eindeutig benennen. Erst danach erhält es Daten.'];
         $items[]=['type'=>'List','name'=>'WidgetDevicesView','caption'=>'Bekannte Echos','rowCount'=>5,'add'=>false,'delete'=>false,
             'columns'=>[['name'=>'label','caption'=>'Echo','width'=>'auto'],['name'=>'state','caption'=>'Freigabe','width'=>'120px'],
-                ['name'=>'layout','caption'=>'Darstellung','width'=>'100px'],['name'=>'seen','caption'=>'Letzter Kontakt','width'=>'140px'],['name'=>'delivery','caption'=>'Data Store','width'=>'180px']],'values'=>$rows];
+                ['name'=>'browser','caption'=>'OpenURL','width'=>'145px'],['name'=>'layout','caption'=>'Darstellung','width'=>'100px'],['name'=>'seen','caption'=>'Letzter Kontakt','width'=>'140px'],['name'=>'delivery','caption'=>'Data Store','width'=>'180px']],'values'=>$rows];
         $items[]=['type'=>'Select','name'=>'WidgetSelectedDevice','caption'=>'Echo','options'=>$opts,'value'=>''];
         $items[]=['type'=>'ValidationTextBox','name'=>'WidgetDeviceLabel','caption'=>'Gerätename (z. B. Show 15 Wand)','value'=>''];
         $items[]=['type'=>'RowLayout','items'=>[
@@ -354,6 +372,7 @@ trait IAHWidgetTrait
             $label=trim($label);
             if($approved&&($label===''||strlen($label)>80))throw new RuntimeException('Bitte einen eindeutigen Gerätenamen eingeben.');
             $devices[$key]['approved']=$approved;
+            if(!$approved)unset($devices[$key]['localPending']);
             if($approved)$devices[$key]['label']=$label;
             $this->widgetWrite('WidgetDevices',$devices);
             $this->SetBuffer('WidgetForce','1');
@@ -619,16 +638,56 @@ trait IAHWidgetTrait
             // A verified stop tap must not be suppressed just because a move
             // was tapped immediately before it. Repeated stop taps remain limited.
             $stopTap=$kind==='blinds'&&count($args)===6&&($args[2]??null)==='rule'&&($args[4]??null)===5&&in_array($args[3]??null,['EG','OG','ALL'],true)&&IAHWidgetManager::extendedBlindActionsAvailable();
-            if(time()-(int)($d[$stopTap?'lastStopAction':'lastAction']??0)<2){$log('rate_limited');return '{}';}
+            $browserFeedback=$kind==='general'&&count($args)===4;
+            if($browserFeedback){
+                $pending=$d['localPending']??[];
+                if(!$session||!in_array($args[2],['tile','webfront'],true)||!in_array($args[3],['allowed','blocked','failed','manual'],true)
+                    ||($pending['target']??null)!==$args[2]||($pending['until']??0)<time()
+                    ||!is_string($e['token']??null)||($pending['token']??null)!==$e['token']
+                    ||($args[3]==='failed'&&empty($pending['attempted']))||($pending['events']??0)>=12){
+                    $log('browser_feedback_denied');return '{}';
+                }
+                $d['localPending']['events']=($pending['events']??0)+1;
+            }
+            if(!$browserFeedback&&time()-(int)($d[$stopTap?'lastStopAction':'lastAction']??0)<2){$log('rate_limited');return '{}';}
             if($stopTap)$d['lastStopAction']=time();
             $recent[$rid]=time();$this->widgetWrite('WidgetRequests',array_slice($recent,-200,null,true));
             $d['lastAction']=time();$d['seen']=time();$devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
             $this->SetBuffer('WidgetForce','1');$this->SetTimerInterval('WidgetRefresh',3*1000);
             if($kind==='general'){
-                if(!$session||count($args)!==3||!in_array($args[2],['home','webfront','tile'],true)
+                if(!$session||(!$browserFeedback&&count($args)!==3)||!in_array($args[2],['home','webfront','tile'],true)
                     ||($args[2]==='tile'&&!$this->ReadPropertyBoolean('TileTestEnabled'))){
                     $log('general_navigation_denied');return '{}';
                 }
+                $target=$args[2];
+                $mode=$this->ReadPropertyString('GeneralBrowserMode');
+                $base=trim($this->ReadPropertyString('GeneralBrowserBase'));
+                if($target!=='home'&&in_array($mode,['auto','local'],true)&&$base!==''){
+                    $tile=$target==='tile';
+                    $viewId=$this->ReadPropertyInteger($tile?'GeneralBrowserTileId':'GeneralBrowserWebId')
+                        ?: $this->ReadPropertyInteger($tile?'TileTestVisualizationId':'WfcId');
+                    $url=IAHWidgetBrowser::url($base,$target,$viewId,$this->ReadPropertyBoolean('GeneralBrowserFullscreen'));
+                    if($url===null){
+                        $log('browser_config_invalid');
+                    }elseif(!$browserFeedback){
+                        $token='iah-local-'.bin2hex(random_bytes(16));
+                        $d['localPending']=['target'=>$target,'token'=>$token,'until'=>time()+120];
+                        $d['browserStatus']='Prüfung läuft';
+                        $devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
+                        $log('browser_probe_'.$target);
+                        return $reply(IAHWidgetBrowser::launch($target,$token));
+                    }else{
+                        $state=$args[3];
+                        $d['browserStatus']=match($state){'allowed'=>'erlaubt','blocked'=>'nicht verfügbar','failed'=>'Start fehlgeschlagen','manual'=>'Alexa gewählt'};
+                        $d['localPending']['attempted']=$state==='allowed';
+                        $devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
+                        $log('browser_'.$state.'_'.$target);
+                        if($state==='allowed')return $reply(IAHWidgetBrowser::execute($e['token'],$target,$url,'Falls der Browser nicht startet, hier erneut wählen.'));
+                        if($state!=='manual'&&$mode==='local')return $reply(IAHWidgetBrowser::execute($e['token'],$target,null,
+                            $state==='blocked'?'Browser auf diesem Gerät gesperrt.':'Browserstart fehlgeschlagen.'));
+                    }
+                }
+                unset($d['localPending']);$devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
                 $log('general_open_'.$args[2]);
                 return $reply(['navigation'=>$args[2]]);
             }

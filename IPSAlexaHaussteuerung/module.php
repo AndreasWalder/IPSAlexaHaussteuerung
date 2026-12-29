@@ -1615,7 +1615,7 @@ class IPSAlexaHaussteuerung extends IPSModule
             $old=substr($current,$a,$b+strlen($end)-$a);
             $canonical=static fn(string $s)=>str_replace("\r\n","\n",$s);
             if($canonical($old)===$canonical($block)&&!$addRoute)return;
-            if($canonical($old)!==$canonical($block)&&!in_array(hash('sha256',$canonical($old)),['d36e28a46716e4a2c0d2ee4fe0baa6aa7ed51498d6b31acc1b4c11385466e891','7ea3e791a0bc86a1ea3e5634edf9f612a257aff7702b8afd601c7ae401cc7d5b','2099c1d81722b7fe133864bf51eda17667a08cdd825d46f4cad61bafe202a2ba'],true)){IPS_LogMessage('AlexaWidgets','widget_patch_custom_block_preserved');return;}
+            if($canonical($old)!==$canonical($block)&&!in_array(hash('sha256',$canonical($old)),['1f3f658bc160aed531686c2d60490338e36542ae28d734fd27db8ed61c1089a5','d36e28a46716e4a2c0d2ee4fe0baa6aa7ed51498d6b31acc1b4c11385466e891','7ea3e791a0bc86a1ea3e5634edf9f612a257aff7702b8afd601c7ae401cc7d5b','2099c1d81722b7fe133864bf51eda17667a08cdd825d46f4cad61bafe202a2ba'],true)){IPS_LogMessage('AlexaWidgets','widget_patch_custom_block_preserved');return;}
             $next=IAHSymconScriptSource::normalize(substr_replace($current,$block,$a,strlen($old)));
         }elseif($nBegin===0&&$nEnd===0&&substr_count($current,$anchor)===1){
             $next=IAHSymconScriptSource::normalize(str_replace($anchor,$block."\n".$anchor,$current));

@@ -271,6 +271,39 @@ foreach(['home','webfront','tile'] as $target){
     widgetCheck(json_decode($general->HandleWidgetEvent($input),true)===['navigation'=>$target],'general navigation '.$target);
     widgetCheck($general->HandleWidgetEvent($input)==='{}','general replay denied');
 }
+$origin='http://192.168.10.20:3777';
+foreach(['http://example.org','http://127.0.0.1','http://192.168.1.1:65536','http://192.168.0.1@evil.test','http://10.1.2.3/?x','http://172.32.0.1'] as $bad)
+    widgetCheck(IAHWidgetBrowser::url($bad,'tile',12345,false)===null,'unsafe browser origin');
+widgetCheck(IAHWidgetBrowser::url($origin,'tile',12345,true)===$origin.'/user/IAHVisu.html#tile/12345','fullscreen helper');
+foreach(['webfront','tile'] as $target)foreach(['auto','local'] as $mode)foreach(['allowed','blocked'] as $cap){
+    $client=new FakeWidgets($catalog,$rules);
+    $client->props+=['WidgetGeneral'=>true,'TileTestEnabled'=>true,'GeneralBrowserMode'=>$mode,'GeneralBrowserBase'=>$origin,
+        'GeneralBrowserWebId'=>12345,'GeneralBrowserTileId'=>23456];
+    $client->HandleWidgetEvent($req(['iahWidgetV1','general','refresh'],'register-local'));
+    $client->SetWidgetDevice($id['key'],'Test',true);
+    $send=static function(string $state='',string $token='')use($client,$target,$req){
+        $args=['iahWidgetV1','general',$target];if($state!=='')$args[]=$state;
+        $event=json_decode($req($args,uniqid('open',true)),true);
+        $event['request']['token']=$token;
+        $event['session']=['sessionId'=>'amzn1.echo-api.session.test'];
+        return json_decode($client->HandleWidgetEvent(json_encode($event)),true);
+    };
+    $probe=$send()['browser'];
+    widgetCheck($probe['type']==='Alexa.Presentation.APL.RenderDocument'&&count($probe['document']['onMount'])===2,'browser probe');
+    $token=$probe['token'];
+    widgetCheck($send('allowed','other')===[]&&$send('failed',$token)===[],'unknown token or premature failure');
+    $result=$send($cap,$token);
+    if($cap==='allowed'){
+        $open=$result['browser']['commands'][1];
+        widgetCheck($open['type']==='OpenURL'&&$open['source']===$origin.($target==='tile'?'/tile/#/23456':'/#12345'),'local path');
+        $result=$send('failed',$token);
+    }
+    if($mode==='local'){
+        widgetCheck(count($result['browser']['commands'])===1,'local keeps manual option');
+        $result=$send('manual',$token);
+    }
+    widgetCheck($result===['navigation'=>$target]&&$send('manual',$token)===[],'fallback once');
+}
 $tap=['iahWidgetV1','blinds','rule','EG',1,$r['hash']];
 $fake->HandleWidgetEvent($req($tap,'before-refresh'));
 widgetCheck($GLOBALS['widgetScriptCalls']===[],'unknown device denied');
