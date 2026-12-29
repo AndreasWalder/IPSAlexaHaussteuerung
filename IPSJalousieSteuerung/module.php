@@ -4,6 +4,8 @@ require_once __DIR__.'/../libs/JalousieRuntime.php';
 require_once __DIR__.'/../libs/JalousieMigration.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 
+require_once __DIR__.'/../libs/BlindPreparation.php';
+
 class IPSJalousieSteuerung extends IPSModule
 {
     private const PREFIX='IJS';
@@ -80,6 +82,43 @@ class IPSJalousieSteuerung extends IPSModule
         $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
         [$catalog,$hash]=IAHLightingCatalog::read($id);
         return [$id,$catalog,$hash];
+    }
+
+    private const WEATHER_FIELDS=['WindID','GustID','SolarID','SunAzimuthID','SunElevationID'];
+
+    private function housePreparation():array
+    {
+        if($this->ReadPropertyBoolean('ControlEnabled')||$this->ReadPropertyBoolean('OwnershipConfirmed'))
+            throw new RuntimeException('Vorbereitung nur vor Übergabe bei deaktivierter Steuerung.');
+        [$id,$catalog,$hash]=$this->catalog();
+        $config=[];
+        foreach(self::WEATHER_FIELDS as $name)$config[$name]=$this->ReadPropertyInteger($name);
+        $raw=json_decode($this->ReadPropertyString('Mappings'),true,512,JSON_THROW_ON_ERROR);
+        if(!is_array($raw)||count($raw)!==count($this->mappings()))throw new RuntimeException('Zuordnungen prüfen.');
+        $plan=IAHBlindPreparation::plan($config,array_values($raw),IAHJalousieCore::catalogRows($catalog),
+            [IAHBlindPreparation::class,'sensor'],[IAHBlindPreparation::class,'inspect']);
+        return $plan+['token'=>hash('sha256',IAHLightingCatalog::json([$id,$hash,$config,$raw,$plan])),
+            'before'=>$config,'hash'=>$hash,'original'=>array_values($raw)];
+    }
+
+    public function ApplyHousePreparation(string $token):string
+    {
+        if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
+        try{
+            if(IPS_HasChanges($this->InstanceID))return 'Änderungen zuerst übernehmen und neu öffnen.';
+            $plan=$this->housePreparation();
+            if(!hash_equals($plan['token'],$token))return 'Vorschau veraltet. Bitte neu öffnen.';
+            if(!$plan['changes']&&!$plan['added'])return 'Keine Ergänzungen.';
+            $backup=json_decode($this->ReadAttributeString('MappingBackups'),true)?:[];
+            $backup[]=['at'=>date(DATE_ATOM),'catalogHash'=>$plan['hash'],'mappings'=>$plan['original'],
+                'weather'=>array_intersect_key($plan['before'],$plan['changes'])];
+            $this->WriteAttributeString('MappingBackups',IAHLightingCatalog::json(array_slice($backup,-5)));
+            foreach($plan['changes'] as $name=>$value)IPS_SetProperty($this->InstanceID,$name,$value);
+            if($plan['added'])IPS_SetProperty($this->InstanceID,'Mappings',IAHLightingCatalog::json($plan['rows']));
+            IPS_ApplyChanges($this->InstanceID);
+            return count($plan['changes']).' Wetter-/Sonnenwerte und '.$plan['added'].' Raumzuordnungen ergänzt. Instanz neu öffnen.';
+        }catch(Throwable $e){return 'Vorbereitung fehlgeschlagen: '.$e->getMessage();}
+        finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
     }
 
     private function context(): array
@@ -185,10 +224,14 @@ class IPSJalousieSteuerung extends IPSModule
             $last=end($backup);if(!is_array($last['mappings']??null))return 'Keine Mappingsicherung vorhanden.';
             $current=array_values($this->mappings());[,,$hash]=$this->catalog();
             if(($last['catalogHash']??'')!==$hash)return 'Katalogänderung seit Sicherung: bitte Zuordnungen manuell prüfen.';
-            $backup[]=['at'=>date(DATE_ATOM),'catalogHash'=>$hash,'mappings'=>$current];
+            $weather=array_intersect_key($last['weather']??[],array_flip(self::WEATHER_FIELDS));
+            $undo=[];
+            foreach($weather as $name=>$value)$undo[$name]=$this->ReadPropertyInteger($name);
+            $backup[]=['at'=>date(DATE_ATOM),'catalogHash'=>$hash,'mappings'=>$current,'weather'=>$undo];
             $this->WriteAttributeString('MappingBackups',IAHLightingCatalog::json(array_slice($backup,-5)));
             $this->WriteAttributeString('Approvals','{}');
             IPS_SetProperty($this->InstanceID,'ControlEnabled',false);IPS_SetProperty($this->InstanceID,'OwnershipConfirmed',false);
+            foreach($weather as $name=>$value)IPS_SetProperty($this->InstanceID,$name,(int)$value);
             IPS_SetProperty($this->InstanceID,'Mappings',IAHLightingCatalog::json($last['mappings']));IPS_ApplyChanges($this->InstanceID);
             return 'Mappings wiederhergestellt, Freigaben gelöscht und Steuerung deaktiviert. Keine Geräteaktion.';
         }catch(Throwable $e){return 'Abgebrochen: '.$e->getMessage();}
@@ -422,6 +465,7 @@ class IPSJalousieSteuerung extends IPSModule
         $cols[]=$col('azimuth','Fassadenrichtung °','NumberSpinner',['minimum'=>-1,'maximum'=>359]);
         $preview=[];
         foreach($report['items']??[] as $item)$preview[]=['room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
+        try{$prep=$this->housePreparation();}catch(Throwable $e){$prep=['error'=>$e->getMessage()];}
         $elements=[
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'Label','caption'=>'Erst Zuordnung und KNX-Schutz prüfen. Import und Analyse senden keine Telegramme. Mitte/Lüften: -1 verwendet 50/20 % des bestätigten Auf-Zu-Wegs; eigene Positionswerte müssen erneut bestätigt werden.'],
@@ -447,6 +491,16 @@ class IPSJalousieSteuerung extends IPSModule
         $mcols=[];foreach(['title'=>'Jalousie','expected'=>'KNX Soll-GA','actual'=>'Katalog-GA','old'=>'Alt Pos/Lam/Status','new'=>'Vorschlag Pos/Lam/Status','note'=>'Prüfung'] as $k=>$caption)$mcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
+            ['type'=>'ExpansionPanel','caption'=>'Hauskonfiguration automatisch vorbereiten','expanded'=>false,'items'=>[
+                ['type'=>'Label','caption'=>$prep['error']??(count($prep['changes']).' Wetter-/Sonnenwerte und '.$prep['added'].' Raumzuordnungen ergänzbar. Nur gespeicherte Einstellungen. Vorher sichern wir den Stand.')],
+                ['type'=>'Label','caption'=>'Einheiten am Sensor prüfen. Windgrenzen, Türschutz, Sperren, Kanaltausch und Freigaben bleiben unverändert.'],
+                ['type'=>'List','caption'=>'Vorschau','rowCount'=>10,'add'=>false,'delete'=>false,
+                    'columns'=>[array_replace($col('target','Ziel'),['width'=>'240px']),$col('source','Quelle / Fühler'),array_replace($col('note','Prüfung'),['width'=>'auto'])],
+                    'values'=>$prep['view']??[]],
+                ['type'=>'Button','caption'=>'Geprüfte Vorschläge übernehmen','enabled'=>!empty($prep['changes'])||!empty($prep['added']),
+                    'confirm'=>'Gespeicherte Einstellungen ergänzen? Vorher offene Änderungen übernehmen und Instanz neu öffnen.',
+                    'onClick'=>'echo IJS_ApplyHousePreparation($id, '.var_export($prep['token']??'',true).');']
+            ]],
             ['type'=>'Button','caption'=>'Vorhandene Jalousien importieren (lesend)','onClick'=>'echo IJS_ImportLegacy($id);'],
             ['type'=>'Button','caption'=>'Gespeicherte geprüfte Zuordnungen bestätigen','onClick'=>'echo IJS_ReviewMappings($id);'],
             ['type'=>'Label','caption'=>'KNX-Kanalabgleich (EDIT): '.($migration['error']??(count($migration['changes']??[]).' eindeutige Tauschvorschläge; physische Zuordnung vorher bestätigen.'))],

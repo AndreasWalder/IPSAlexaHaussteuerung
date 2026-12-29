@@ -137,4 +137,20 @@ check(IAHJalousieCore::target($preset,'ALL','stop')===['stop'=>true],'stop uncha
 $without=$preset;unset($without['middlePosition'],$without['ventPosition']);
 check(IAHJalousieCore::seal($without,$meta)===IAHJalousieCore::seal(array_replace($without,['middlePosition'=>-1,'ventPosition'=>-1]),$meta),'default preset keeps approval seal');
 check(IAHJalousieCore::seal($without,$meta)!==IAHJalousieCore::seal(array_replace($without,['ventPosition'=>30]),$meta),'override revokes old seal');
+require_once __DIR__.'/../libs/BlindPreparation.php';
+$probe=static fn(int $id):array=>[
+    52763=>['module'=>'Froggit','ident'=>'windspeedmph','profile'=>'~WindSpeed.kmh'],
+    31520=>['module'=>'Froggit','ident'=>'windgustmph','profile'=>'mph'],
+    28944=>['module'=>'KNX DPT 9','parent'=>'EG Büro Isttemperatur']
+][$id]??[];
+$inspect=static fn(array $m):array=>[];
+$baseRow=['room'=>'buero','legacyAction'=>42,'temperature'=>0,'doorPolicy'=>'unknown','lock'=>0,'safetyVerified'=>false];
+$rows=[['ref'=>'a']+$baseRow,['ref'=>'b','reviewed'=>true]+$baseRow,['ref'=>'c','temperature'=>71]+$baseRow,['ref'=>'gone']+$baseRow];
+$live=array_fill_keys(['a','b','c'],$baseRow);
+$plan=IAHBlindPreparation::plan([],$rows,$live,$probe,$inspect);
+check($plan['changes']===['WindID'=>52763],'weather requires matching profile and source');
+$rows[0]['temperature']=28944;
+check($plan['added']===1&&$plan['rows']===$rows,'only fill unreviewed valid room without changing protections');
+$again=IAHBlindPreparation::plan(['WindID'=>17],$rows,$live,$probe,$inspect);
+check(!$again['changes']&&!$again['added'],'preserve overrides and repeated preparation');
 echo "Jalousiesteuerung: $count Prüfungen erfolgreich.\n";
