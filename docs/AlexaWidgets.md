@@ -89,3 +89,9 @@ Build 58 führt den parallel veröffentlichten Build 57 (Lichteditor) mit der Ja
 - Mitte fährt standardmäßig 50 %, Lüften 20 % des bestätigten Wegs von Auf nach Zu. Pro Jalousie können abweichende absolute KNX-Positionen im Modul eingetragen werden (-1 = Standard); geänderte Zuordnungen erfordern erneute Prüfung. Keine erfundene Lamellenstellung. Stop nutzt nur den geprüften Schritt/Stop-Kanal, ersetzt betroffene wartende Fahrbefehle und wird priorisiert; keine Not-Aus-Funktion.
 - In der Haussteuerung → Alexa Widgets → Jalousien: Darstellung Automatisch / Kompakt / Normal / Groß. Bei Bekannte Echos einen Echo auswählen und seine Darstellung speichern oder Wie Standard wählen. Je nach tatsächlichem Viewport und Einstellung erscheinen bis zu drei, zwei bzw. eine Zeile pro Seite. Alle Aktionen und Seiten bleiben erreichbar. Amazon bestimmt die äußere Kachelgröße; das Paket verwendet weiterhin den unterstützten Zieltyp WIDGET_M.
 - Nach beiden Modulupdates Schaltfreigabe zunächst deaktivieren, neue Modul-Zuordnungen vorbereiten und einzeln prüfen; bestehende Zuordnungen bleiben erhalten. Widget-Dokument und Package-Version 1.6.0 in der Alexa Developer Console aktualisieren. Auf Show 15/10/8 visuell prüfen; bei der Installation, Diagnose und Layoutwahl wird kein KNX-Aktor angesteuert.
+
+## Jalousien 1.7.0 · Build 87
+
+Im bestehenden Widget IAHJalousien das Dokument documents/document.json ersetzen und die Widget-Version auf 1.7.0 setzen. Das Widget auf die verwendeten Echos übertragen. Der Symcon-Data-Store und die Freigaben bleiben unverändert.
+
+Beim Öffnen eines Raums wird dessen Ziel vor dem Wechsel auf die erste Geräteseite gelesen. Zurück führt zur bisherigen Raumseite. Zum Prüfen EG öffnen, zu Küche blättern und den Namen oder Pfeil antippen. Auf den Geräteseiten müssen Küche Fenster, Küche West links und Küche West rechts erscheinen. Für diese Prüfung ist kein Fahrbefehl nötig.

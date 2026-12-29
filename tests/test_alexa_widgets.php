@@ -206,7 +206,28 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
     widgetCheck(count(array_filter($commands,static fn($c)=>($c['arguments']??null)===['iahWidgetV1',$kind,'pair']&&($c['flags']['interactionMode']??null)==='STANDARD'))===1,'refresh starts real standard interaction');
     if($kind==='blinds'){
         $serialized=json_encode($doc);
-        widgetCheck($manifest['manifest']['version']==='1.6.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
+        $roomButtons=0;$backButtons=0;
+        $checkNavigation=function($node)use(&$checkNavigation,&$roomButtons,&$backButtons){
+            if(!is_array($node))return;
+            $steps=$node['onPress']['commands']??[];
+            foreach($steps as $idx=>$step){
+                if(($step['property']??'')!=='PageKey')continue;
+                $target=(string)$step['value'];
+                if(str_contains($target,'.next')){
+                    ++$roomButtons;
+                    widgetCheck(array_column($steps,'property')===['FloorOffset','PageKey','Offset']
+                        &&$steps[0]['value']==='${Offset}'&&$steps[2]['value']===0
+                        &&str_contains($target,'rows[Offset + '),'resolve selected room before resetting the page');
+                }elseif(str_contains($target,'.parent')){
+                    ++$backButtons;
+                    widgetCheck(($steps[$idx+1]['value']??'')==='${FloorOffset}','restore room list page on back');
+                }
+            }
+            foreach($node as $child)if(is_array($child))$checkNavigation($child);
+        };
+        $checkNavigation($doc);
+        widgetCheck($roomButtons===6&&$backButtons===1,'all room labels, arrows and back covered');
+        widgetCheck($manifest['manifest']['version']==='1.7.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
         widgetCheck(str_contains($serialized,'PageKey')&&str_contains($serialized,'Offset')&&str_contains($serialized,'SetValue'),'local navigation and pagination');
         widgetCheck(count(array_filter($commands,static fn($c)=>str_contains((string)($c['arguments'][3]??''),'state.details[PageKey]')))===18,'three dynamic detail rows with six actions');
     }
