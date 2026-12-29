@@ -38,6 +38,14 @@ try {
     ensure(str_contains(implode("\n",$logs['messages']),'Fatal error: Allowed memory size exhausted'),'latest fatal error retained despite old warnings');
     ensure(str_contains(implode("\n",$logs['messages']),'TimerPool | Adaptive Heizungsanalyse'),'timer context retained');
 } finally {unlink($dir.'/older.log');unlink($dir.'/latest.log');rmdir($dir);}
+function IPS_GetLibraryList(){return ['demo'];}
+function IPS_GetLibrary($id){return ['Name'=>'Test','Version'=>'1.0','Build'=>$GLOBALS['demoBuild']];}
+$GLOBALS['demoBuild']=91;
+$versions=IAHUnifiedHouseDiagnostics::builds([],10);
+ensure(IAHUnifiedHouseDiagnostics::builds($versions,15)===$versions,'unchanged build keeps original observation');
+$GLOBALS['demoBuild']=92;
+$newBuild=IAHUnifiedHouseDiagnostics::builds($versions,20);
+ensure($newBuild['demo']['previousBuild']===91&&$newBuild['demo']['firstObservedAt']===20,'new build starts its own window');
 $dir=sys_get_temp_dir().DIRECTORY_SEPARATOR.'iah-cases-'.bin2hex(random_bytes(6));
 mkdir($dir);
 try{
@@ -52,7 +60,7 @@ try{
     ensure(!str_contains(json_encode($cases),'invisible'),'redact continuation');
     ensure($cases['timeline']['sinceHouseBuildIncidentIndexes']===[1]&&$cases['incidents'][0]['period']==='earlier'&&$last['period']==='since_export','separate historical incidents and update window');
 }finally{unlink($dir.'/events.log');rmdir($dir);}
-$lamp=['items'=>[['ref'=>'light','title'=>'Hobbyraum Tür Deckenlicht','kind'=>'light']],
+$lamp=['items'=>[['ref'=>'light','title'=>'Hobbyraum Tür Deckenlicht','kind'=>'light','ids'=>['command'=>31,'status'=>31]]],
     'findings'=>[['kind'=>'review','code'=>'knx_emulated_status','refs'=>['light'],'id'=>31,'ga'=>['1/1/7']]],
     'discovery'=>['ets'=>['names'=>['1/1/7'=>'Keller Hobbyraum Tür Deckenlicht schalten','1/4/7'=>'Keller Hobbyraum Tür Deckenlicht Status']],
         'candidates'=>[['module'=>'KNX DPT 1','ga'=>['1/4/7'],'unmappedVariables'=>[['id'=>32]]]]]];

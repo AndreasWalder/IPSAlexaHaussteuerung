@@ -359,7 +359,8 @@ final class IAHUnifiedHouseDiagnostics
             if(($finding['code']??'')!=='knx_emulated_status'||$finding['kind']!=='review')continue;
             foreach($finding['refs']??[] as $ref){
                 $item=$items[$ref]??[];
-                if(($item['kind']??'')!=='light')continue;
+                if(($item['kind']??'')!=='light'||($item['ids']['command']??null)!==$finding['id']||
+                    ($item['ids']['status']??null)!==$finding['id'])continue;
                 $command=$finding['ga']??[];
                 $keys=[$normalize($item['title'])];
                 foreach($command as $ga)if(isset($names[$ga]))$keys[]=$normalize($names[$ga]);
@@ -373,6 +374,7 @@ final class IAHUnifiedHouseDiagnostics
                         $id=(int)$source['variable'];
                         if($id===$finding['id'])continue;
                         $source['booleanDpt1']=$source['module']==='KNX DPT 1';
+                        if(function_exists('IPS_VariableExists')&&!IPS_VariableExists($id))continue;
                         if(function_exists('IPS_VariableExists')&&IPS_VariableExists($id)){
                             $meta=IPS_GetVariable($id);
                             $source['updated']=$meta['VariableUpdated']??0;

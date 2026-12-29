@@ -6,17 +6,22 @@ final class IJSBlindProgress
 {
     public static function timing(array $history,string $ref,string $seal,int $minimum):array
     {
-        $samples=[];
+        $samples=[];$up=0;$down=0;
         foreach(array_reverse($history) as $event){
             if($seal===''||($event['mappingSeal']??'')!==$seal||$event['ref']!==$ref)continue;
             $seconds=$event['travelSeconds']??null;
-            if(is_int($seconds)&&$seconds>=2&&$seconds<=300)$samples[]=$seconds;
+            if(!is_int($seconds)||$seconds<2||$seconds>300)continue;
+            $samples[]=$seconds;
+            $distance=($event['target']['position']??0)-($event['startPosition']??0);
+            if($distance>=95)++$down;
+            if($distance<=-95)++$up;
             if(count($samples)>=12)break;
         }
-        // Short moves must never shorten the fallback for a full stroke.
+        // Reduce the conservative start value only after repeated full travel in both directions.
         $peak=$samples?max($samples):null;
-        $seconds=min(300,max(120,$minimum,$peak===null?0:$peak+30));
-        return ['samples'=>count($samples),'maxSeconds'=>$peak,'waitSeconds'=>$seconds];
+        $ready=$up>=2&&$down>=2;
+        $seconds=min(300,max($ready?60:120,$minimum,$peak===null?0:$peak+30));
+        return ['calibrated'=>$ready,'samples'=>count($samples),'maxSeconds'=>$peak,'waitSeconds'=>$seconds];
     }
 
     public static function measured(array $p,int $updated):?int
@@ -40,7 +45,7 @@ final class IJSBlindProgress
         $target=$event['target'];
         $pos=self::matches($position,$event['positionSent'],$now,$target['position']);
         $angle=$target['tilt']??null;
-        $slat=$angle!==null&&self::matches($tilt,$event['positionSent'],$now,$angle);
+        $slat=$angle!==null&&self::matches($tilt,$event['sentAt']??$event['positionSent'],$now,$angle);
         if($pos){
             $event['observed']['position']=['value'=>$position['value'],'updated'=>$position['updated']];
             $event['travelSeconds']??=self::measured($event,$position['updated']);

@@ -782,7 +782,7 @@ class IPSJalousieSteuerung extends IPSModule
                 }
             }
             if($dirty)$this->saveHistory($events);
-            $this->SetBuffer('LateWatch',IAHLightingCatalog::json($watch));
+            if($this->GetBuffer('LateWatch')!==IAHLightingCatalog::json($watch))$this->SetBuffer('LateWatch',IAHLightingCatalog::json($watch));
             return IJSBlindProgress::summary($events,$queue,$approved);
         }finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
     }
@@ -809,7 +809,7 @@ class IPSJalousieSteuerung extends IPSModule
                     catch(Throwable $e){$expected=null;}
                 }elseif($m)$expected=IAHJalousieCore::target($m,$scope,$p['scene']);
                 if(!$m||$p['seal']!==($approved[$ref]??null)||$expected===null||$expected!==$target)$reason='mapping_changed';
-                elseif($stage==='send'&&$now-$p['queued']>300)$reason='queue_expired';
+                elseif(($stage==='send'||$stage==='tilt')&&$now-$p['queued']>300)$reason='queue_expired';
                 elseif($bad=$this->blockers($m,$live,$duplicates,$approved,$ctx,!empty($target['stop'])))$reason=implode(', ',$bad);
                 elseif($stage==='wait_position'||$stage==='wait_tilt'){
                     $isTilt=$stage==='wait_tilt';$state=IAHJalousieRuntime::read($m[$isTilt?'tiltFeedback':'positionFeedback']);
@@ -1160,7 +1160,7 @@ class IPSJalousieSteuerung extends IPSModule
                 ['type'=>'CheckBox','name'=>'OfficeOnly','caption'=>'Test auf Büro beschränken (alle anderen Kanäle sperren, Schutzprüfungen bleiben aktiv)'],
                 ['type'=>'CheckBox','name'=>'OwnershipConfirmed','caption'=>'Alte Skripte und überlappende Symcon-Automatik bewusst abgelöst; KNX-Sicherheit bleibt aktiv'],
                 ['type'=>'CheckBox','name'=>'ControlEnabled','caption'=>'Manuelle Steuerung freigeben'],
-                ['type'=>'NumberSpinner','name'=>'TravelTimeout','caption'=>'Wartezeit in Sekunden (Lamelle und Mindestwert für Position, automatisch mindestens 120 s für Position)','minimum'=>15,'maximum'=>300]]],
+                ['type'=>'NumberSpinner','name'=>'TravelTimeout','caption'=>'Wartezeit in Sekunden (Lamelle und Mindestwert für Position, anfangs mindestens 120 s)','minimum'=>15,'maximum'=>300]]],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Analyseintervall (Sekunden)','minimum'=>5,'maximum'=>60]];
         $migration=json_decode($this->PreviewCatalogMigration(),true)?:[];
         $migrationRows=[];foreach($migration['items']??[] as $proposal)$migrationRows[]=['title'=>$proposal['title'],'expected'=>$proposal['expected'],'actual'=>$proposal['actual'],'old'=>implode(' / ',$proposal['old']),'new'=>$proposal['new']?implode(' / ',$proposal['new']):'Manuell','note'=>$proposal['note']];
