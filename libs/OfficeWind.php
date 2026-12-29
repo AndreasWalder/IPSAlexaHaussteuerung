@@ -50,20 +50,34 @@ final class IAHOfficeWind
         return implode(', ',array_map(static fn($r)=>$labels[$r]??$r,$state['reason']??['Messung fehlt']));
     }
 
-    /** Preserve only an uninterrupted calm period with the exact same station samples. */
+    /** Continue the same live monitor across ApplyChanges. A refresh is not a new alarm. */
     public static function resume(array $last,int $boot,string $config,array $wind,array $gust,int $now):array
     {
-        $gap=$now-($last['at']??0);
-        if($boot<=0||($last['boot']??0)!==$boot||($last['config']??null)!==$config||$gap<0||$gap>25
-            ||($last['output']??'')!=='Vorschau'||($last['reason']??null)!==['calm_wait']
-            ||($last['since']??0)<=0||$last['since']>$last['at']||empty($last['alarm']))return [];
+        $at=$last['at']??null;
+        if(!is_int($at)||$boot<=0||$at<$boot||($last['boot']??0)!==$boot||($last['config']??null)!==$config
+            ||$at>$now||$now-$at>25||($last['output']??'')!=='Vorschau')return [];
+
+        $clear=($last['alarm']??null)===false&&($last['reason']??null)===[]
+            &&($last['cause']??null)==='clear'&&($last['since']??null)===0;
+        $waiting=($last['alarm']??null)===true&&($last['reason']??null)===['calm_wait']
+            &&is_int($last['since']??null)&&$last['since']>=$boot&&$last['since']<=$at;
+        if(!$clear&&!$waiting)return [];
+
+        $age=min(180,(int)($last['maxAge']??0));
         foreach(['wind'=>$wind,'gust'=>$gust] as $key=>$sample){
-            if(empty($sample['available'])||empty($last[$key]['available'])||empty($sample['updated'])
-                ||$sample['updated']>$last['at']||$now-$sample['updated']>min(180,$last['maxAge']??0)
-                ||$sample['updated']!==($last[$key]['updated']??null)
-                ||!is_numeric($sample['value']??null)||(float)$sample['value']!==(float)($last[$key]['value']??-1)
-                ||$sample['value']<0||$sample['value']>=($last[$key.'Max']??0))return [];
+            $old=$last[$key]??[];
+            $limit=$last[$key.'Max']??0;
+            if(!is_numeric($limit)||!is_finite((float)$limit)||$limit<=0||$age<5)return [];
+            foreach([[$old,$at],[$sample,$now]] as [$reading,$when]){
+                $v=$reading['value']??null;
+                $updated=$reading['updated']??null;
+                if(empty($reading['available'])||!is_int($updated)||$updated<=0||$updated>$when||$when-$updated>$age
+                    ||(!is_float($v)&&!is_int($v))||!is_finite($v)||$v<0||$v>=$limit)return [];
+            }
+            if($sample['updated']<$old['updated']||($sample['updated']===$old['updated']
+                &&(float)$sample['value']!==(float)$old['value']))return [];
         }
+        // WindWatch immediately re-evaluates both current readings before publishing the report.
         return $last;
     }
 
