@@ -6,6 +6,8 @@ require_once __DIR__.'/../libs/HouseMode.php';
 
 require_once __DIR__.'/../libs/BlindPreparation.php';
 
+require_once __DIR__.'/../libs/OfficeWind.php';
+
 class IPSJalousieSteuerung extends IPSModule
 {
     private const PREFIX='IJS';
@@ -15,7 +17,7 @@ class IPSJalousieSteuerung extends IPSModule
     public function Create()
     {
         parent::Create();
-        foreach(['OfficeOnly','Active','ControlEnabled','OwnershipConfirmed','SolarAnalysis'] as $name)$this->RegisterPropertyBoolean($name,false);
+        foreach(['WindOutput','OfficeOnly','Active','ControlEnabled','OwnershipConfirmed','SolarAnalysis'] as $name)$this->RegisterPropertyBoolean($name,false);
         foreach(['CatalogScriptID'=>0,'LegacyShadeVariableID'=>0,'DayStatusID'=>0,'NightStatusID'=>0,'WindID'=>0,'GustID'=>0,'SolarID'=>0,'SunAzimuthID'=>0,'SunElevationID'=>0,'Interval'=>10,'WeatherAge'=>180,'SolarAge'=>600,'TravelTimeout'=>90] as $name=>$value)$this->RegisterPropertyInteger($name,$value);
         foreach(['WindMax'=>0.0,'GustMax'=>0.0,'SolarOn'=>0.0,'SolarOff'=>0.0,'TemperatureOn'=>23.0,'SunAngle'=>70.0,'MinElevation'=>5.0] as $name=>$value)$this->RegisterPropertyFloat($name,$value);
         $this->RegisterPropertyString('Mappings','[]');
@@ -26,10 +28,14 @@ class IPSJalousieSteuerung extends IPSModule
         $this->RegisterVariableString('HouseMode','Hausmodus (nur Rückmeldung)','',2);
         $this->RegisterVariableString('LastCommand','Letzter Auftrag','',3);
         $this->ensureSceneProfile();
+        $this->SetBuffer('WindState','{}');
+        $this->SetTimerInterval('WindWatch',$this->ReadPropertyBoolean('Active')?10*1000:0);
         foreach(self::ACTIONS as $ident=>$group){
             $this->RegisterVariableInteger($ident,IAHJalousieCore::GROUPS[$group],'IJS.Scene',10+array_search($ident,array_keys(self::ACTIONS),true));
             $this->EnableAction($ident);
         }
+        $this->RegisterVariableString('WindStatus','Windalarm Büro', '', 9);
+        $this->RegisterTimer('WindWatch',0,'IJS_WindWatch($_IPS["TARGET"]);');
         $this->RegisterTimer('Observe',0,'IJS_Tick($_IPS["TARGET"]);');
         $this->RegisterTimer('Dispatch',0,'IJS_Dispatch($_IPS["TARGET"]);');
     }
@@ -59,6 +65,38 @@ class IPSJalousieSteuerung extends IPSModule
             $this->SetValue('Report','{}');
             $this->SetValue('HouseMode','Unbekannt');
         }
+    }
+
+    public function WindWatch():void
+    {
+        if(!$this->ReadPropertyBoolean('Active')||!IPS_SemaphoreEnter('IJSWind'.$this->InstanceID,100))return;
+        try{
+            $last=json_decode($this->GetBuffer('WindState'),true)?:[];
+            $now=time();
+            $state=IAHOfficeWind::evaluate($last,IAHOfficeWind::station(52*1000+763,'windspeedmph'),
+                IAHOfficeWind::station(31*1000+520,'windgustmph'),$this->ReadPropertyFloat('WindMax'),
+                $this->ReadPropertyFloat('GustMax'),$this->ReadPropertyInteger('WeatherAge'),$now);
+            $state['sentAt']=$last['sentAt']??0;
+            $state['sentValue']=$last['sentValue']??null;
+            $state['target']=$last['target']??0;
+            $state['output']='Vorschau';
+            $enabled=$this->ReadPropertyBoolean('WindOutput')&&$this->ReadPropertyBoolean('OfficeOnly')
+                &&$this->ReadPropertyBoolean('ControlEnabled')&&$this->ReadPropertyBoolean('OwnershipConfirmed');
+            if($enabled){
+                $state['output']='KNX zyklisch';
+                if($state['sentValue']!==$state['alarm']||$now-$state['sentAt']>=60||$now<$state['sentAt']){
+                    $target=IAHOfficeWind::output();
+                    $state['target']=$target;
+                    if(!$target)$state['output']='Ziel fehlt oder uneindeutig';
+                    elseif(!RequestAction($target,$state['alarm']))$state['output']='Senden fehlgeschlagen';
+                    else{$state['sentAt']=$now;$state['sentValue']=$state['alarm'];}
+                }
+            }elseif($this->ReadPropertyBoolean('WindOutput'))$state['output']='Freigabe fehlt';
+            $this->SetBuffer('WindState',IAHLightingCatalog::json($state));
+            $this->SetValue('WindStatus',$state['output'].' · '.($state['alarm']?'Alarm: '.implode(', ',$state['reason']):'Wind ruhig'));
+        }catch(Throwable $e){
+            $this->SetBuffer('WindState','{}');$this->SetValue('WindStatus','Fehler: '.$e->getMessage());
+        }finally{IPS_SemaphoreLeave('IJSWind'.$this->InstanceID);}
     }
 
     private function mappings(): array
@@ -258,6 +296,11 @@ class IPSJalousieSteuerung extends IPSModule
     {
         $metadata=[IAHJalousieRuntime::class,'metadata'];$ref=$m['ref'];
         $issues=IAHJalousieCore::mappingIssues($m,$metadata);
+        if(IAHJalousieCore::officeChannel($m,$metadata)){
+            $wind=json_decode($this->GetBuffer('WindState'),true)?:[];
+            if(($wind['alarm']??true)||time()-($wind['at']??0)>25||($wind['at']??0)>time())$issues[]='office_wind_hold';
+            if($this->ReadPropertyBoolean('WindOutput')&&(($wind['sentValue']??null)!==false||time()-($wind['sentAt']??0)>75||($wind['output']??'')!=='KNX zyklisch'))$issues[]='wind_output_unconfirmed';
+        }
         if($this->ReadPropertyBoolean('OfficeOnly')&&!IAHJalousieCore::officeChannel($m,$metadata))$issues[]='office_test_only';
         if(isset($live[$ref])){
             $current=array_replace($m,array_intersect_key($live[$ref],array_flip(['catalogPosition','catalogTilt','catalogStatus'])));
@@ -422,6 +465,7 @@ class IPSJalousieSteuerung extends IPSModule
                 $ref=$m['ref'];$issues=$this->blockers($m,$live,$duplicates,$approved,$c,false);
                 foreach($report['items'] as &$item)if($item['ref']===$ref){
                     $item['activationBlockers']=$issues;
+                    $item['autoBindings']=IAHOfficeWind::bindings($item['commandGA']??'',$meta,$read);
                     if(($m['room']??'')==='buero'){
                         $item['officeTest']=['channelMatched'=>IAHJalousieCore::officeChannel($m,$meta),
                             'officeOnly'=>$this->ReadPropertyBoolean('OfficeOnly'),'ready'=>!$issues&&$this->ReadPropertyBoolean('OfficeOnly'),
@@ -442,6 +486,7 @@ class IPSJalousieSteuerung extends IPSModule
                 foreach(array_intersect($issues,['catalog_mapping_changed','shared_actuator_binding','mapping_not_confirmed_or_changed','other_controller_active']) as $issue)
                     $report['findings'][]=['kind'=>'review','code'=>'jalousie_'.$issue,'ref'=>$ref,'room'=>$m['room'],'title'=>$m['title'],'note'=>$issue];
             }
+            $report['officeWind']=json_decode($this->GetBuffer('WindState'),true)?:[];
             $report['counts']['review']=count($report['findings']);
             $report+=['schema'=>1,'mode'=>$c['control']?'manual':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,
                 'deviceActions'=>(int)$this->GetBuffer('DeviceActions'),'houseMode'=>$c['mode'],'houseModeInputs'=>['source'=>$c['modeSource'],'reason'=>$c['modeReason'],'instance'=>$c['modeInstance'],'known'=>$c['mode']!=='unknown','dayId'=>$c['dayId'],'nightId'=>$c['nightId'],'day'=>$c['day'],'night'=>$c['night']],
@@ -490,6 +535,13 @@ class IPSJalousieSteuerung extends IPSModule
                 ['type'=>'Label','caption'=>'Letzte Diagnose: '.($report['houseMode']??'unknown').' – '.($report['houseModeInputs']['reason']??'Noch nicht beobachtet')],
                 ['type'=>'SelectVariable','name'=>'DayStatusID','caption'=>'Nur ohne IPSHouseMode: Tag=1 / Nacht=0'],
                 ['type'=>'SelectVariable','name'=>'NightStatusID','caption'=>'Nur ohne IPSHouseMode: Nacht=1 / Tag=0']]],
+            ['type'=>'ExpansionPanel','caption'=>'Büro – Windalarm (eigene Froggit-Station, automatisch)','items'=>[
+                ['type'=>'Label','caption'=>'Wind und Böen in km/h. Bei Grenzwert, fehlenden oder alten Daten Alarm. Rücknahme nach 10 ruhigen Minuten.'],
+                ['type'=>'Label','caption'=>'Nur nach ETS-Inbetriebnahme 2/0/9, DPT 1.005, EG Büro Windalarm. Zyklus 60 s, Überwachung im Aktor 180 s.'],
+                ['type'=>'Label','caption'=>'Start kann Schutzfahrt auslösen. Bei Abschaltung fällt das zyklische Signal aus. Bestehende Sperrobjekte bleiben unverändert.'],
+                ['type'=>'Label','caption'=>(string)$this->GetValue('WindStatus')],
+                ['type'=>'CheckBox','name'=>'WindOutput','caption'=>'ETS-Ziel ausschließlich Büro, sichere Alarmfahrt und Überwachung geprüft – Windalarm senden (nur bei Büro-Test, Übergabe und manueller Freigabe)']
+            ]],
             ['type'=>'ExpansionPanel','caption'=>'Wind / Sonnenschutz – Grenzwerte selbst festlegen','items'=>array_merge(
                 array_map(static fn($n,$c)=>['type'=>'SelectVariable','name'=>$n,'caption'=>$c],['WindID','GustID','SolarID','SunAzimuthID','SunElevationID'],['Wind (km/h)','Böen (km/h)','Sonneneinstrahlung','Sonnenazimut (°)','Sonnenhöhe (°)']),
                 array_map(static fn($n,$c)=>['type'=>'NumberSpinner','name'=>$n,'caption'=>$c,'digits'=>1],['WindMax','GustMax','SolarOn','SolarOff','TemperatureOn','SunAngle','MinElevation'],['Windgrenze','Böengrenze','Sonne EIN (Einheit der Quelle)','Sonne AUS','Raumtemperatur EIN °C','Fassadenwinkel ±°','Min. Sonnenhöhe °']),
