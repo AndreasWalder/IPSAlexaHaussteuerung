@@ -284,6 +284,15 @@ $result=$test->KitchenTransfer('apply');
 runtimeCheck($inputAction===9001&&!$eventStates[42536]&&$calls===$prev,'kitchen transfer '.$result.' '.$test->KitchenTransfer('check'));
 $test->KitchenTransfer('restore');
 runtimeCheck($inputAction===17062&&$eventStates===[42536=>true,50547=>false]&&$linkTarget===46924&&$calls===$prev,'kitchen restore');
+foreach([32=>49913,33=>29203,34=>16460,35=>10817,36=>16181,37=>27733,38=>22186,39=>25845] as $n=>$id){
+    $v=['module'=>IAHJalousieCore::DPT20,'parent'=>$id,'ga'=>"2/4/$n",'type'=>1,'receive'=>true,'write'=>true,'emulated'=>true];
+    runtimeCheck(IAHJalousieCore::slatEncoding($v)==='byte','byte receiver '.$n);
+    $v['parent']++;
+    runtimeCheck(IAHJalousieCore::slatEncoding($v)==='','wrong byte receiver');
+}
+foreach([0=>0,64=>25,100=>39,128=>50,255=>100,256=>null,-1=>null] as $raw=>$expected)
+    runtimeCheck(IAHJalousieCore::slatValue(['available'=>true,'value'=>$raw],'byte')['value']===$expected,'scale byte '.$raw);
+runtimeCheck(IAHJalousieCore::slatValue(['available'=>true,'value'=>100],'percent')['value']===100,'no second scaling');
 $noticeSample=static function($t,$g,$last=[]){
     $w=['available'=>true,'value'=>0,'updated'=>$t];
     return IAHOfficeWind::notice($last,['at'=>$t,'wind'=>$w,'gust'=>['value'=>$g]+$w,'maxAge'=>180],20,25);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 final class IAHJalousieCore
 {
     public const MODULE = '{441A16EE-8215-43C5-B11A-6BAE0FCB1635}';
+    public const DPT20 = '{C9304609-D1CD-4F07-BE7C-E5546A91A5DF}';
     public const DPT5 = '{EBD0EE8D-DFA5-449F-BBE4-49CFC5F0EEB4}';
     public const DPT1 = '{F3058AB2-AFDC-4479-A053-5F4599DF6F5B}';
     public const GROUPS = ['OG'=>'Obergeschoss','EG'=>'Erdgeschoss','KG'=>'Keller','ALL'=>'Ganzes Haus','LEGACY_SHADE'=>'Bisherige Beschattung'];
@@ -230,6 +231,31 @@ final class IAHJalousieCore
         return true;
     }
 
+    // Only the eight owner-confirmed generic byte receivers, never arbitrary KNX enumerations.
+    public static function slatEncoding(array $v):string
+    {
+        if(empty($v['receive'])||($v['type']??-1)!==1||!preg_match('~^2/4/(3[2-9]|4[0-46-9]|5[0-3])$~D',$v['ga']??''))return '';
+        if($v['module']===self::DPT5&&$v['dimension']===1)return 'percent';
+        $byte=[32=>49*1000+913,33=>29*1000+203,34=>16*1000+460,35=>10*1000+817,
+            36=>16*1000+181,37=>27*1000+733,38=>22*1000+186,39=>25*1000+845];
+        $id=$byte[(int)substr($v['ga'],4)]??0;
+        return $id&&$v['parent']===$id&&$v['module']===self::DPT20?'byte':'';
+    }
+
+    public static function slatValue(array $sample,string $encoding):array
+    {
+        $raw=$sample['value']??null;
+        $sample['encoding']=$encoding;
+        if($encoding==='byte'){
+            $sample['raw']=$raw;
+            $sample['value']=is_int($raw)&&$raw>=0&&$raw<=255?(int)round($raw*100/255):null;
+        }
+        if(empty($sample['available'])||self::percent($sample['value']??null)===null){
+            $sample['available']=false;$sample['value']=null;
+        }
+        return $sample;
+    }
+
     public static function slatPlan(string $command,string $tilt,array $sources):array
     {
         // MDT individual feedback 2/4/32..53. Group 45 and rollers are excluded.
@@ -268,7 +294,8 @@ final class IAHJalousieCore
         $tf=self::id($m['tiltFeedback']??0);
         if($tf){
             $t=$metadata($tf);$cmd=$metadata($tilt);
-            if(!self::direct($t,self::DPT5,false)||($t['type']??-1)!==1||($t['dimension']??0)!==1||$tf===$tilt||($t['ga']??'')===($cmd['ga']??''))$out[]='tilt_feedback_unverified';
+            $byte=self::slatEncoding($t)==='byte'&&($t['ga']??'')===(self::slatPlan($w['ga']??'',$cmd['ga']??'',[])['plannedFeedback']??null);
+            if((!$byte&&(!self::direct($t,self::DPT5,false)||($t['type']??-1)!==1||($t['dimension']??0)!==1))||$tf===$tilt||($t['ga']??'')===($cmd['ga']??''))$out[]='tilt_feedback_unverified';
         }
         return $out;
     }
@@ -312,6 +339,14 @@ final class IAHJalousieCore
                 $id=self::id($m[$role]??0);if($id){$ids[$role]=$id;$variables[$id]=$id;}
             }
             $states=[];foreach($ids as $role=>$id)$states[$role]=$read($id);
+            if(isset($ids['tiltFeedback'])){
+                $source=$metadata($ids['tiltFeedback']);
+                $encoding=self::slatEncoding($source);
+                if($encoding!==''){
+                    $states['tiltFeedback']=self::slatValue($states['tiltFeedback'],$encoding);
+                    $states['tiltFeedback']['emulationEnabled']=!empty($source['emulated']);
+                }
+            }
             $issues=self::mappingIssues($m,$metadata);
             $pos=self::percent($states['positionFeedback']['value']??null);
             $other=self::percent($states['catalogPosition']['value']??null);
