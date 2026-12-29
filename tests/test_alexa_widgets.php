@@ -206,6 +206,11 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
     widgetCheck(count(array_filter($commands,static fn($c)=>($c['arguments']??null)===['iahWidgetV1',$kind,'pair']&&($c['flags']['interactionMode']??null)==='STANDARD'))===1,'refresh starts real standard interaction');
     if($kind==='blinds'){
         $serialized=json_encode($doc);
+        $home=$doc['mainTemplate']['items'][0]['item']['items'][1]['items'];
+        widgetCheck(array_column(array_slice($home,0,4),'accessibilityLabel')===['Erdgeschoss','Obergeschoss','Ganzes Haus','Szene'],'home menu order');
+        foreach(['EG','OG','ALL','SCENES'] as $i=>$target){
+            widgetCheck($home[$i]['onPress']['commands'][1]['value']===$target&&!str_contains(json_encode($home[$i]),'SendEvent'),'navigation only');
+        }
         $roomButtons=0;$backButtons=0;
         $checkNavigation=function($node)use(&$checkNavigation,&$roomButtons,&$backButtons){
             if(!is_array($node))return;
@@ -227,7 +232,7 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
         };
         $checkNavigation($doc);
         widgetCheck($roomButtons===6&&$backButtons===1,'all room labels, arrows and back covered');
-        widgetCheck($manifest['manifest']['version']==='1.7.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
+        widgetCheck($manifest['manifest']['version']==='1.8.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
         widgetCheck(str_contains($serialized,'PageKey')&&str_contains($serialized,'Offset')&&str_contains($serialized,'SetValue'),'local navigation and pagination');
         widgetCheck(count(array_filter($commands,static fn($c)=>str_contains((string)($c['arguments'][3]??''),'state.details[PageKey]')))===18,'three dynamic detail rows with six actions');
     }
@@ -574,13 +579,29 @@ $windTest['officeWind']=['at'=>time(),'remainingSeconds'=>450];
 $GLOBALS['widgetValues'][801]=json_encode($windTest);
 widgetCheck(str_contains($probePanel($probeEcho)['can_blinds'],'Windsperre'),'wind hold visible');
 $GLOBALS['widgetValues'][801]=$savedReport;
-foreach(['blocked','ready','warning','stop','invalid','door','ambiguous','named'] as $case){
+foreach(['blocked','ready','warning','stop','invalid','door','ambiguous','named','central','expired'] as $case){
     passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/test_blind_renderer.php').' '.$case,$exitCode);
     widgetCheck($exitCode===0,'blind renderer '.$case);
 }
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','refresh'],'detail-pair'));
 $fake->SetWidgetDevice($id['key'],'Show 15',true);
 $clearRate=static function()use($fake,$id){$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;$fake->attr['WidgetDevices']=json_encode($devices);};
+$namedConfig=$detailCfg;
+$namedConfig['NamedScenes']=json_encode([
+    ['name'=>'Abend','member'=>IJSNamedScenes::option($detailMappings[0])],
+    ['name'=>'Abend','member'=>IJSNamedScenes::option($detailMappings[2])]
+]);
+$GLOBALS['widgetBlindConfig']=$namedConfig;
+$sceneSnapshot=(new ReflectionMethod($fake,'widgetSnapshot'))->invoke($fake,'blinds',$ctx,[]);
+$sceneRow=$sceneSnapshot['details']['SCENES']['rows'][0];
+widgetCheck($sceneRow['title']==='Abend'&&$sceneRow['action1']&&$sceneRow['floor']==='ALL','EG and OG in scene');
+widgetCheck($sceneSnapshot['details']['ALL']['rows'][0]['floor']==='ALL','whole house menu');
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','ALL',1,$sceneRow['hash1']],'central-do'));
+widgetCheck(count($GLOBALS['nativeWidgetCalls'])===1&&str_starts_with($GLOBALS['nativeWidgetCalls'][0][1],'NAMED:')&&$GLOBALS['nativeWidgetCalls'][0][2]==='close','named group dispatched once');
+$GLOBALS['nativeWidgetCalls']=[];$GLOBALS['widgetBlindConfig']=$detailCfg;$clearRate();
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','ALL',1,$sceneRow['hash1']],'central-expired'));
+widgetCheck($GLOBALS['nativeWidgetCalls']===[],'removed scene cannot run');
+$clearRate();
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','OG',1,$token],'wrong-detail-floor'));
 widgetCheck($GLOBALS['nativeWidgetCalls']===[],'wrong floor rejected');
 $clearRate();

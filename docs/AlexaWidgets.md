@@ -95,3 +95,13 @@ Build 58 führt den parallel veröffentlichten Build 57 (Lichteditor) mit der Ja
 Im bestehenden Widget IAHJalousien das Dokument documents/document.json ersetzen und die Widget-Version auf 1.7.0 setzen. Das Widget auf die verwendeten Echos übertragen. Der Symcon-Data-Store und die Freigaben bleiben unverändert.
 
 Beim Öffnen eines Raums wird dessen Ziel vor dem Wechsel auf die erste Geräteseite gelesen. Zurück führt zur bisherigen Raumseite. Zum Prüfen EG öffnen, zu Küche blättern und den Namen oder Pfeil antippen. Auf den Geräteseiten müssen Küche Fenster, Küche West links und Küche West rechts erscheinen. Für diese Prüfung ist kein Fahrbefehl nötig.
+
+## Jalousien 1.8.0 · Build 88
+
+Die Startseite öffnet Erdgeschoss, Obergeschoss, Ganzes Haus und Szene. Tag und Nacht bleiben darunter verfügbar. Nur die Tasten in der jeweiligen Ansicht erteilen Fahrbefehle.
+
+Unter Jalousie- und Beschattungssteuerung → Zentrale Jalousien-Szenen pro gewünschter Jalousie eine Zeile hinzufügen. Den gleichen Szenennamen exakt wiederholen und jeweils die Jalousie auswählen. Auch gemischte Etagen sind möglich. Eine Szene ist eine Gruppe mit gemeinsamem Befehl. Mit Beschatten, Mitte oder Lüften gelten die hinterlegten Werte der einzelnen Jalousien. Die Wintergarten-Tür gehört ausschließlich nach expliziter Auswahl zu einer eigenen Szene. Die Standardgruppen lassen sie immer aus. Schutzprüfungen bleiben aktiv. Eine ungültige oder doppelte Zeile sperrt die zentralen Szenen bis zur Korrektur. Vor der ersten Fahrt die Mitglieder prüfen.
+
+Nach Übernehmen jede gewünschte Variable „Szene · Name“ aus der Jalousiesteuerung im WebFront verlinken. Eine Änderung der Mitglieder erhält den Link. Nach Umbenennen die neue Variable verlinken. Die Alexa-Jalousievisualisierung ergänzt diese Gruppen bei den Szenen mit Auf und Zu. Bestehende Katalog-Szenen bleiben erhalten, daher eindeutige Namen verwenden.
+
+Das vorhandene IAHJalousien-Widget auf Version 1.8.0 bringen und das APL-Dokument ersetzen. Die Widget-Detailsteuerung und den Jalousiecontroller in der Alexa-Instanz verwenden. Daten synchronisieren und das Widget an die Echos senden. Kein neues Patami-Protokoll. Die vorherige Widgetversion benötigt weiterhin die Aktualisierung des APL-Dokuments.

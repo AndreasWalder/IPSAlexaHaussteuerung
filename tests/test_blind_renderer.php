@@ -9,6 +9,11 @@ function IJS_VisualRoutes($id,$catalog){
     return json_encode([20090=>['control'=>43,'feedback'=>23,'office'=>false],21=>['control'=>42,'feedback'=>22,'office'=>false,
         'windHold'=>in_array($GLOBALS['scenario'],['blocked','stop'],true)?'Die Windwartezeit läuft noch.':'']]);
 }
+function IJS_NamedSceneRoutes($id,$catalog){return json_encode([['title'=>'Abend','group'=>'NAMED:'.str_repeat('a',64)]]);}
+function IJS_ExecuteScene($id,$group,$scene){
+    $GLOBALS['calls'][]=[$id,$group,$scene];
+    return '2 Aufträge vorgemerkt (noch nicht bestätigt).';
+}
 function IPS_VariableExists($id){return true;}
 function IPS_GetParent($id){return 40;}
 function IPS_LogMessage($tag,$message){}
@@ -49,12 +54,24 @@ if(in_array($scenario,['door','ambiguous','named'],true)){
     }
     $_IPS['payload']=json_encode($request);
 }
+if(in_array($scenario,['central','expired'],true)){
+    $request=json_decode($_IPS['payload'],true);
+    $namedId='szene.ijs_'.hash('sha256','40|NAMED:'.str_repeat('a',64));
+    $request['args2']=$namedId.($scenario==='expired'?'x':'');
+    $_IPS['payload']=json_encode($request);
+}
 ob_start();
 try{require __DIR__.'/../IPSAlexaHaussteuerung/resources/renderers/RenderJalousie.php';}
 finally{unlink($fixture);}
 $result=json_decode(ob_get_clean(),true,512,JSON_THROW_ON_ERROR);
 if(in_array($scenario,['door','ambiguous','named'],true)){
     if($calls!==($scenario==='ambiguous'?[]:[[43,100]]))throw new RuntimeException('winter door selection '.$scenario);
+    return;
+}
+if(isset($namedId)){
+    $listed=$result['apl']['ds']['imageListData']['scenes'];
+    if($listed[0]['title']!=='Abend'||$listed[0]['id']!==$namedId||$calls!==($scenario==='expired'?[]:[[40,'NAMED:'.str_repeat('a',64),'close']]))
+        throw new RuntimeException('Alexa named scenes');
     return;
 }
 $expected=match($scenario){'blocked'=>'Windwartezeit','ready'=>'schließt','warning'=>'nicht bestätigt','stop'=>'stop'};
