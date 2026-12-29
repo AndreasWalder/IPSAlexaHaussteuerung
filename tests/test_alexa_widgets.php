@@ -478,12 +478,12 @@ $fake=new FakeWidgets($catalog,$modeRules);
 $fake->props+=$modeConfig+['WidgetModeStatusId'=>333,'WidgetModeDayValue'=>'true','WidgetModeNightValue'=>'false'];
 $GLOBALS['widgetValues']=[333=>true];
 $snapshot=new ReflectionMethod($fake,'widgetSnapshot');
+$ctx=['catalog'=>$catalog,'rules'=>$modeRules];
 foreach([0=>0,37=>37,-1=>0,3601=>3600] as $input=>$seconds){
     $fake->props['WidgetBlindHomeSeconds']=$input;
     widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['homeSeconds']===$seconds,'central idle setting bounded');
 }
 unset($fake->props['WidgetBlindHomeSeconds']);
-$ctx=['catalog'=>$catalog,'rules'=>$modeRules];
 widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='day','snapshot reads actual live day value');
 $GLOBALS['widgetValues'][333]=false;
 widgetCheck($snapshot->invoke($fake,'blinds',$ctx,[])['mode']['status']==='night','snapshot observes changed actual mode');
