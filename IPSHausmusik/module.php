@@ -309,6 +309,7 @@ class IPSHausmusik extends IPSModule
             unset($e);
         };
         $fill($form['elements']);$fill($form['actions']);
+        array_unshift($form['elements'], require dirname(__DIR__).'/libs/ModuleVersion.php');
         return json_encode($form,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
     }
 

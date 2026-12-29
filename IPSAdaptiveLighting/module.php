@@ -86,6 +86,7 @@ class IPSAdaptiveLighting extends IPSModule
         foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','scenePhase'=>'Szenenphase','day'=>'Tag','night'=>'Nacht','rotation'=>'Szenenwechsel','proposal'=>'Vorschlag','reason'=>'Begruendung','huePower'=>'Hue / Versorgung','smartStatus'=>'Hue/WLED Lichtstatus','protect'=>'Ausschaltung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene','temperature'=>'Mired','effect'=>'Preset / Effekt'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
         return IAHLightingCatalog::json(['elements'=>[
+            (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Ausschliesslich Analyse. Regeln werden nur im RoomsCatalog-Konfigurator (EDIT) gepflegt.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],

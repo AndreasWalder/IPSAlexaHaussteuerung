@@ -83,9 +83,17 @@ trait IAHBlindViews
         [$id,$catalog]=$this->catalog();
         if($id!==$catalogId)return '[]';
         $live=IAHJalousieCore::catalogRows($catalog);
+        $wind=json_decode($this->GetBuffer('WindState'),true)?:[];
+        $now=time();
+        $stale=$now-($wind['at']??0)>25||($wind['at']??0)>$now;
+        $house=$this->houseModeState()==='manual';
         foreach($all as $ref=>$b){
             if(($live[$ref]['legacyAction']??0)!==$b['input'])continue;
             $routes[$b['input']]=['control'=>$b['control'],'feedback'=>$b['feedback'],'office'=>$b['office']];
+            if(($house||$b['office'])&&($stale||($wind['alarm']??true))){
+                $routes[$b['input']]['windHold']=$stale?'Winddaten fehlen oder sind veraltet.':
+                    (in_array('calm_wait',$wind['reason']??[],true)?'Die Windwartezeit läuft noch.':'Der Windschutz ist aktiv.');
+            }
         }
         return IAHLightingCatalog::json($routes);
     }

@@ -518,6 +518,29 @@ $GLOBALS['widgetValues'][801]=json_encode($detailReport+['schema'=>1,'at'=>time(
 $getTree=(new ReflectionMethod($fake,'widgetBlindDetails'))->invoke($fake,$ctx,static fn(int $id)=>GetValue($id));
 $token=$getTree['pages'][$roomPage]['rows'][0]['hash1'];
 widgetCheck($token!=='','ready detail action available');
+$panelProbe=clone $fake;
+$panelProbe->props['WidgetClientId']='sample';
+$panelProbe->props['WidgetClientSecret']='sample';
+$probeEcho=['approved'=>true,'packages'=>['blinds'],'skill'=>'amzn1.ask.skill.test'];
+$probePanel=static function($echo)use($panelProbe,$ctx){
+    $cache=[];
+    return (new ReflectionMethod($panelProbe,'widgetEchoCapabilities'))->invokeArgs($panelProbe,[$echo,$ctx,&$cache]);
+};
+$columns=$probePanel($probeEcho);
+widgetCheck(str_contains($columns['can_blinds'],'Einzel Auf/Zu')&&$columns['can_lights']==='nicht angemeldet','per-Echo actions '.json_encode($columns));
+widgetCheck($probePanel(['approved'=>false]+$probeEcho)['can_blinds']==='gesperrt','approval independent of delivery');
+$savedReport=$GLOBALS['widgetValues'][801];
+$windTest=json_decode($savedReport,true);
+foreach($windTest['items'] as &$windItem)$windItem['activationBlockers']=['house_wind_hold'];
+unset($windItem);
+$windTest['officeWind']=['at'=>time(),'remainingSeconds'=>450];
+$GLOBALS['widgetValues'][801]=json_encode($windTest);
+widgetCheck(str_contains($probePanel($probeEcho)['can_blinds'],'Windsperre'),'wind hold visible');
+$GLOBALS['widgetValues'][801]=$savedReport;
+foreach(['blocked','ready','warning','stop','invalid'] as $case){
+    passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/test_blind_renderer.php').' '.$case,$exitCode);
+    widgetCheck($exitCode===0,'blind renderer '.$case);
+}
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','refresh'],'detail-pair'));
 $fake->SetWidgetDevice($id['key'],'Show 15',true);
 $clearRate=static function()use($fake,$id){$devices=json_decode($fake->attr['WidgetDevices'],true);$devices[$id['key']]['lastAction']=0;$fake->attr['WidgetDevices']=json_encode($devices);};

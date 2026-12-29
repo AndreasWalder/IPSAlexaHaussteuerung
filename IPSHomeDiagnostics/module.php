@@ -694,6 +694,7 @@ class IPSHomeDiagnostics extends IPSModule
             'callback_without_journal'=>'Nachrichten empfangen, Journal hinkt nach','recent_observation'=>'Aktuelle Beobachtungen',
             'no_recent_observation'=>'Keine aktuelle Beobachtung',default=>'Noch unbekannt'};
         return IAHLightingCatalog::json(['elements'=>[
+            (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Passiv: keine KNX-Lese-/Schreibtelegramme, keine Schaltbefehle. Lokal, maximal 5 Journaldateien.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Diagnose aktivieren'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],

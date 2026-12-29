@@ -87,11 +87,69 @@ trait IAHWidgetTrait
         }catch(Throwable $e){$this->widgetDiagnostic('lwa_test_exception');return 'LWA-Test fehlgeschlagen. Diagnose prüfen.';}
     }
 
+    private static function widgetWindHint(array $report): string
+    {
+        $blocked=0;
+        foreach($report['items']??[] as $item){
+            if(array_intersect((array)($item['activationBlockers']??[]),['house_wind_hold','office_wind_hold']))$blocked++;
+        }
+        if(!$blocked)return '';
+        $wind=$report['officeWind']??[];
+        $seconds=max(0,(int)($wind['remainingSeconds']??0)+(int)($wind['at']??0)-time());
+        return 'Windsperre '.$blocked.'/'.count($report['items']).($seconds>0?' · mind. '.ceil($seconds/60).' min':'');
+    }
+
+    /** The same local permissions and action tokens as the next delivery. No device calls. */
+    private function widgetEchoCapabilities(array $device,array $ctx,array &$cache): array
+    {
+        $result=[];
+        foreach(IAHWidgetManager::PACKAGES as $kind){
+            $field='can_'.$kind;
+            if(!in_array($kind,(array)($device['packages']??[]),true))$state='nicht angemeldet';
+            elseif(!$this->widgetEnabled($kind))$state='deaktiviert';
+            elseif(empty($device['approved']))$state='gesperrt';
+            elseif(($device['skill']??'')!==trim($this->ReadPropertyString('WidgetSkillId')))$state='Skill prüfen';
+            elseif(!$this->ReadPropertyBoolean('WidgetAllowActions'))$state='nur Anzeige';
+            elseif(trim($this->ReadPropertyString('WidgetClientId'))===''||$this->ReadPropertyString('WidgetClientSecret')==='')$state='Zugang fehlt';
+            elseif($kind==='general')$state='angemeldet';
+            elseif(isset($cache[$kind]))$state=$cache[$kind];
+            else try{
+                $snap=$this->widgetSnapshot($kind,$ctx,$device);
+                if($kind==='music')$state=empty($snap['musicEnabled'])?'Audio aus':(empty($snap['hasTrack'])?'kein Titel':'Audio aktiv');
+                else{
+                    $parts=[];
+                    foreach($snap['rows'] as $row){
+                        if($kind==='blinds'&&$row['id']==='KG')continue;
+                        $ok=[];
+                        foreach(IAHWidgetManager::ACTIONS[$kind] as $i=>$action)if(!empty($row['action'.$i]))$ok[]=$action;
+                        $parts[]=$row['id'].' '.(!$ok?'–':(count($ok)===count(IAHWidgetManager::ACTIONS[$kind])?'alle':implode('/',$ok)));
+                    }
+                    if($kind==='blinds'){
+                        $n=$ready=0;
+                        foreach($snap['details']??[] as $page)foreach($page['rows']??[] as $row){
+                            if(!empty($row['next']))continue;
+                            $n++;
+                            if(!empty($row['action0'])||!empty($row['action1']))$ready++;
+                        }
+                        $parts[]=$this->ReadPropertyBoolean('WidgetBlindDetailActions')?'Einzel Auf/Zu '.$ready.'/'.$n:'Einzel aus';
+                    }
+                    if(!empty($snap['status']))array_unshift($parts,$snap['status']);
+                    $state=implode(' · ',$parts);
+                    $cache[$kind]=$state;
+                }
+            }catch(Throwable $e){$state='Prüfung fehlgeschlagen';}
+            $result[$field]=$state;
+        }
+        return $result;
+    }
+
     public function RefreshWidgetPanel(): void
     {
         try{
             $devices=$this->widgetRead('WidgetDevices');$delivery=$this->widgetRead('WidgetDelivery');$rows=[];$opts=[['caption'=>'Echo auswählen','value'=>'']];
-            foreach($devices as $key=>$d){$label=($d['label']??'')?:'Echo '.substr((string)$key,0,8);$approved=!empty($d['approved']);$opts[]=['caption'=>$label.' · '.($approved?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];$rows[]=['label'=>$label,'state'=>$approved?'freigegeben':'gesperrt','seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),'remote'=>(string)($d['homeEcho']??0),'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];}
+            try{$ctx=$this->widgetContext();}catch(Throwable $e){$ctx=[];}
+            $capCache=[];
+            foreach($devices as $key=>$d){$label=($d['label']??'')?:'Echo '.substr((string)$key,0,8);$approved=!empty($d['approved']);$opts[]=['caption'=>$label.' · '.($approved?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];$rows[]=$this->widgetEchoCapabilities($d,$ctx,$capCache)+['label'=>$label,'state'=>$approved?'freigegeben':'gesperrt','seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),'remote'=>(string)($d['homeEcho']??0),'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];}
             $this->UpdateFormField('WidgetDevicesView','values',json_encode($rows,JSON_THROW_ON_ERROR));
             $this->UpdateFormField('WidgetSelectedDevice','options',json_encode($opts,JSON_THROW_ON_ERROR));
             $this->UpdateFormField('WidgetDiagnosticsView','values',json_encode($this->widgetDiagnosticRows(),JSON_THROW_ON_ERROR));
@@ -392,17 +450,21 @@ trait IAHWidgetTrait
         $devices=$this->widgetRead('WidgetDevices');
         $delivery=$this->widgetRead('WidgetDelivery');
         $opts=[['caption'=>'Echo auswählen','value'=>'']];
-        $rows=[];
+        $rows=[];$capCache=[];
         foreach($devices as $key=>$d) {
             $label=($d['label']??'')?:'Echo '.substr((string)$key,0,8);
             $opts[]=['caption'=>$label.' · '.(!empty($d['approved'])?'freigegeben':'wartet auf Freigabe'),'value'=>(string)$key];
-            $rows[]=['label'=>$label,'state'=>!empty($d['approved'])?'freigegeben':'gesperrt',
+            $rows[]=$this->widgetEchoCapabilities($d,$ctx,$capCache)+['label'=>$label,'state'=>!empty($d['approved'])?'freigegeben':'gesperrt',
                 'seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),
                 'remote'=>(string)($d['homeEcho']??0),'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];
         }
         $items[]=['type'=>'Label','caption'=>'Geräte: Widget auf einem Echo installieren bzw. Aktualisieren antippen. Liste neu öffnen, Gerät anhand der letzten Anmeldung auswählen und eindeutig benennen. Erst danach erhält es Daten.'];
         $items[]=['type'=>'List','name'=>'WidgetDevicesView','caption'=>'Bekannte Echos','rowCount'=>5,'add'=>false,'delete'=>false,
             'columns'=>[['name'=>'label','caption'=>'Echo','width'=>'auto'],['name'=>'state','caption'=>'Freigabe','width'=>'120px'],
+                ['name'=>'can_blinds','caption'=>'Jalousien · Freigaben (– gesperrt)','width'=>'570px'],
+                ['name'=>'can_lights','caption'=>'Licht','width'=>'280px'],
+                ['name'=>'can_music','caption'=>'Musik','width'=>'135px'],
+                ['name'=>'can_general','caption'=>'Allgemein','width'=>'135px'],
                 ['name'=>'remote','caption'=>'Echo Remote','width'=>'110px'],['name'=>'browser','caption'=>'OpenURL','width'=>'145px'],['name'=>'layout','caption'=>'Darstellung','width'=>'100px'],['name'=>'seen','caption'=>'Letzter Kontakt','width'=>'140px'],['name'=>'delivery','caption'=>'Data Store','width'=>'180px']],'values'=>$rows];
         $items[]=['type'=>'Select','name'=>'WidgetSelectedDevice','caption'=>'Echo','options'=>$opts,'value'=>''];
         $items[]=['type'=>'ValidationTextBox','name'=>'WidgetDeviceLabel','caption'=>'Gerätename (z. B. Show 15 Wand)','value'=>''];
@@ -613,6 +675,10 @@ trait IAHWidgetTrait
             $central=IAHHouseMode::current();
             if($this->ReadPropertyInteger('WidgetBlindControllerID')>0){
                 $report=IAHWidgetManager::controllerReport($read($this->widgetBlindReportId()),(int)($ctx['catalogId']??0),(string)($ctx['catalogHash']??''),time());
+                $hint=self::widgetWindHint($report);
+                if(!$report)$data['status']='Controllerbericht fehlt oder veraltet';
+                elseif($report['mode']!=='manual')$data['status']='Nur Analyse';
+                elseif($hint!=='')$data['status']=$hint;
                 foreach($data['rows'] as &$row)if($row['id']!=='KG')$row['status']=IAHWidgetManager::controllerSummary($report,$row['id']);
                 unset($row);
                 $data['mode']=IAHWidgetManager::effectiveMode($config,$rules,$commandsAllowed,$central,$report['houseMode']??null,'"day"','"night"');
