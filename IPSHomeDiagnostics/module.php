@@ -21,6 +21,7 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterPropertyInteger('Interval',20);
         $this->RegisterPropertyInteger('KnxLightingMainGroup',1);
         $this->RegisterPropertyString('ReportRoom','');
+        $this->RegisterAttributeString('ObservedBuilds','{}');
         $this->RegisterAttributeString('Inventory','{}');
         $this->RegisterAttributeString('AggregateState','{}');
         $this->RegisterAttributeString('Subscribed','[]');
@@ -41,6 +42,7 @@ class IPSHomeDiagnostics extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        $this->captureBuilds();
         $this->SetTimerInterval('Observe',$this->ReadPropertyBoolean('Active')?max(10,min(120,$this->ReadPropertyInteger('Interval')))*1000:0);
         if (!$this->ReadPropertyBoolean('Active')) {
             $this->subscribe([]);
@@ -49,6 +51,15 @@ class IPSHomeDiagnostics extends IPSModule
             $this->SetValue('RoomReport','{}');
             $this->SetValue('Statistics','{}');
         }
+    }
+
+    private function captureBuilds():array
+    {
+        $old=json_decode($this->ReadAttributeString('ObservedBuilds'),true)?:[];
+        try{$builds=IAHUnifiedHouseDiagnostics::builds($old,time());}
+        catch(Throwable $e){if(self::lostInterface($e))throw $e;return $old;}
+        if($builds!==$old)$this->WriteAttributeString('ObservedBuilds',IAHLightingCatalog::json($builds));
+        return $builds;
     }
 
     private function subscribe(array $ids): array
@@ -195,6 +206,10 @@ class IPSHomeDiagnostics extends IPSModule
     {
         if (!$this->ReadPropertyBoolean('Active')) return;
         $interval=$this->ReadPropertyInteger('Interval');
+        if(time()-(int)$this->GetBuffer('BuildCheckAt')>=60){
+            $this->captureBuilds();
+            $this->SetBuffer('BuildCheckAt',(string)time());
+        }
         try{$this->collectIntegrity();}catch(Throwable $e){if(self::lostInterface($e))throw $e;}
         try {
             $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
@@ -317,6 +332,7 @@ class IPSHomeDiagnostics extends IPSModule
             $unmapped=[];
             foreach($samples['knx'] as $event) if(($event['kind']??'')==='knx'&&!in_array($event['ga'],$mappedAddresses,true)) $unmapped[$event['ga']]=true;
             $result['observedUnmappedKnxAddresses']=array_keys($unmapped);
+            $result['lightFeedbackReview']=IAHUnifiedHouseDiagnostics::lightReview($result);
             $result['findingCounts']=array_count_values(array_column($result['findings'],'kind'));
             $result+=['schema'=>2,'mode'=>'passive','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'deviceActions'=>0,
                 'protocols'=>$knx,'multipleTriggers'=>$triggers,'events'=>$recent,
@@ -416,7 +432,10 @@ class IPSHomeDiagnostics extends IPSModule
             try{$health=IAHHouseHealth::scan($report['jalousieController']??[],time());}
             catch(Throwable $e){$health=['state'=>'unavailable'];}
             try{$health['integrity']=$this->collectIntegrity();}catch(Throwable $e){$health['integrity']=['state'=>'unavailable'];}
-            $warnings=IAHUnifiedHouseDiagnostics::systemWarnings(IPS_GetLogDir());
+            $builds=$this->captureBuilds();
+            $lib=json_decode((string)file_get_contents(__DIR__.'/../library.json'),true);
+            $warnings=IAHUnifiedHouseDiagnostics::classify(IAHUnifiedHouseDiagnostics::systemWarnings(IPS_GetLogDir()),
+                $builds,(int)($state['baselineAt']??0),time(),$lib['id']);
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
             $houseMode=IAHHouseMode::current();
             $report['houseMode']=$houseMode;
@@ -430,7 +449,7 @@ class IPSHomeDiagnostics extends IPSModule
                 'roomsCatalog'=>['prod'=>['id'=>$catalogId,'hash'=>$hash,'catalog'=>IAHUnifiedHouseDiagnostics::redact($catalog)],
                     'edit'=>$edit,'sameContent'=>isset($edit['hash'])?$edit['hash']===$hash:null,'bindings'=>IAHUnifiedHouseDiagnostics::catalogVariables($catalog)],
                 'alexaHaussteuerung'=>$alexa,'adaptiveHeating'=>$heating,
-                'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health];
+                'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health,'installedLibraries'=>$builds,'houseBuild'=>$lib['build']];
             $json=json_encode(IAHUnifiedHouseDiagnostics::redact($result),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
             $media=IAHUnifiedHouseDiagnostics::child($this->InstanceID,'CompleteDiagnosticFile');
             $file='media/Hausanalyse-'.$this->InstanceID.'.txt';

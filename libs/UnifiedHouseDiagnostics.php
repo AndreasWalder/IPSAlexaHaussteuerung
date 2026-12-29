@@ -260,6 +260,9 @@ final class IAHUnifiedHouseDiagnostics
     {
         $origin=['resolved'=>false];
         try{
+            if(function_exists('IPS_ScriptExists')&&IPS_ScriptExists($id)){
+                return ['resolved'=>true,'scriptId'=>$id,'scriptName'=>self::redact(IPS_GetName($id))];
+            }
             if(!IPS_InstanceExists($id))return $origin;
             $info=IPS_GetInstance($id)['ModuleInfo']??[];
             $origin['instanceName']=self::redact(IPS_GetName($id));
@@ -278,6 +281,137 @@ final class IAHUnifiedHouseDiagnostics
         return $origin;
     }
 
+    /** Report observed versions, never confuse library release date with installation. */
+    public static function builds(array $before,int $now):array
+    {
+        if(!function_exists('IPS_GetLibraryList'))return $before;
+        $out=[];
+        foreach(IPS_GetLibraryList() as $id){
+            try{
+                $info=IPS_GetLibrary($id);
+                $version=(string)($info['Version']??'');
+                $build=$info['Build']??null;
+                $old=$before[$id]??[];
+                if($old&&$old['version']===$version&&$old['build']===$build){
+                    $out[$id]=$old;
+                    continue;
+                }
+                $out[$id]=['name'=>$info['Name']??'','version'=>$version,'build'=>$build,
+                    'firstObservedAt'=>$now,'previousBuild'=>$old['build']??null,'previousVersion'=>$old['version']??null];
+            }catch(Throwable $e){if(isset($before[$id]))$out[$id]=$before[$id];}
+        }
+        ksort($out);
+        return $out;
+    }
+
+    public static function classify(array $log,array $builds,int $baseline,int $now,string $houseId):array
+    {
+        $since=$builds[$houseId]['firstObservedAt']??null;
+        $counts=[];$new=[];$timeLines=[];
+        foreach($log['incidents']??[] as $idx=>$event){
+            $stamp=strtotime($event['at']);
+            $known=$stamp!==false&&$stamp>0&&$stamp<=$now;
+            $lib=$event['origin']['libraryId']??'';
+            $start=$builds[$lib]['firstObservedAt']??null;
+            $age=match(true){
+                !$known=>'undated',
+                $baseline>0&&$stamp>$baseline=>'since_export',
+                $baseline>0=>'earlier',
+                default=>'first_export'
+            };
+            $counts[$age]=($counts[$age]??0)+1;
+            $sinceBuild=$known&&$since?$stamp>=$since:null;
+            if($sinceBuild)$new[]=$idx;
+            $log['incidents'][$idx]+=['period'=>$age,'timestamp'=>$known?$stamp:null,
+                'sinceHouseBuildObserved'=>$sinceBuild,'libraryBuild'=>$builds[$lib]['build']??null,
+                'sinceLibraryBuildObserved'=>$known&&$start?$stamp>=$start:null];
+            $timeLines[]=$event['at'].' #'.$event['id'].' '.$event['source'].' '.($event['message']??'');
+        }
+        $log['timeline']=['previousExport'=>$baseline?:null,'counts'=>$counts,'houseBuildObservedAt'=>$since,
+            'sinceHouseBuildIncidentIndexes'=>$new,'scope'=>'Begrenzter Logausschnitt. Erster beobachteter Build-Zeitpunkt, kein exakter Installationszeitpunkt. Neue Meldungen belegen keinen fortbestehenden Fehler.'];
+        $log['incidentComparison']=self::warningSummary($timeLines,$baseline,$now);
+        return $log;
+    }
+
+    /** Compare actual ETS names and unused Symcon objects without guessing an address offset. */
+    public static function lightReview(array $report):array
+    {
+        $items=array_column($report['items']??[],null,'ref');
+        $inventory=$report['discovery']??[];
+        $names=$inventory['ets']['names']??[];
+        $normalize=static function(string $s):string{
+            $s=str_replace(['ß','_'],['ss',' '],mb_strtolower($s));
+            $s=preg_replace('~[^\pL\d]+~u',' ',$s);
+            $s=preg_replace('~\b(status|rückmeldung|aktor|schalten|dimmen|wert|switch|lichtstatus)\b~u',' ',$s);
+            return trim(preg_replace('/\s+/u',' ',$s));
+        };
+        $pool=[];
+        foreach($inventory['candidates']??[] as $candidate){
+            if(!str_starts_with($candidate['module']??'','KNX'))continue;
+            foreach($candidate['ga']??[] as $address){
+                $names[$address]??=$candidate['name'];
+                foreach($candidate['unmappedVariables']??[] as $var)
+                    $pool[$address][]=['variable'=>$var['id'],'module'=>$candidate['module']];
+            }
+        }
+        $out=[];
+        foreach($report['findings']??[] as $finding){
+            if(($finding['code']??'')!=='knx_emulated_status'||$finding['kind']!=='review')continue;
+            foreach($finding['refs']??[] as $ref){
+                $item=$items[$ref]??[];
+                if(($item['kind']??'')!=='light'||($item['ids']['command']??null)!==$finding['id']||
+                    ($item['ids']['status']??null)!==$finding['id'])continue;
+                $command=$finding['ga']??[];
+                $keys=[$normalize($item['title'])];
+                foreach($command as $ga)if(isset($names[$ga]))$keys[]=$normalize($names[$ga]);
+                $matches=[];
+                foreach($names as $ga=>$name){
+                    if(in_array($ga,$command,true)||!preg_match('/status|rückmeldung/iu',$name))continue;
+                    $key=$normalize($name);
+                    if($key===''||!in_array($key,$keys,true))continue;
+                    $sources=[];
+                    foreach($pool[$ga]??[] as $source){
+                        $id=(int)$source['variable'];
+                        if($id===$finding['id'])continue;
+                        $source['booleanDpt1']=$source['module']==='KNX DPT 1';
+                        if(function_exists('IPS_VariableExists')&&!IPS_VariableExists($id))continue;
+                        if(function_exists('IPS_VariableExists')&&IPS_VariableExists($id)){
+                            $meta=IPS_GetVariable($id);
+                            $source['updated']=$meta['VariableUpdated']??0;
+                            $source['booleanDpt1']=$source['booleanDpt1']&&($meta['VariableType']??-1)===0;
+                        }
+                        $sources[]=$source;
+                    }
+                    $matches[]=['name'=>$name,'ga'=>$ga,'sources'=>$sources];
+                }
+                $smart=[];
+                foreach($report['smartLighting']['unassigned']??[] as $device){
+                    $key=$normalize(preg_replace('/\b(wled|hue|grouped|light)\b/iu',' ',$device['name']));
+                    if($key!==''&&in_array($key,$keys,true)&&isset($device['properties']['status']))
+                        $smart[]=['instance'=>$device['instance'],'name'=>$device['name'],'status'=>$device['properties']['status']];
+                }
+                $state=match(true){
+                    count($matches)+count($smart)>1=>'ambiguous',
+                    $smart!==[]=>'smart_review',
+                    !$matches=>'no_exact_match',
+                    count($matches[0]['sources'])!==1=>'check_ets',
+                    !$matches[0]['sources'][0]['booleanDpt1']=>'check_dpt',
+                    default=>'check_feedback'
+                };
+                $out[]=['title'=>$item['title'],'ref'=>$ref,'sharedId'=>$finding['id'],'ga'=>$command,
+                    'state'=>$state,'knx'=>$matches,'smart'=>$smart];
+            }
+        }
+        return ['checked'=>count($out),'counts'=>array_count_values(array_column($out,'state')),'items'=>$out,
+            'note'=>'Namensabgleich. Rückmelderichtung und physische Funktion vor Übernahme prüfen. Keine Katalogänderung.'];
+    }
+
+    private static function incidentText(string $line):string
+    {
+        $safe=self::recentLogs(rtrim($line),1)[0]??'';
+        return is_string($safe)?$safe:(string)json_encode($safe,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
     public static function systemWarnings(string $dir): array
     {
         $files=array_merge(glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.log')?:[],glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.txt')?:[]);
@@ -289,7 +423,7 @@ final class IAHUnifiedHouseDiagnostics
                 $offset=max(0,(int)filesize($path)-1024*1024);
                 if(fseek($h,$offset)!==0)continue;
                 if($offset)fgets($h);
-                $context=null;
+                $context=null;$occurrences=[];
                 while(($line=fgets($h))!==false){
                     if(preg_match('/^(\\d{2}\\.\\d{2}\\.\\d{4} \\d{2}:\\d{2}:\\d{2})\\s*\\|\\s*(\\d+)\\s*\\|\\s*(\\w+)\\s*\\|\\s*([^|]+)\\|\\s*(.*)$/u',$line,$parts)){
                         [, $stamp,$id,$level,$source,$message]=$parts;
@@ -299,8 +433,13 @@ final class IAHUnifiedHouseDiagnostics
                             if(count($reloads)>100)array_shift($reloads);
                         }
                         if(in_array($level,['WARNING','ERROR','FATAL'],true)){
-                            $context=hash('sha256',trim($line));
+                            // Identical timer headers can precede different stack traces in one second.
+                            $header=hash('sha256',trim($line));
+                            $occurrences[$header]=($occurrences[$header]??0)+1;
+                            $context=$header.'.'.$occurrences[$header];
+                            if(isset($events[$context])){$context=null;continue;}
                             $events[$context]??=['at'=>$stamp,'id'=>(int)$id,'source'=>trim($source),'level'=>$level,
+                                'message'=>self::incidentText($message),'truncated'=>mb_strlen($message)>8*1024,
                                 'kind'=>match(true){
                                     str_contains($message,'RefreshSelectedProgram')=>'program_request',
                                     str_contains($message,'WidgetRefresh')=>'widget_refresh',
@@ -314,6 +453,12 @@ final class IAHUnifiedHouseDiagnostics
                             if(count($events)>100)array_shift($events);
                         }
                     }elseif($context!==null&&isset($events[$context])){
+                        // Preserve the originating header for stack frames and multiline warnings.
+                        if(trim($line)!==''&&!$events[$context]['truncated']){
+                            $text=$events[$context]['message']."\n".self::incidentText($line);
+                            $events[$context]['truncated']=mb_strlen($text)>8*1024||mb_strlen($line)>8*1024;
+                            $events[$context]['message']=mb_substr($text,0,8*1024);
+                        }
                         if(str_contains($line,'InstanceInterface is not available')){
                             $events[$context]['interfaceLost']=true;
                             if(preg_match('~modules[\\\\/]+([a-z0-9_-]+)[\\\\/]+~i',$line,$m))$events[$context]['pathModule']=$m[1];
@@ -351,6 +496,8 @@ final class IAHUnifiedHouseDiagnostics
         foreach($events as &$event){
             $id=$event['id'];
             if($id)$event['origin']=$origins[$id]??=self::queueOrigin($id);
+            if(preg_match('~scripts[\\\\/]+(\d+)\.ips\.php~i',$event['message'],$match))$event['scriptId']=(int)$match[1];
+            if($event['truncated'])$event['message']=mb_substr($event['message'],0,8*1024-12).' … gekürzt';
             $time=strtotime($event['at']);
             foreach($reloads as $stamp=>$families){
                 $dt=$time-strtotime($stamp);

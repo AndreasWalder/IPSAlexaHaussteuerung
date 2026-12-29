@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../libs/JalousieRuntime.php';
+require_once __DIR__.'/../libs/BlindProgress.php';
 require_once __DIR__.'/../libs/JalousieMigration.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 
@@ -124,6 +125,7 @@ class IPSJalousieSteuerung extends IPSModule
         $this->ensureSceneProfile();
         $this->syncNamedControls();
         $this->SetBuffer('Queue','[]');
+        $this->SetBuffer('LateWatch','[]');
         $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
         $this->SetBuffer('Results',$this->ReadAttributeString('CommandHistory'));
         $this->SetBuffer('DeviceActions','0');
@@ -713,7 +715,23 @@ class IPSJalousieSteuerung extends IPSModule
             $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
             // Replace pending commands for the same device. Prioritize a verified Stop
             // ahead of other queued moves, without bypassing the KNX safety rules.
-            $new=[];foreach($ready as $p)$new[$p['ref']]=$p+['stage'=>'send','queued'=>time(),'group'=>$group,'scene'=>$scene];
+            $batch=bin2hex(random_bytes(8));
+            $title=str_starts_with($group,'NAMED:')?$this->namedGroups()[$group]['title']:$scene;
+            $watch=json_decode($this->GetBuffer('LateWatch'),true)?:[];
+            $history=json_decode($this->ReadAttributeString('CommandHistory'),true)?:[];
+            $new=[];$changed=false;
+            foreach($ready as $p){
+                $ref=$p['ref'];
+                unset($watch[$ref]);
+                if(isset($queue[$ref])){
+                    $prev=$queue[$ref];
+                    $history[]=$prev+['at'=>time(),'result'=>'replaced','mappingSeal'=>$prev['seal']];
+                    $changed=true;
+                }
+                $new[$ref]=$p+['stage'=>'send','queued'=>time(),'group'=>$group,'scene'=>$scene,'batch'=>$batch,'sceneTitle'=>$title];
+            }
+            if($changed)$this->saveHistory($history);
+            $this->SetBuffer('LateWatch',IAHLightingCatalog::json($watch));
             $queue=$scene==='stop'?$new+$queue:array_replace($queue,$new);
             $this->SetBuffer('Queue',IAHLightingCatalog::json($queue));
             $this->SetTimerInterval('Dispatch',1000);
@@ -724,6 +742,51 @@ class IPSJalousieSteuerung extends IPSModule
     }
 
     /** Revalidate every write. At most one bus command per timer tick. */
+    private function saveHistory(array $events):void
+    {
+        $json=IAHLightingCatalog::json(array_slice($events,-500));
+        $this->WriteAttributeString('CommandHistory',$json);
+        $this->SetBuffer('Results',$json);
+    }
+
+    private function progress(array $rows,array $approved):array
+    {
+        if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,100))return [];
+        try{
+            $events=json_decode($this->ReadAttributeString('CommandHistory'),true)?:[];
+            $queue=json_decode($this->GetBuffer('Queue'),true)?:[];
+            $watch=json_decode($this->GetBuffer('LateWatch'),true)?:[];
+            $now=time();$dirty=false;
+            foreach($watch as $ref=>$batch){
+                unset($watch[$ref]);
+                if(isset($queue[$ref])||!isset($rows[$ref],$approved[$ref])||
+                    $this->GetBuffer('QueueBoot')!==(string)IPS_GetKernelStartTime())continue;
+                for($i=count($events)-1;$i>=0;--$i){
+                    $event=$events[$i];
+                    if($event['ref']!==$ref)continue;
+                    if(($event['batch']??null)!==$batch||$event['result']!=='feedback_timeout'||
+                        $event['mappingSeal']!==$approved[$ref]||$now-$event['at']>180)break;
+                    $m=$rows[$ref];
+                    if($m['positionFeedback']===$m['positionSet']||$m['positionFeedback']!==$event['positionSource']||
+                        $m['tiltFeedback']!==$event['tiltSource'])break;
+                    $position=IAHJalousieRuntime::read($m['positionFeedback']);
+                    $tilt=[];
+                    if(isset($event['target']['tilt'])&&$m['tiltFeedback']&&$m['tiltFeedback']!==$m['tiltSet']){
+                        $format=IAHJalousieCore::slatEncoding(IAHJalousieRuntime::metadata($m['tiltFeedback']));
+                        if($format!=='')$tilt=IAHJalousieCore::slatValue(IAHJalousieRuntime::read($m['tiltFeedback']),$format);
+                    }
+                    $next=IJSBlindProgress::late($event,$position,$tilt,$now);
+                    if($next!==$event){$events[$i]=$next;$dirty=true;}
+                    if($next['result']==='feedback_timeout')$watch[$ref]=$batch;
+                    break;
+                }
+            }
+            if($dirty)$this->saveHistory($events);
+            if($this->GetBuffer('LateWatch')!==IAHLightingCatalog::json($watch))$this->SetBuffer('LateWatch',IAHLightingCatalog::json($watch));
+            return IJSBlindProgress::summary($events,$queue,$approved);
+        }finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+    }
+
     public function Dispatch(): void
     {
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,100))return;
@@ -746,7 +809,7 @@ class IPSJalousieSteuerung extends IPSModule
                     catch(Throwable $e){$expected=null;}
                 }elseif($m)$expected=IAHJalousieCore::target($m,$scope,$p['scene']);
                 if(!$m||$p['seal']!==($approved[$ref]??null)||$expected===null||$expected!==$target)$reason='mapping_changed';
-                elseif($now-$p['queued']>300)$reason='queue_expired';
+                elseif(($stage==='send'||$stage==='tilt')&&$now-$p['queued']>300)$reason='queue_expired';
                 elseif($bad=$this->blockers($m,$live,$duplicates,$approved,$ctx,!empty($target['stop'])))$reason=implode(', ',$bad);
                 elseif($stage==='wait_position'||$stage==='wait_tilt'){
                     $isTilt=$stage==='wait_tilt';$state=IAHJalousieRuntime::read($m[$isTilt?'tiltFeedback':'positionFeedback']);
@@ -757,9 +820,13 @@ class IPSJalousieSteuerung extends IPSModule
                     $p['observed'][$isTilt?'tilt':'position']=['value'=>$state['value']??null,'updated'=>$state['updated']??0];
                     $want=$target[$isTilt?'tilt':'position'];$actual=IAHJalousieCore::percent($state['value']??null);
                     if($actual!==null&&abs($actual-$want)<=2&&($state['updated']??0)>$p['sentAt']){
+                        if(!$isTilt){
+                            $p['positionOK']=true;
+                            $p['travelSeconds']=IJSBlindProgress::measured($p,$state['updated']);
+                        }else $p['tiltOK']=true;
                         if(!$isTilt&&$target['tilt']!==null){$p['stage']='tilt';continue;}
                         $reason='feedback_target_observed';
-                    }elseif($now-$p['sentAt']>$timeout)$reason='feedback_timeout';
+                    }elseif($now-$p['sentAt']>($isTilt?$timeout:$p['waitSeconds']))$reason='feedback_timeout';
                 }elseif(!$sent){
                     $id=0;$value=null;
                     if(!empty($target['stop'])){$id=$m['stop'];$value=true;}
@@ -773,10 +840,18 @@ class IPSJalousieSteuerung extends IPSModule
                         $sent=true;
                         // Never write feedback or run legacy scripts.
                         try{
+                            if($stage==='send'&&empty($target['stop'])){
+                                $p['positionSource']=$m['positionFeedback'];
+                                $p['tiltSource']=$m['tiltFeedback']??0;
+                                $initial=IAHJalousieRuntime::read($m['positionFeedback']);
+                                $p['startPosition']=IAHJalousieCore::percent($initial['value']??null);
+                                $p['waitSeconds']=IJSBlindProgress::timing($results,$ref,$p['seal'],$timeout)['waitSeconds'];
+                            }
                             if(!RequestAction($id,$value))$reason='command_rejected';
                             else{
                                 $this->SetBuffer('DeviceActions',(string)((int)$this->GetBuffer('DeviceActions')+1));
                                 $p['sentAt']=time();
+                                if($stage==='send')$p['positionSent']=$p['sentAt'];
                                 $results[]=['at'=>$p['sentAt'],'ref'=>$ref,'title'=>$p['title'],'scene'=>$p['scene'],'group'=>$p['group'],
                                     'result'=>'command_sent','stage'=>$stage,'id'=>$id,'value'=>$value,'target'=>$target,'queued'=>$p['queued']];
                                 $dirty=true;
@@ -788,7 +863,14 @@ class IPSJalousieSteuerung extends IPSModule
                     }elseif(!$reason)$reason='command_not_mapped';
                 }
                 if($reason!==null){
-                    $results[]=['at'=>$now,'ref'=>$ref,'title'=>$p['title'],'scene'=>$p['scene'],'result'=>$reason,
+                    if($reason==='feedback_timeout'){
+                        $watch=json_decode($this->GetBuffer('LateWatch'),true)?:[];
+                        $watch[$ref]=$p['batch'];
+                        $this->SetBuffer('LateWatch',IAHLightingCatalog::json($watch));
+                    }
+                    $results[]=array_intersect_key($p,array_flip(['batch','sceneTitle','positionSent','positionSource','tiltSource',
+                        'waitSeconds','startPosition','travelSeconds','positionOK','tiltOK']))+
+                        ['at'=>$now,'ref'=>$ref,'title'=>$p['title'],'scene'=>$p['scene'],'result'=>$reason,
                         'mappingSeal'=>$p['seal'],'group'=>$p['group'],'stage'=>$stage,'queued'=>$p['queued'],'sentAt'=>$p['sentAt']??null,'target'=>$target,'observed'=>$p['observed']??[]];
                     $dirty=true;
                     unset($queue[$ref]);
@@ -797,9 +879,7 @@ class IPSJalousieSteuerung extends IPSModule
             unset($p);
             $this->SetBuffer('Queue',IAHLightingCatalog::json($queue));
             if($dirty){
-                $history=IAHLightingCatalog::json(array_slice($results,-500));
-                $this->SetBuffer('Results',$history);
-                $this->WriteAttributeString('CommandHistory',$history);
+                $this->saveHistory($results);
             }
             if(!$queue)$this->SetTimerInterval('Dispatch',0);
             $this->SetValue('LastCommand',count($queue).' offen. Letzte Rückmeldung: '.($results?end($results)['result']:'ausstehend'));
@@ -846,24 +926,27 @@ class IPSJalousieSteuerung extends IPSModule
             $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
             $windState=json_decode($this->GetBuffer('WindState'),true)?:[];
             $windText=IAHOfficeWind::label($windState,time());
+            $report['progress']=$this->progress($rows,$approved);
+            $history=json_decode($this->GetBuffer('Results'),true)?:[];
             $tests=[];$held=0;
             foreach(json_decode($this->GetBuffer('Results'),true)?:[] as $event){
                 $key=$event['ref'];
                 if(empty($event['mappingSeal'])||$event['mappingSeal']!==($approved[$key]??null))continue;
-                if(!in_array($event['result'],['feedback_target_observed','feedback_timeout','position_not_confirmed'],true))continue;
+                if(!in_array($event['result'],['feedback_target_observed','feedback_late','feedback_timeout','position_not_confirmed'],true))continue;
                 $tests[$key]=['at'=>$event['at'],'result'=>$event['result'],'stage'=>$event['stage']];
             }
             $report['testOverview']=['observed'=>0,'pending'=>0,'failed'=>0];
             foreach($inspect as $m){
                 $ref=$m['ref'];$issues=$this->blockers($m,$live,$duplicates,$approved,$c,false);
                 foreach($report['items'] as &$item)if($item['ref']===$ref){
+                    $item['travel']=IJSBlindProgress::timing($history,$ref,$approved[$ref]??'',$this->ReadPropertyInteger('TravelTimeout'));
                     $item['activationBlockers']=$issues;
                     $windHold=(bool)array_intersect(['house_wind_hold','office_wind_hold'],$issues);
                     if($windHold)++$held;
                     $item['windHoldLabel']=$windHold?$windText:'';
                     $test=array_intersect($issues,['mapping_not_confirmed_or_changed','catalog_mapping_changed'])?[]:($tests[$ref]??[]);
                     $outcome=match($test['result']??null){
-                        null=>'pending','feedback_target_observed'=>'observed',default=>'failed'
+                        null=>'pending','feedback_target_observed','feedback_late'=>'observed',default=>'failed'
                     };
                     ++$report['testOverview'][$outcome];
                     $item['testEvidence']=$test+['state'=>$outcome,'label'=>match($outcome){
@@ -979,7 +1062,7 @@ class IPSJalousieSteuerung extends IPSModule
         foreach(['doorClosed'=>'Tür geschlossen bei TRUE','lockClear'=>'Sperre frei bei TRUE','exterior'=>'Außen','reviewed'=>'Zuordnung geprüft','legacyRetired'=>'Alt-Automatik abgelöst','safetyVerified'=>'Schutz geprüft','auto'=>'Solar analysieren'] as $k=>$caption)$cols[]=$col($k,$caption,'CheckBox');
         $cols[]=$col('azimuth','Fassadenrichtung °','NumberSpinner',['minimum'=>-1,'maximum'=>359]);
         $preview=[];
-        foreach($report['items']??[] as $item)$preview[]=['scope'=>!empty($item['directOnly'])?'Einzeln + explizite Szene':'Gruppe + einzeln','test'=>$item['testEvidence']['label']??'Offen','wind'=>$item['windHoldLabel']??'','room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
+        foreach($report['items']??[] as $item)$preview[]=['travel'=>($item['travel']['waitSeconds']??'–').' s · '.($item['travel']['samples']??0).' Fahrten','scope'=>!empty($item['directOnly'])?'Einzeln + explizite Szene':'Gruppe + einzeln','test'=>$item['testEvidence']['label']??'Offen','wind'=>$item['windHoldLabel']??'','room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
         try{$prep=$this->housePreparation();}catch(Throwable $e){$prep=['error'=>$e->getMessage()];}
         $audit=$report['handoverAudit']??[];
         $old=$report['legacyControllers']??[];
@@ -1077,12 +1160,21 @@ class IPSJalousieSteuerung extends IPSModule
                 ['type'=>'CheckBox','name'=>'OfficeOnly','caption'=>'Test auf Büro beschränken (alle anderen Kanäle sperren, Schutzprüfungen bleiben aktiv)'],
                 ['type'=>'CheckBox','name'=>'OwnershipConfirmed','caption'=>'Alte Skripte und überlappende Symcon-Automatik bewusst abgelöst; KNX-Sicherheit bleibt aktiv'],
                 ['type'=>'CheckBox','name'=>'ControlEnabled','caption'=>'Manuelle Steuerung freigeben'],
-                ['type'=>'NumberSpinner','name'=>'TravelTimeout','caption'=>'Rückmelde-Wartezeit (Sekunden)','minimum'=>15,'maximum'=>300]]],
+                ['type'=>'NumberSpinner','name'=>'TravelTimeout','caption'=>'Wartezeit in Sekunden (Lamelle und Mindestwert für Position, anfangs mindestens 120 s)','minimum'=>15,'maximum'=>300]]],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Analyseintervall (Sekunden)','minimum'=>5,'maximum'=>60]];
         $migration=json_decode($this->PreviewCatalogMigration(),true)?:[];
         $migrationRows=[];foreach($migration['items']??[] as $proposal)$migrationRows[]=['title'=>$proposal['title'],'expected'=>$proposal['expected'],'actual'=>$proposal['actual'],'old'=>implode(' / ',$proposal['old']),'new'=>$proposal['new']?implode(' / ',$proposal['new']):'Manuell','note'=>$proposal['note']];
         $mcols=[];foreach(['title'=>'Jalousie','expected'=>'KNX Soll-GA','actual'=>'Katalog-GA','old'=>'Alt Pos/Lam/Status','new'=>'Vorschlag Pos/Lam/Status','note'=>'Prüfung'] as $k=>$caption)$mcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
-        $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','scope'=>'Bedienung','position'=>'Istposition','test'=>'Fahrtest','wind'=>'Windsperre','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
+        $sceneRows=[];
+        foreach($report['progress']['scenes']??[] as $scene){
+            foreach($scene['members'] as $member)$sceneRows[]=[
+                'name'=>$scene['title'],'device'=>$member['title'],'position'=>$member['position'],
+                'tilt'=>$member['tilt'],'result'=>$member['label'],'at'=>date('d.m. H:i:s',$member['at'])];
+        }
+        $sceneCols=[];
+        foreach(['name'=>'Szene','device'=>'Jalousie','position'=>'Position','tilt'=>'Lamelle','result'=>'Ergebnis','at'=>'Stand'] as $key=>$label)
+            $sceneCols[]=['name'=>$key,'caption'=>$label,'width'=>'auto','save'=>false];
+        $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','scope'=>'Bedienung','position'=>'Istposition','test'=>'Fahrtest','travel'=>'Wartezeit Position','wind'=>'Windsperre','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         array_unshift($elements, require dirname(__DIR__).'/libs/ModuleVersion.php');
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
             ['type'=>'ExpansionPanel','caption'=>'Hausübernahme – alle 26 Jalousien','expanded'=>true,'items'=>[
@@ -1152,6 +1244,7 @@ class IPSJalousieSteuerung extends IPSModule
                 'onClick'=>'echo IJS_OfficeWidgetTest($id, true);'],
             ['type'=>'Button','caption'=>'Vorschau Ganzes Haus – Beschatten','onClick'=>'echo IJS_PlanScene($id, "ALL", "shade");'],
             ['type'=>'Label','caption'=>'Fahrtests aus dem Verlauf · Zielwert beobachtet '.($report['testOverview']['observed']??0).' · Offen '.($report['testOverview']['pending']??0).' · Prüfen '.($report['testOverview']['failed']??0).' · Keine Bestätigung der physischen Fahrt oder des Stopps.'],
+            ['type'=>'List','caption'=>'Letzte Szenenfahrten · Zielwerte und Rückmeldungen','rowCount'=>6,'add'=>false,'delete'=>false,'columns'=>$sceneCols,'values'=>$sceneRows],
             ['type'=>'List','caption'=>'Aktuelle Diagnose','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$pcols,'values'=>$preview],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')]]]);
     }

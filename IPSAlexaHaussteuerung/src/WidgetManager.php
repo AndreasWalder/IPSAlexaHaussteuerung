@@ -246,6 +246,10 @@ final class IAHWidgetManager
                     $name=preg_replace('/\s+\d+%\s*(?:\(B\))?$/u','',$entry['title'])??$entry['title'];
                     $short=preg_replace('/^'.preg_quote($title,'/').'\s+/iu','',$name);
                     if(is_string($short)&&trim($short)!=='')$name=$short;
+                    $progress=$report['progress']['devices'][$ref]??null;
+                    if($controllerSelected&&$progress&&($progress['at']??0)>=($report['at']??time())-15*60){
+                        $status=$progress['label'].($value!==null?' · '.$value.' %':'');
+                    }
                     if($single)$status.=' · Einzeln / eigene Szene';
                     $devices[]=['title'=>$name,'status'=>$status,'next'=>'','floor'=>$floor]
                         +$actions($floor,'DEVICE:'.$ref,[$ref]);
@@ -267,7 +271,7 @@ final class IAHWidgetManager
                 // Programs expose Run and Stop only. Stop alone cannot start a program.
                 $program=isset($def['targets']);
                 $active=$program?!empty($buttons['actionRun']):in_array(true,$buttons,true);
-                $scenes[]=['program'=>$program,'title'=>$def['title'],'status'=>count($def['refs']).' zugeordnet'.($active?'':' · gesperrt'),
+                $scenes[]=['program'=>$program,'title'=>$def['title'],'status'=>($report['progress']['scenes'][$group]['label']??(count($def['refs']).' zugeordnet')).($active?'':' · gesperrt'),
                     'floor'=>'ALL','next'=>'','scope'=>'scene']+$buttons;
             }
         }catch(InvalidArgumentException $e){$hint='Szenenliste prüfen';}

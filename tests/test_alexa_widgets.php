@@ -154,6 +154,10 @@ widgetCheck(!IAHWidgetManager::blindDetails($detailsCatalog,$detailReport,true,$
 widgetCheck(IAHWidgetManager::layout('large')==='large'&&IAHWidgetManager::layout('invalid')==='auto','safe layout normalization');
 widgetCheck($nativeTree['pages'][$roomPage]['rows'][0]['status']==='33 % Position','native feedback authoritative');
 widgetCheck(!isset(IAHWidgetManager::blindDetails($detailsCatalog,$detailReport,true,$detailRead,800,json_encode($detailCfg),'newcatalog')['commands'][$deviceHash]),'catalog change invalidates token');
+$moving=$detailReport;
+$moving['progress']['devices'][substr($nativeTree['commands'][$deviceHash]['group'],7)]=['at'=>time(),'label'=>'Fahrt angefordert'];
+$movingTree=IAHWidgetManager::blindDetails($detailsCatalog,$moving,true,$detailRead,800,json_encode($detailCfg),'catalog',true);
+widgetCheck(str_contains($movingTree['pages'][$roomPage]['rows'][0]['status'],'Fahrt angefordert'),'widget shows motion with feedback');
 $blocked=$detailReport;$blocked['items'][0]['activationBlockers']=['door_open_or_unknown'];
 $blockedTree=IAHWidgetManager::blindDetails($detailsCatalog,$blocked,true,$detailRead,800,json_encode($detailCfg),'catalog');
 widgetCheck(!$blockedTree['pages']['EG']['rows'][0]['action1']&&!$blockedTree['pages'][$roomPage]['rows'][0]['action1']&&$blockedTree['pages'][$roomPage]['rows'][1]['action1'],'block room and unsafe individual but not other confirmed individual');
