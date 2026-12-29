@@ -58,7 +58,7 @@ trait IAHWidgetTrait
             // No raw Alexa request, URL, token, user ID, session ID or exception message in logs.
             if(!$repeated)IPS_LogMessage('AlexaWidgets',json_encode($row,JSON_THROW_ON_ERROR));
             if(method_exists($this,'SetValue'))$this->SetValue('WidgetDiagnosticReport',$this->GetWidgetDiagnostics());
-        }catch(Throwable $e){if(self::widgetDetached($e))return;IPS_LogMessage('AlexaWidgets','diagnostic_storage_error');}
+        }catch(Throwable $e){if(self::widgetDetached($e)&&$e instanceof ErrorException)throw $e;IPS_LogMessage('AlexaWidgets','diagnostic_storage_error');}
         finally{IPS_SemaphoreLeave($lock);}
     }
 
@@ -584,9 +584,11 @@ trait IAHWidgetTrait
         // A module reload can detach the SDK interface even while the instance ID still exists.
         $previous=null;
         $previous=set_error_handler(static function(int $level,string $message,string $file,int $line)use(&$previous){
-            if($file===__FILE__&&in_array($level,[E_WARNING,E_USER_WARNING],true)
-                &&str_contains($message,'InstanceInterface is not available')){
-                throw new ErrorException($message,0,$level,$file,$line);
+            if(in_array($level,[E_WARNING,E_USER_WARNING],true)&&str_contains($message,'InstanceInterface is not available')){
+                // Native SDK warnings can name the call site or the SDK wrapper itself.
+                $caller=debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,3);
+                if($file===__FILE__||in_array(__FILE__,array_column($caller,'file'),true))
+                    throw new ErrorException($message,0,$level,$file,$line);
             }
             return $previous?$previous($level,$message,$file,$line):false;
         });
