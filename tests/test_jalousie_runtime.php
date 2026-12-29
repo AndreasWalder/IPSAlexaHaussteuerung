@@ -64,7 +64,7 @@ function IPS_ScriptExists($id){if(isset($GLOBALS['digests'][$id]))return true;re
 function IPS_GetScriptContent($id){if(isset($GLOBALS['digests'][$id]))return '<?php';if(isset($GLOBALS['bridgeScripts'][$id]))return $GLOBALS['bridgeScripts'][$id];return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],17062=>'<?php $Position_lesen=19738; $Position_schreiben=15201; $SchrittStop=28776; $Lamelle_schreiben=14262;',502=>$GLOBALS['shade']};}
 function IPS_VariableExists($id){return array_key_exists($id,$GLOBALS['vals']);}
 function IPS_GetVariableList(){return array_keys($GLOBALS['vals']);}
-function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>$GLOBALS['actions'][$id]??match($id){101=>501,102=>502,46924,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
+function IPS_GetVariable($id){return ['VariableProfile'=>in_array($id,[52763,31520],true)?'~WindSpeed.kmh':'','VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>$GLOBALS['actions'][$id]??match($id){101=>501,102=>502,46924,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
 function IPS_HasChanges($id){return false;}
 function IPS_GetParent($id){if(isset($GLOBALS['officeParents'][$id]))return $GLOBALS['officeParents'][$id];return $id<1000?$id+1000:0;}
 function IPS_InstanceExists($id){return $id>=1000;}
@@ -74,7 +74,7 @@ function IPS_RequestAction($id,$key,$value){
     $GLOBALS['vals'][$GLOBALS['oldAuto'][$id]]=false;
     $GLOBALS['oldState'][$id]=104;return true;
 }
-function IPS_GetInstance($id){if(isset($GLOBALS['oldState'][$id]))return ['InstanceStatus'=>$GLOBALS['oldState'][$id],'ModuleInfo'=>['ModuleID'=>$GLOBALS['constants']['OLD_BLIND_MODULE']]];if(isset($GLOBALS['types'][$id]))return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$GLOBALS['types'][$id]]];return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
+function IPS_GetInstance($id){if($id===49084)return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleName'=>'Froggit']];if(isset($GLOBALS['oldState'][$id]))return ['InstanceStatus'=>$GLOBALS['oldState'][$id],'ModuleInfo'=>['ModuleID'=>$GLOBALS['constants']['OLD_BLIND_MODULE']]];if(isset($GLOBALS['types'][$id]))return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$GLOBALS['types'][$id]]];return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
 function IPS_GetConfiguration($id){if(isset($GLOBALS['cfgs'][$id]))return json_encode($GLOBALS['cfgs'][$id]);if(isset($GLOBALS['kga'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['kga'][$id],'Address3'=>19,'Dimension'=>$id===25297?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if(isset($GLOBALS['officeGa'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['officeGa'][$id],'Address3'=>0,'Dimension'=>$id===15153?3:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
 function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
 function GetValue($id){return $GLOBALS['vals'][$id];}
@@ -107,14 +107,48 @@ $wait=IAHOfficeWind::evaluate([],$calm,$calm,50,40,180,2000);
 runtimeCheck($wait['cause']==='startup'&&IAHOfficeWind::label($wait,2010)==='Windwartezeit 09:50','startup countdown');
 $proof=$wait+['boot'=>123,'config'=>'same','output'=>'Vorschau'];
 runtimeCheck(IAHOfficeWind::resume($proof,123,'same',$calm,$calm,2010)===$proof,'same samples preserve calm period');
-foreach([[124,'same',$calm,2010],[123,'changed',$calm,2010],[123,'same',$calm,2030],[123,'same',['updated'=>2001]+$calm,2010],[123,'same',['value'=>55]+$calm,2010]] as [$b,$cfg,$sample,$at])
+foreach([[124,'same',$calm,2010],[123,'changed',$calm,2010],[123,'same',$calm,2030],[123,'same',['updated'=>1999]+$calm,2010],[123,'same',['value'=>55]+$calm,2010]] as [$b,$cfg,$sample,$at])
     runtimeCheck(IAHOfficeWind::resume($proof,$b,$cfg,$sample,$calm,$at)===[],'reset if continuity uncertain');
+$fresh=['updated'=>2005,'value'=>2.88]+$calm;
+$clear=['alarm'=>false,'reason'=>[],'since'=>0,'cause'=>'clear','remainingSeconds'=>null]+$proof;
+foreach([$clear,$proof] as $previous){
+    $restored=IAHOfficeWind::resume($previous,123,'same',$fresh,$calm,2010);
+    runtimeCheck($restored===$previous,'new calm reading preserves prior monitor state');
+    $next=IAHOfficeWind::evaluate($restored,$fresh,$calm,50,40,180,2010);
+    runtimeCheck($next['alarm']===$previous['alarm']&&$next['since']===$previous['since'],'reload does not renew countdown');
+    foreach([['value'=>40]+$fresh,['available'=>false]+$fresh,['updated'=>2011]+$fresh,['value'=>NAN]+$fresh] as $badGust)
+        runtimeCheck(!IAHOfficeWind::resume($previous,123,'same',$fresh,$badGust,2010),'gust alarm or invalid data cannot restore');
+}
 $gap=IAHOfficeWind::evaluate($wait,$calm,$calm,50,40,180,2030);
 runtimeCheck($gap['cause']==='monitor_gap'&&$gap['remainingSeconds']===600,'gap restarts wait');
 $high=IAHOfficeWind::evaluate($gap,$calm,['value'=>42]+$calm,50,40,180,2040);
 runtimeCheck($high['remainingSeconds']===null&&$high['reason']===['gust_alarm'],'no countdown during gust alarm');
 $report=json_decode($module->GetReport(),true);
 runtimeCheck($report['houseMode']==='day'&&$report['deviceActions']===0&&count($report['items'])===1,'passive report and central mode');
+// Simulate an update both with and without Symcon's transient instance buffer.
+$reload=clone $module;
+$reload->props['WindMax']=50.0;$reload->props['GustMax']=40.0;
+foreach([52763=>'windspeedmph',31520=>'windgustmph'] as $sensor=>$ident){
+    $officeParents[$sensor]=49084;$oldIdent[$sensor]=$ident;$vals[$sensor]=2.0;$updated[$sensor]=time();
+}
+$reload->ApplyChanges();
+$prior=json_decode($reload->GetBuffer('WindState'),true);
+runtimeCheck($prior['cause']==='startup','cold start still waits');
+$prior['since']=time()-601;
+$reload->SetBuffer('WindState',json_encode($prior));
+$reload->WindWatch();$reload->Tick();
+foreach([false,true] as $loseBuffer){
+    if($loseBuffer)unset($reload->buffers['WindState']);
+    $reload->ApplyChanges();
+    runtimeCheck(json_decode($reload->GetReport(),true)['officeWind']['cause']==='clear','quiet update remains released');
+}
+$vals[31520]=40.0;
+$reload->WindWatch();
+unset($reload->buffers['WindState']);
+$vals[31520]=2.0;
+$reload->ApplyChanges();
+runtimeCheck(json_decode($reload->GetReport(),true)['officeWind']['alarm']&&$calls===[],'new gust overrides older calm report without sending');
+foreach([52763,31520] as $sensor)unset($officeParents[$sensor],$oldIdent[$sensor],$vals[$sensor],$updated[$sensor]);
 $module->ImportLegacy();
 $rows=json_decode($module->props['Mappings'],true);
 runtimeCheck(count($rows)===1&&$rows[0]['floor']==='EG'&&$rows[0]['shadeTilt']===45,'import source and floor');

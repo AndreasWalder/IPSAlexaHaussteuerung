@@ -92,7 +92,19 @@ class IPSJalousieSteuerung extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
-        $before=json_decode($this->GetBuffer('WindState'),true)?:[];
+        $buffer=$this->GetBuffer('WindState');
+        $before=json_decode($buffer,true)?:[];
+        // A module reload can discard the buffer. Never use an older report after
+        // a more recent alarm, monitoring error, or explicit reset ('{}').
+        if($buffer===''&&$this->ReadPropertyBoolean('Active')&&!$this->ReadPropertyBoolean('WindOutput')){
+            $saved=json_decode((string)$this->GetValue('Report'),true)['officeWind']??[];
+            $history=json_decode($this->ReadAttributeString('WindHistory'),true)?:[];
+            $event=end($history);
+            if(is_array($saved)&&$event&&($event['at']??PHP_INT_MAX)<=($saved['at']??0)
+                &&($event['cause']??null)===($saved['cause']??'')
+                &&($event['reason']??null)===($saved['reason']??[])
+                &&($event['since']??null)===($saved['since']??0))$before=$saved;
+        }
         $this->SetBuffer('WindState','{}');
         if($before&&$this->ReadPropertyBoolean('Active')&&!$this->ReadPropertyBoolean('WindOutput')){
             $resume=IAHOfficeWind::resume($before,IPS_GetKernelStartTime(),$this->windContextKey(),
