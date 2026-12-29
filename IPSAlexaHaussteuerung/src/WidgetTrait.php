@@ -9,7 +9,7 @@ trait IAHWidgetTrait
 {
     private function registerWidgets(): void
     {
-        foreach(['WidgetEnabled','WidgetAllowActions','WidgetBlinds','WidgetLights','WidgetMusic','WidgetBlindDetailActions'] as $name)
+        foreach(['WidgetEnabled','WidgetAllowActions','WidgetBlinds','WidgetLights','WidgetMusic','WidgetGeneral','WidgetBlindDetailActions'] as $name)
             $this->RegisterPropertyBoolean($name,in_array($name,['WidgetBlinds','WidgetLights','WidgetMusic'],true));
         foreach(['WidgetSkillId','WidgetClientId','WidgetClientSecret'] as $name)$this->RegisterPropertyString($name,'');
         foreach(IAHWidgetManager::slots() as $name=>$slot)$this->RegisterPropertyString($name,'');
@@ -165,6 +165,7 @@ trait IAHWidgetTrait
     {
         return $this->ReadPropertyBoolean('WidgetEnabled')&&match($kind){
             'blinds'=>$this->ReadPropertyBoolean('WidgetBlinds'),'lights'=>$this->ReadPropertyBoolean('WidgetLights'),
+            'general'=>$this->ReadPropertyBoolean('WidgetGeneral'),
             'music'=>$this->ReadPropertyBoolean('WidgetMusic'),default=>false};
     }
     private function widgetConfig(): array
@@ -239,6 +240,7 @@ trait IAHWidgetTrait
         $items[]=['type'=>'ExpansionPanel','caption'=>'Zuordnungsprüfung (nur gespeicherte Einstellungen)','items'=>[['type'=>'List','caption'=>'Bereitschaft','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>[['name'=>'target','caption'=>'Schaltfläche','width'=>'auto','save'=>false],['name'=>'state','caption'=>'Bereitschaft / Sperrgrund','width'=>'auto','save'=>false]],'values'=>$bindingRows]]];
         $items[]=['type'=>'Label','caption'=>'Erst Einstellungen übernehmen. Vorbereitung füllt nur freie Jalousie-/Tag-Nacht-Felder, Schaltfreigabe bleibt aus.'];
         $items[]=['type'=>'Button','caption'=>'Modul-Zuordnungen automatisch vorbereiten','onClick'=>'echo IAH_PrepareWidgetBindings($id);'];
+        $items[]=['type'=>'CheckBox','name'=>'WidgetGeneral','caption'=>'Allgemein (Hausvisu, WebFront, Kachelvisu und Hausstatus)'];
         $items[]=['type'=>'CheckBox','name'=>'WidgetMusic','caption'=>'Hausmusik (Titel, Interpret, Steuerung des jeweiligen Echos)'];
         $devices=$this->widgetRead('WidgetDevices');
         $delivery=$this->widgetRead('WidgetDelivery');
@@ -307,7 +309,8 @@ trait IAHWidgetTrait
         if(!defined('VM_UPDATE'))return;
         $controller=$this->ReadPropertyInteger('WidgetBlindControllerID')>0;
         $ids=array_merge(array_keys($statusIds['lights']??[]),$controller?[]:array_keys($statusIds['blinds']??[]));
-        if($this->widgetEnabled('blinds')) {
+        if($this->widgetEnabled('general')&&($tempId=$this->ReadPropertyInteger('VarAussenTemp'))>0)$ids[]=$tempId;
+        if($this->widgetEnabled('blinds')||$this->widgetEnabled('general')) {
             if($controller&&($reportId=$this->widgetBlindReportId())>0)$ids[]=$reportId;
             $central=IAHHouseMode::current();
             if($central!==null){
@@ -431,6 +434,24 @@ trait IAHWidgetTrait
         };
         $config=$this->widgetConfig();
         $rules=(array)($ctx['rules']??[]);
+        if($kind==='general'){
+            $tempId=$this->ReadPropertyInteger('VarAussenTemp');
+            $temp=$tempId>0?$read($tempId):null;
+            $central=IAHHouseMode::current();
+            $modeId=$this->ReadPropertyInteger('WidgetModeStatusId');
+            $actual=$central===null&&$modeId>0?$read($modeId):null;
+            $day=$this->ReadPropertyString('WidgetModeDayValue');
+            $night=$this->ReadPropertyString('WidgetModeNightValue');
+            if($central===null&&$this->ReadPropertyInteger('WidgetBlindControllerID')>0){
+                $report=IAHWidgetManager::controllerReport($read($this->widgetBlindReportId()),(int)($ctx['catalogId']??0),(string)($ctx['catalogHash']??''),time());
+                $actual=$report['houseMode']??null;$day='"day"';$night='"night"';
+            }
+            $mode=IAHWidgetManager::effectiveMode($config,$rules,false,$central,$actual,$day,$night);
+            return $base+['mode'=>match($mode['status']){'day'=>'Tag','night'=>'Nacht',default=>'–'},
+                'outside'=>(is_float($temp)||is_int($temp))&&is_finite($temp)?number_format($temp,1,',','').' °C':'–',
+                'lights'=>IAHWidgetManager::summary($ids,'lights','ALL',$read),
+                'tile'=>$this->ReadPropertyBoolean('TileTestEnabled')];
+        }
         $commandsAllowed=$allow&&is_array($ctx['catalog']??null);
         $data=$base+['rows'=>IAHWidgetManager::rows($kind,$ids,$config,$rules,$commandsAllowed,$read,IAHWidgetManager::extendedBlindActionsAvailable()),
             'status'=>is_array($ctx['catalog']??null)?'':'RoomsCatalog PROD nicht lesbar'];
@@ -603,6 +624,14 @@ trait IAHWidgetTrait
             $recent[$rid]=time();$this->widgetWrite('WidgetRequests',array_slice($recent,-200,null,true));
             $d['lastAction']=time();$d['seen']=time();$devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
             $this->SetBuffer('WidgetForce','1');$this->SetTimerInterval('WidgetRefresh',3*1000);
+            if($kind==='general'){
+                if(!$session||count($args)!==3||!in_array($args[2],['home','webfront','tile'],true)
+                    ||($args[2]==='tile'&&!$this->ReadPropertyBoolean('TileTestEnabled'))){
+                    $log('general_navigation_denied');return '{}';
+                }
+                $log('general_open_'.$args[2]);
+                return $reply(['navigation'=>$args[2]]);
+            }
             if($kind==='music') {
                 if(count($args)!==3||!in_array($args[2],['open','pause','resume','previous','next','stop'],true)){$log('music_command_invalid');return '{}';}
                 $musicArgs=$args[2]==='open'?['GetHaus','hausmusik']:['iahHausmusik','control',$args[2]];

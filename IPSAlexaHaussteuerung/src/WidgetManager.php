@@ -6,7 +6,7 @@ require_once __DIR__.'/../../libs/JalousieCore.php';
 final class IAHWidgetManager
 {
     public const NAMESPACE = 'iah.home.widgets';
-    public const PACKAGES = ['IAHJalousien'=>'blinds','IAHLicht'=>'lights','IAHHausmusik'=>'music'];
+    public const PACKAGES = ['IAHJalousien'=>'blinds','IAHLicht'=>'lights','IAHHausmusik'=>'music','IAHAllgemein'=>'general'];
     public const FLOORS = ['OG'=>'Obergeschoss','EG'=>'Erdgeschoss','KG'=>'Keller','ALL'=>'Ganzes Haus'];
     public const ACTIONS = ['blinds'=>['Auf','Zu','Beschatten','Mitte','Lüften','Stop'],'lights'=>['Ein','Aus']];
 
