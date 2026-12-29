@@ -571,5 +571,16 @@ $module->SetBuffer('Queue','[]');
 $restore=$module->HouseTransfer('restore');
 runtimeCheck($beforeOld===$cfgs,'restore legacy bindings with house');
 runtimeCheck($original===[$actions,$targets,$eventStates,$module->props,$calls],'whole house restore '.$restore);
+$testEvent=['ref'=>'x','mappingSeal'=>'a','result'=>'feedback_timeout','at'=>221,'queued'=>99,'positionSent'=>100,
+    'startPosition'=>0,'group'=>'NAMED:one','batch'=>'batch1','title'=>'Test','scene'=>'run','target'=>['position'=>100,'tilt'=>0]];
+$initial=IJSBlindProgress::timing([],'x','a',30);
+runtimeCheck($initial['waitSeconds']===120,'protect 77 second stroke');
+$late=IJSBlindProgress::late($testEvent,['value'=>99,'updated'=>236],['value'=>0,'updated'=>90],240);
+runtimeCheck($late['result']==='feedback_timeout'&&$late['positionOK']&&!$late['tiltOK'],'late position does not confirm stale tilt');
+$late=IJSBlindProgress::late($late,['value'=>99,'updated'=>236],['value'=>0,'updated'=>242],243);
+runtimeCheck($late['result']==='feedback_late'&&$late['travelSeconds']===136,'late target recorded');
+runtimeCheck(IJSBlindProgress::timing([$late],'x','a',30)['waitSeconds']===166&&IJSBlindProgress::timing([$late],'x','b',30)['samples']===0,'learn per approved mapping');
+$progress=IJSBlindProgress::summary([$late],[],['x'=>'a']);
+runtimeCheck($progress['scenes']['NAMED:one']['members']['x']['tiltOK']&&str_contains($progress['scenes']['NAMED:one']['label'],'1/1'),'scene status in report');
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
 
