@@ -760,7 +760,7 @@ class IPSJalousieSteuerung extends IPSModule
                     $windHold=(bool)array_intersect(['house_wind_hold','office_wind_hold'],$issues);
                     if($windHold)++$held;
                     $item['windHoldLabel']=$windHold?$windText:'';
-                    $test=$tests[$ref]??[];
+                    $test=array_intersect($issues,['mapping_not_confirmed_or_changed','catalog_mapping_changed'])?[]:($tests[$ref]??[]);
                     $outcome=match($test['result']??null){
                         null=>'pending','feedback_target_observed'=>'observed',default=>'failed'
                     };

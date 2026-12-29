@@ -48,9 +48,9 @@ trait IAHBlindViews
         if(count($links)!==1||($b&&$b['link']!==$links[0]))return $info+['state'=>'link_missing_or_ambiguous'];
         $info['link']=$links[0];
         // Keep existing linked controls informative while the command path stays blocked.
-        if(!$office&&!$native&&$b&&!empty($item['windHoldLabel'])&&$this->GetIDForIdent($ident)===$b['control']
+        if(!$office&&!$native&&$b&&isset($item['windHoldLabel'])&&$this->GetIDForIdent($ident)===$b['control']
             &&IPS_GetLink($b['link'])['TargetID']===$b['control']){
-            $label=preg_replace_callback('/Windwartezeit (\d+):(\d+)/',static fn($m)=>'Windwartezeit ca. '.((int)$m[1]+((int)$m[2]>0?1:0)).' Min.',$item['windHoldLabel']);
+            $label=preg_replace_callback('/Windwartezeit (\d+):(\d+)/',static fn($m)=>'Windwartezeit ca. '.((int)$m[1]+((int)$m[2]>0?1:0)).' Min.',$item['windHoldLabel']?:'Gesperrt');
             $name=$m['title'].' · '.$label;
             if(IPS_GetName($b['control'])!==$name)IPS_SetName($b['control'],$name);
         }

@@ -50,6 +50,12 @@ $catalog=IAHLightingCatalog::setRule($catalog,$rows[$a]['path'],['statusFeedback
 $changed=IAHLightingCatalog::rows($catalog);
 ensure($changed[$a]['ids']['status']===12&&$changed[$a]['ids']['legacyStatus']===1&&$changed[$a]['ids']['command']===2,'feedback override does not change command');
 $dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));
+function IPS_InstanceExists(int $id):bool{return $id===29042;}
+function IPS_GetInstance(int $id):array{return ['ModuleInfo'=>['ModuleID'=>'mock-utils']];}
+function IPS_GetModule(string $id):array{return ['ModuleName'=>'Utils','LibraryID'=>'mock-library'];}
+function IPS_GetLibraryList():array{return ['mock-library'];}
+function IPS_GetLibrary(string $id):array{return ['Name'=>'Test library'];}
+function IPS_GetName(int $id):string{return 'Test instance';}
 function IPS_GetKernelDir():string{return $GLOBALS['dir'];}
 $j=new IAHDiagnosticJournal(7);
 try {
@@ -365,6 +371,8 @@ try {
     foreach(['a.log','b.txt'] as $name)file_put_contents($dir.'/overlap/'.$name,$sample."\n".str_replace('21:12:24','21:39:30',$sample)."\n");
     $logs=IAHUnifiedHouseDiagnostics::systemWarnings($dir.'/overlap');
     ensure(count($logs['messages'])===2&&count($logs['queueWarnings'])===2&&isset($logs['queueWarnings'][0]['origin']),'distinct queue times and origin');
+    $origin=$logs['queueWarnings'][0]['origin'];
+    ensure($origin['resolved']&&$origin['moduleName']==='Utils'&&$origin['libraryName']==='Test library','resolve module and library from metadata');
     $detached=new class extends IPSHomeDiagnostics {
         public function ReadPropertyInteger(string $name):int{
             if($name==='Interval')throw new RuntimeException('InstanceInterface is not available');
