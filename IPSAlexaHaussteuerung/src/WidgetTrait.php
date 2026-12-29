@@ -176,7 +176,7 @@ trait IAHWidgetTrait
         if(!$this->ReadPropertyBoolean('GeneralBrowserFullscreen'))return $url;
         $ticket=bin2hex(random_bytes(24));
         $device['screenTicket']=['hash'=>hash('sha256',$ticket),'target'=>$target,'id'=>$id,'until'=>time()+60];
-        return rtrim($base,'/').'/hook/iah-visu-'.$this->InstanceID.'?v=77#'.$ticket;
+        return rtrim($base,'/').'/hook/iah-visu-'.$this->InstanceID.'?v=80#'.$ticket;
     }
 
     private function widgetRedeemScreen(string $ticket): ?array
@@ -206,7 +206,9 @@ trait IAHWidgetTrait
         }finally{IPS_SemaphoreLeave($lock);}
     }
 
-    protected function ProcessHookData(): void
+    // Symcon generates HookInstance::ProcessHookData() without a return type.
+    // Keep this method untyped so the generated override is compatible.
+    protected function ProcessHookData()
     {
         header('Referrer-Policy: no-referrer');
         header('X-Content-Type-Options: nosniff');
