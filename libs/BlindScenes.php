@@ -9,7 +9,41 @@ final class IJSNamedScenes
         return $m['ref'].':'.(int)$m['legacyAction'];
     }
 
-    public static function read(string $raw,array $mapped): array
+    private static function rows(string $text):array
+    {
+        $rows=json_decode($text,true);
+        if(!is_array($rows)||!array_is_list($rows))throw new InvalidArgumentException('Ungültige Szenenliste.');
+        return $rows;
+    }
+
+    private static function title(array $row):string
+    {
+        $name=trim((string)($row['name']??''));
+        if(!preg_match('/^[^<>\x00-\x1f]{1,60}$/uD',$name))throw new InvalidArgumentException('Namen mit 1 bis 60 Zeichen eingeben.');
+        return $name;
+    }
+
+    private static function custom(array $row):array
+    {
+        $p=IAHJalousieCore::presetOverride($row['position']??null);
+        $t=IAHJalousieCore::presetOverride($row['tilt']??-1);
+        if($p<0||$t< -1)throw new InvalidArgumentException('Position 0 bis 100 und Lamelle -1 bis 100 eingeben.');
+        return ['position'=>$p,'tilt'=>$t===-1?null:$t];
+    }
+
+    public static function profiles(string $text):array
+    {
+        $out=[];
+        foreach(self::rows($text) as $row){
+            $name=self::title($row);
+            $id='profile:'.hash('sha256',$name);
+            if(isset($out[$id]))throw new InvalidArgumentException('Profil doppelt: '.$name);
+            $out[$id]=['name'=>$name,'target'=>self::custom($row)];
+        }
+        return $out;
+    }
+
+    public static function read(string $raw,array $mapped,string $programs='[]',string $profiles='[]'): array
     {
         $rows=json_decode($raw,true);
         $groups=[];$out=[];
@@ -33,6 +67,52 @@ final class IJSNamedScenes
             $group='NAMED:'.hash('sha256',serialize($item));
             $out[$group]=['title'=>$item['title'],'ident'=>'Named'.$id,'refs'=>array_keys($item['members'])];
         }
+        $presets=self::profiles($profiles);
+        $names=array_column($out,'title');
+        foreach(self::rows($programs) as $row){
+            $name=self::title($row);
+            if(in_array($name,$names,true))throw new InvalidArgumentException('Szenenname doppelt: '.$name);
+            $names[]=$name;
+            $members=$row['members']??[];
+            if(!is_array($members)||!array_is_list($members))throw new InvalidArgumentException('Zuordnung prüfen: '.$name);
+            if(!$members)continue; // Draft: a name may be saved before assigning devices.
+            $targets=[];$keys=[];
+            foreach($members as $entry){
+                $key=(string)($entry['member']??'');
+                $ref=explode(':',$key,2)[0];
+                $m=$mapped[$ref]??null;
+                if(!$m||empty($m['legacyAction'])||self::option($m)!==$key||!in_array($m['floor']??'',['EG','OG'],true))
+                    throw new InvalidArgumentException($name.' – Jalousie erneut auswählen.');
+                $label=$name.' · '.($m['title']??$ref);
+                if(isset($targets[$ref]))throw new InvalidArgumentException($label.' doppelt.');
+                $mode=$entry['mode']??'';
+                $target=match($mode){
+                    'custom'=>self::custom($entry),
+                    'open','close','middle','vent','shade'=>IAHJalousieCore::target($m,'DEVICE:'.$ref,$mode),
+                    default=>$presets[$mode]['target']??null
+                };
+                if(!$target||($mode==='shade'&&($m['shadePolicy']??'none')!=='shade'))
+                    throw new InvalidArgumentException($label.' – Ziel oder Profil nicht verfügbar.');
+                $lo=IAHJalousieCore::percent($m['openPosition']??null);
+                $hi=IAHJalousieCore::percent($m['closedPosition']??null);
+                if($lo===null||$hi===null||$lo===$hi||$target['position']<min($lo,$hi)||$target['position']>max($lo,$hi))
+                    throw new InvalidArgumentException($label.' – Position außerhalb des Fahrbereichs.');
+                if($target['tilt']!==null&&empty($m['tiltSet']))throw new InvalidArgumentException($label.' – keine Lamelle, bitte -1 wählen.');
+                $targets[$ref]=$target;$keys[$ref]=[$key,$mode];
+            }
+            ksort($targets);ksort($keys);
+            $group='NAMED:'.hash('sha256',serialize([$name,$keys,$targets]));
+            $out[$group]=['title'=>$name,'ident'=>'Named'.substr(hash('sha256','program:'.$name),0,24),
+                'refs'=>array_keys($targets),'targets'=>$targets];
+        }
         return $out;
+    }
+
+    public static function target(array $m,array $def,string $scene):?array
+    {
+        $ref=$m['ref']??'';
+        if(!in_array($ref,$def['refs']??[],true))return null;
+        if(isset($def['targets'])&&$scene!=='stop')return $scene==='run'?($def['targets'][$ref]??null):null;
+        return IAHJalousieCore::target($m,'DEVICE:'.$ref,$scene);
     }
 }

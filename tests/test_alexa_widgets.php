@@ -232,7 +232,7 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
         };
         $checkNavigation($doc);
         widgetCheck($roomButtons===6&&$backButtons===1,'all room labels, arrows and back covered');
-        widgetCheck($manifest['manifest']['version']==='1.8.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
+        widgetCheck($manifest['manifest']['version']==='1.9.0'&&!str_contains($serialized,'Keller')&&!str_contains($serialized,'"KG"'),'new widget removes cellar');
         widgetCheck(str_contains($serialized,'PageKey')&&str_contains($serialized,'Offset')&&str_contains($serialized,'SetValue'),'local navigation and pagination');
         widgetCheck(count(array_filter($commands,static fn($c)=>str_contains((string)($c['arguments'][3]??''),'state.details[PageKey]')))===18,'three dynamic detail rows with six actions');
     }
@@ -579,7 +579,7 @@ $windTest['officeWind']=['at'=>time(),'remainingSeconds'=>450];
 $GLOBALS['widgetValues'][801]=json_encode($windTest);
 widgetCheck(str_contains($probePanel($probeEcho)['can_blinds'],'Windsperre'),'wind hold visible');
 $GLOBALS['widgetValues'][801]=$savedReport;
-foreach(['blocked','ready','warning','stop','invalid','door','ambiguous','named','central','expired'] as $case){
+foreach(['blocked','ready','warning','stop','invalid','door','ambiguous','named','central','expired','preview','program'] as $case){
     passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/test_blind_renderer.php').' '.$case,$exitCode);
     widgetCheck($exitCode===0,'blind renderer '.$case);
 }
@@ -602,6 +602,16 @@ $GLOBALS['nativeWidgetCalls']=[];$GLOBALS['widgetBlindConfig']=$detailCfg;$clear
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','ALL',1,$sceneRow['hash1']],'central-expired'));
 widgetCheck($GLOBALS['nativeWidgetCalls']===[],'removed scene cannot run');
 $clearRate();
+$customCfg=$detailCfg;
+$customCfg['ScenePrograms']=json_encode([['name'=>'Morgen','members'=>[
+    ['member'=>IJSNamedScenes::option($detailMappings[0]),'mode'=>'custom','position'=>32,'tilt'=>-1],
+    ['member'=>IJSNamedScenes::option($detailMappings[2]),'mode'=>'close']]]]);
+$GLOBALS['widgetBlindConfig']=$customCfg;
+$programRow=(new ReflectionMethod($fake,'widgetSnapshot'))->invoke($fake,'blinds',$ctx,[])['details']['SCENES']['rows'][0];
+widgetCheck($programRow['program']&&$programRow['actionRun']&&!isset($programRow['hash0']),'explicit run button only');
+$fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','ALL',0,$programRow['hashRun']],'program-run'));
+widgetCheck(count($GLOBALS['nativeWidgetCalls'])===1&&$GLOBALS['nativeWidgetCalls'][0][2]==='run','widget executes diverse positions');
+$GLOBALS['nativeWidgetCalls']=[];$GLOBALS['widgetBlindConfig']=$detailCfg;$clearRate();
 $fake->HandleWidgetEvent($req(['iahWidgetV1','blinds','rule','OG',1,$token],'wrong-detail-floor'));
 widgetCheck($GLOBALS['nativeWidgetCalls']===[],'wrong floor rejected');
 $clearRate();

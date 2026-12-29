@@ -9,7 +9,7 @@ function IJS_VisualRoutes($id,$catalog){
     return json_encode([20090=>['control'=>43,'feedback'=>23,'office'=>false],21=>['control'=>42,'feedback'=>22,'office'=>false,
         'windHold'=>in_array($GLOBALS['scenario'],['blocked','stop'],true)?'Die Windwartezeit läuft noch.':'']]);
 }
-function IJS_NamedSceneRoutes($id,$catalog){return json_encode([['title'=>'Abend','group'=>'NAMED:'.str_repeat('a',64)]]);}
+function IJS_NamedSceneRoutes($id,$catalog){return json_encode([['program'=>in_array($GLOBALS['scenario'],['program','preview'],true),'title'=>'Abend','group'=>'NAMED:'.str_repeat('a',64)]]);}
 function IJS_ExecuteScene($id,$group,$scene){
     $GLOBALS['calls'][]=[$id,$group,$scene];
     return '2 Aufträge vorgemerkt (noch nicht bestätigt).';
@@ -54,8 +54,9 @@ if(in_array($scenario,['door','ambiguous','named'],true)){
     }
     $_IPS['payload']=json_encode($request);
 }
-if(in_array($scenario,['central','expired'],true)){
+if(in_array($scenario,['central','expired','program','preview'],true)){
     $request=json_decode($_IPS['payload'],true);
+    if($scenario==='program')$request['args1']='jalousie.run';
     $namedId='szene.ijs_'.hash('sha256','40|NAMED:'.str_repeat('a',64));
     $request['args2']=$namedId.($scenario==='expired'?'x':'');
     $_IPS['payload']=json_encode($request);
@@ -69,6 +70,10 @@ if(in_array($scenario,['door','ambiguous','named'],true)){
     return;
 }
 if(isset($namedId)){
+    if(in_array($scenario,['program','preview'],true)){
+        if($result['apl']['doc']['type']!=='APL'||$calls!==($scenario==='preview'?[]:[[40,'NAMED:'.str_repeat('a',64),'run']]))throw new RuntimeException('preview and execute');
+        return;
+    }
     $listed=$result['apl']['ds']['imageListData']['scenes'];
     if($listed[0]['title']!=='Abend'||$listed[0]['id']!==$namedId||$calls!==($scenario==='expired'?[]:[[40,'NAMED:'.str_repeat('a',64),'close']]))
         throw new RuntimeException('Alexa named scenes');

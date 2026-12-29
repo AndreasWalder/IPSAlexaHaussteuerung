@@ -105,3 +105,11 @@ Unter Jalousie- und Beschattungssteuerung → Zentrale Jalousien-Szenen pro gew�
 Nach Übernehmen jede gewünschte Variable „Szene · Name“ aus der Jalousiesteuerung im WebFront verlinken. Eine Änderung der Mitglieder erhält den Link. Nach Umbenennen die neue Variable verlinken. Die Alexa-Jalousievisualisierung ergänzt diese Gruppen bei den Szenen mit Auf und Zu. Bestehende Katalog-Szenen bleiben erhalten, daher eindeutige Namen verwenden.
 
 Das vorhandene IAHJalousien-Widget auf Version 1.8.0 bringen und das APL-Dokument ersetzen. Die Widget-Detailsteuerung und den Jalousiecontroller in der Alexa-Instanz verwenden. Daten synchronisieren und das Widget an die Echos senden. Kein neues Patami-Protokoll. Die vorherige Widgetversion benötigt weiterhin die Aktualisierung des APL-Dokuments.
+
+## Jalousien 1.9.0 · Build 89
+
+Unter „Zentrale Jalousien-Szenen“ wird jede Szene einmal angelegt. In der Zeile „Jalousien und Ziele“ werden die gewünschten Geräte hinzugefügt. Jede Jalousie kann in jeder Szene ein anderes Ziel haben. Ein leerer Entwurf bleibt ohne Bedienvariable.
+
+„Offen“, „Geschlossen“, „Beschattung“, „Mitte“ und „Lüften“ verwenden die zugehörigen Gerätevorgaben. „Eigene Werte“ verwendet nur die Prozentfelder derselben Zeile. Lamelle -1 überspringt den Lamellenbefehl. 0 sendet ausdrücklich 0 %. Position wird zuerst angefahren, die Lamelle erst nach neuer Positionsrückmeldung. Für Rollläden ohne Lamelle -1 wählen. Wiederverwendbare Profile vor der Zuordnung speichern und das Formular neu öffnen.
+
+Im Widget 1.9.0 und im WebFront „Ausführen“ oder „Stopp“ verwenden. Die vorhandene Alexa-Jalousieansicht öffnet für neue Szenen beim Antippen von Auf oder Zu erst ein Menü mit Ausführen und Stopp. Die bisherigen Gruppen aus Build 88 behalten ihre gemeinsamen Befehle. Die Wintergarten-Tür wird nur durch eine eigene Zuordnungszeile in eine Szene aufgenommen. Geänderte Ziele erfordern eine aktuelle Anzeige.
