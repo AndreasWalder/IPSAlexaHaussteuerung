@@ -50,6 +50,12 @@ $catalog=IAHLightingCatalog::setRule($catalog,$rows[$a]['path'],['statusFeedback
 $changed=IAHLightingCatalog::rows($catalog);
 ensure($changed[$a]['ids']['status']===12&&$changed[$a]['ids']['legacyStatus']===1&&$changed[$a]['ids']['command']===2,'feedback override does not change command');
 $dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));
+function IPS_InstanceExists(int $id):bool{return $id===29042;}
+function IPS_GetInstance(int $id):array{return ['ModuleInfo'=>['ModuleID'=>'mock-utils']];}
+function IPS_GetModule(string $id):array{return ['ModuleName'=>'Utils','LibraryID'=>'mock-library'];}
+function IPS_GetLibraryList():array{return ['mock-library'];}
+function IPS_GetLibrary(string $id):array{return ['Name'=>'Test library'];}
+function IPS_GetName(int $id):string{return 'Test instance';}
 function IPS_GetKernelDir():string{return $GLOBALS['dir'];}
 $j=new IAHDiagnosticJournal(7);
 try {
@@ -79,6 +85,11 @@ $floorRows=[
     'og'=>['kind'=>'light','room'=>'og_wc','roomLabel'=>'OG WC','title'=>'WC Spiegel','floor'=>'Obergeschoss','ids'=>['status'=>23,'command'=>24],'rule'=>[],'group'=>'switches'],
     'other'=>['kind'=>'light','room'=>'kueche','roomLabel'=>'Küche','title'=>'Küche Anrichte','ids'=>['brightness'=>25,'status'=>26],'rule'=>[],'group'=>'dimmers']
 ];
+$counter=['counter'=>['kind'=>'light','room'=>'kueche','title'=>'Küche Licht Theke dimmen','ids'=>['status'=>45361,'brightness'=>59137]]];
+$hue=['instance'=>41087,'kind'=>'group','module'=>'HUE Grouped Light','name'=>'Küche Grouped_light','properties'=>['status'=>[['id'=>45361]],'brightness'=>[['id'=>59137]]]];
+ensure(IAHLightingBindings::reviewBindings($counter,[$hue])===['proposals'=>[],'conflicts'=>[]],'confirmed group only');
+$hue['instance']++;
+ensure(count(IAHLightingBindings::reviewBindings($counter,[$hue])['conflicts'])===1,'changed group still reviewed');
 $floorInventory=[
     ['kind'=>'knx_status','module'=>'KNX DPT 1','instance'=>15,'name'=>'EG WC Spiegel Status','properties'=>['status'=>[['id'=>21]]]],
     ['kind'=>'knx_status','module'=>'KNX DPT 1','instance'=>16,'name'=>'OG WC Spiegel Status','properties'=>['status'=>[['id'=>23]]]],
@@ -355,6 +366,13 @@ try {
     ensure(IAHUnifiedHouseDiagnostics::blindInventory($snap,$expected)===null,'no stale controller inventory');
     $q=IAHUnifiedHouseDiagnostics::queueWarning('29.12.2026 21:12:24 | WARNING | Instanz #29042 (Utils) verarbeitet ihre Nachrichten nicht: 10000 Nachrichten warten in ihrer Warteschlange.');
     ensure($q['instance']===29042&&$q['queuedAtWarning']===10000,'queue log evidence');
+    $sample='29.12.2026 21:12:24 | WARNING | Instanz #29042 (Utils) verarbeitet ihre Nachrichten nicht: 10000 Nachrichten warten in ihrer Warteschlange.';
+    mkdir($dir.'/overlap',0700,true);
+    foreach(['a.log','b.txt'] as $name)file_put_contents($dir.'/overlap/'.$name,$sample."\n".str_replace('21:12:24','21:39:30',$sample)."\n");
+    $logs=IAHUnifiedHouseDiagnostics::systemWarnings($dir.'/overlap');
+    ensure(count($logs['messages'])===2&&count($logs['queueWarnings'])===2&&isset($logs['queueWarnings'][0]['origin']),'distinct queue times and origin');
+    $origin=$logs['queueWarnings'][0]['origin'];
+    ensure($origin['resolved']&&$origin['moduleName']==='Utils'&&$origin['libraryName']==='Test library','resolve module and library from metadata');
     $detached=new class extends IPSHomeDiagnostics {
         public function ReadPropertyInteger(string $name):int{
             if($name==='Interval')throw new RuntimeException('InstanceInterface is not available');

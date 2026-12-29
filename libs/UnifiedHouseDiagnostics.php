@@ -256,10 +256,32 @@ final class IAHUnifiedHouseDiagnostics
         return ['instance'=>(int)$id[1],'loggedAt'=>$at[0]??null,'queuedAtWarning'=>isset($count[1])?(int)$count[1]:null];
     }
 
+    private static function queueOrigin(int $id):array
+    {
+        $origin=['resolved'=>false];
+        try{
+            if(!IPS_InstanceExists($id))return $origin;
+            $info=IPS_GetInstance($id)['ModuleInfo']??[];
+            $origin['instanceName']=self::redact(IPS_GetName($id));
+            $origin['moduleId']=$info['ModuleID']??'';
+            $origin['moduleName']=$info['ModuleName']??'';
+            if(!$origin['moduleId'])return $origin;
+            $module=IPS_GetModule($origin['moduleId']);
+            $origin['moduleName']=$module['ModuleName']??$origin['moduleName'];
+            $origin['resolved']=$origin['moduleName']!=='';
+            $library=$module['LibraryID']??'';
+            if($library&&in_array($library,IPS_GetLibraryList(),true)){
+                $origin['libraryId']=$library;
+                $origin['libraryName']=IPS_GetLibrary($library)['Name']??null;
+            }
+        }catch(Throwable $e){}
+        return $origin;
+    }
+
     public static function systemWarnings(string $dir): array
     {
         $files=array_merge(glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.log')?:[],glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.txt')?:[]);
-        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];$alexaRender=[];$queues=[];
+        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];$alexaRender=[];$queues=[];$seen=[];
         foreach(array_reverse(array_slice($files,0,3)) as $path){
             if(!is_file($path)||!is_readable($path))continue;
             $h=@fopen($path,'rb');if(!$h)continue;
@@ -268,6 +290,13 @@ final class IAHUnifiedHouseDiagnostics
                 if(fseek($h,$offset)!==0)continue;
                 if($offset)fgets($h);
                 while(($line=fgets($h))!==false){
+                    // Overlapping log files can contain the same timestamped entry.
+                    if(!preg_match('/warning|warnung|fatal|error|fehler|konnte daten nicht konvertieren|timerpool|Warteschlange|MessageSink|message queue|verarbeitet ihre Nachrichten nicht|HueDim\.|ROUTE_ALL|ExternalHTML\./i',$line))continue;
+                    if(preg_match('/\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}/',$line)){
+                        $key=hash('sha256',trim($line));
+                        if(isset($seen[$key]))continue;
+                        $seen[$key]=true;
+                    }
                     if(($queue=self::queueWarning($line))!==null){
                         $queues[]=$queue;
                         if(count($queues)>50)array_shift($queues);
@@ -281,6 +310,12 @@ final class IAHUnifiedHouseDiagnostics
                 }
             }finally{fclose($h);}
         }
+        $origins=[];
+        foreach($queues as &$entry){
+            $id=$entry['instance'];
+            $entry['origin']=$origins[$id]??=self::queueOrigin($id);
+        }
+        unset($entry);
         return ['queueWarnings'=>$queues,'queueSource'=>'Protokollmeldungen, kein Live-Warteschlangenstand','state'=>$files?'bounded_local_log':'not_available','messages'=>$result,'alexaRenderMessages'=>array_values(array_unique($alexaRender)),'note'=>'Bis zu 100 relevante lokale Warnungen und separat bis zu 50 Alexa-Renderzeilen, zuletzt gelesene Dateien; keine vollständige Meldungshistorie.'];
     }
 }

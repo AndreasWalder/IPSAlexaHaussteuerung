@@ -35,6 +35,21 @@ final class IAHOfficeWind
         return ['active'=>$active,'at'=>$now,'since'=>$active?$since:0,'valid'=>$valid,'windLimit'=>$windLimit,'gustLimit'=>$gustLimit];
     }
 
+    public static function label(array $state,int $now):string
+    {
+        $age=$now-($state['at']??0);
+        if($age<0||$age>25)return 'Windprüfung ausstehend';
+        if(empty($state['alarm']))return 'Wind ruhig';
+        if(isset($state['remainingSeconds'])){
+            $left=max(0,$state['remainingSeconds']-$age);
+            return $left?sprintf('Windwartezeit %02d:%02d',intdiv($left,60),$left%60):'Windprüfung ausstehend';
+        }
+        $labels=['wind_invalid'=>'Windwert fehlt oder veraltet','gust_invalid'=>'Böenwert fehlt oder veraltet',
+            'wind_alarm'=>'Windgrenze erreicht','gust_alarm'=>'Böengrenze erreicht',
+            'wind_limit_missing'=>'Windgrenze fehlt','gust_limit_missing'=>'Böengrenze fehlt'];
+        return implode(', ',array_map(static fn($r)=>$labels[$r]??$r,$state['reason']??['Messung fehlt']));
+    }
+
     public static function evaluate(array $before,array $wind,array $gust,float $w,float $g,int $age,int $now):array
     {
         $reason=[];
@@ -52,7 +67,16 @@ final class IAHOfficeWind
             $since=$gap>=0&&$gap<=25&&($before['since']??0)>0?$before['since']:$now;
             if($now-$since<600)$reason[]='calm_wait';
         }
-        return ['at'=>$now,'alarm'=>(bool)$reason,'reason'=>$reason,'since'=>$reason?$since:0,
+        $remaining=in_array('calm_wait',$reason,true)?max(0,600-($now-$since)):null;
+        $cause=match(true){
+            !$reason=>'clear',
+            $remaining===null=>'weather',
+            !$before=>'startup',
+            $gap<0||$gap>25=>'monitor_gap',
+            default=>'recovery'
+        };
+        if($cause==='recovery'&&$since!==$now)$cause=$before['cause']??'recovery';
+        return ['remainingSeconds'=>$remaining,'cause'=>$cause,'at'=>$now,'alarm'=>(bool)$reason,'reason'=>$reason,'since'=>$reason?$since:0,
             'wind'=>$wind,'gust'=>$gust,'windMax'=>$w,'gustMax'=>$g,'maxAge'=>$age];
     }
 

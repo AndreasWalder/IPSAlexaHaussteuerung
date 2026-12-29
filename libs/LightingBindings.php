@@ -133,6 +133,16 @@ final class IAHLightingBindings
                 if(!$same&&$sourceRooms&&!isset($sourceRooms[$row['room']])) $exact=false;
                 if(!$same&&($device['kind']??'')!=='knx_status'&&count($roomsByName[self::cleanName($row['title'],true)]??[])>1&&!isset($sourceRooms[$row['room']])) $exact=false;
                 if(!$exact) {
+                    // Confirmed kitchen counter group. Suppress only the name mismatch.
+                    // Do not propose any additional properties through this exception.
+                    if($row['room']==='kueche'&&$row['title']==='Küche Licht Theke dimmen'
+                        &&$device['instance']===41*1000+87&&$device['kind']==='group'
+                        &&strcasecmp($device['module']??'','HUE Grouped Light')===0
+                        &&$device['name']==='Küche Grouped_light'
+                        &&($ids['brightness']??0)===59*1000+137&&($ids['status']??0)===45*1000+361
+                        &&array_column($device['properties']['brightness']??[],'id')===[$ids['brightness']]
+                        &&array_column($device['properties']['status']??[],'id')===[$ids['status']]
+                        &&count($sourceRooms)===1)continue;
                     if($same&&($device['kind']??'')!=='knx_status') $conflicts[]=['ref'=>$ref,'room'=>$row['room'],'roomLabel'=>$row['roomLabel']??$row['room'],
                         'title'=>$row['title'],'source'=>$device['name'],'sourceKind'=>$device['kind'],'instance'=>$device['instance'],
                         'mappedIds'=>$shared,'note'=>'Vorhandene Instanzzuordnung, aber abweichender Gerätename. Erst physisch prüfen; Zusatzvariablen nicht automatisch vorschlagen.'];
