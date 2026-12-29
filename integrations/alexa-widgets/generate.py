@@ -1,4 +1,4 @@
-"""Generate three static APL widget packages. No credentials or device data."""
+"""Generate four static APL widget packages. No credentials or device data."""
 import json
 from pathlib import Path
 ROOT=Path(__file__).parent/'skill-package'/'dataStorePackages'
@@ -177,6 +177,9 @@ def write(path,content):
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(content,ensure_ascii=False,indent=2)+'\n')
 def main():
+    general=ROOT/'IAHAllgemein'
+    for name in ('manifest.json','documents/document.json','datasources/default.json','presentations/default.tpl'):
+        write(general/name,json.loads((Path(__file__).parent/'general'/name).read_text(encoding='utf-8')))
     for package,kind,title in [('IAHJalousien','blinds','Jalousien'),('IAHLicht','lights','Licht'),('IAHHausmusik','music','Hausmusik')]:
         root=ROOT/package
         if kind=='blinds':

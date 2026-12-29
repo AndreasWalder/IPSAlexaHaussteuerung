@@ -179,6 +179,14 @@ foreach(IAHWidgetManager::PACKAGES as $package=>$kind) {
     widgetCheck($manifest['manifest']['id']===$package&&$manifest['manifest']['installStateChanges']==='INFORM','manifest');
     widgetCheck($doc['settings']['DataStore']['dataBindings'][0]['key']===$kind,'document binds exact server key');
     $commands=[];$walk=function($node)use(&$walk,&$commands){if(!is_array($node))return;if(($node['type']??'')==='SendEvent')$commands[]=$node;foreach($node as $child)if(is_array($child))$walk($child);};$walk($doc);
+    if($kind==='general'){
+        widgetCheck(count($commands)===4,'general command count');
+        foreach(['home','webfront','tile','refresh'] as $index=>$target){
+            widgetCheck($commands[$index]['arguments']===['iahWidgetV1','general',$target],'general target '.$target);
+            widgetCheck($commands[$index]['flags']['interactionMode']===($target==='refresh'?'INLINE':'STANDARD'),'general mode '.$target);
+        }
+        continue;
+    }
     widgetCheck(count(array_filter($commands,static fn($c)=>($c['arguments']??null)===['iahWidgetV1',$kind,'pair']&&($c['flags']['interactionMode']??null)==='STANDARD'))===1,'refresh starts real standard interaction');
     if($kind==='blinds'){
         $serialized=json_encode($doc);
@@ -250,6 +258,19 @@ $req=static function(array $args,string $rid)use($env):string {
     return json_encode($env+['request'=>['type'=>'Alexa.Presentation.APL.UserEvent','arguments'=>$args,
         'requestId'=>$rid,'timestamp'=>gmdate('c')]],JSON_THROW_ON_ERROR);
 };
+foreach(['home','webfront','tile'] as $target){
+    $general=new FakeWidgets($catalog,$rules);
+    $general->props['WidgetGeneral']=true;
+    $general->props['TileTestEnabled']=true;
+    $general->HandleWidgetEvent($req(['iahWidgetV1','general','refresh'],'register-'.$target));
+    $open=json_decode($req(['iahWidgetV1','general',$target],'open-'.$target),true);
+    $open['session']=['sessionId'=>'amzn1.echo-api.session.test'];
+    $input=json_encode($open,JSON_THROW_ON_ERROR);
+    widgetCheck($general->HandleWidgetEvent($input)==='{}','pending general denied');
+    $general->SetWidgetDevice($id['key'],'Echo Test',true);
+    widgetCheck(json_decode($general->HandleWidgetEvent($input),true)===['navigation'=>$target],'general navigation '.$target);
+    widgetCheck($general->HandleWidgetEvent($input)==='{}','general replay denied');
+}
 $tap=['iahWidgetV1','blinds','rule','EG',1,$r['hash']];
 $fake->HandleWidgetEvent($req($tap,'before-refresh'));
 widgetCheck($GLOBALS['widgetScriptCalls']===[],'unknown device denied');

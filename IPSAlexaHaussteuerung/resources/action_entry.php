@@ -1547,6 +1547,7 @@ function Execute($request = null)
         // --------- Config laden ---------
         $instanceId = $instanceIdEarly > 0 ? $instanceIdEarly : iah_get_instance_id();
         // IAH_WIDGET_V1_BEGIN
+        unset($iahGeneralTarget);
         // Widget events are separate from regular voice/APL routing. The Alexa gateway
         // verifies the request before calling Execute; the module additionally checks
         // configured skill ID, freshness, known device, approval and exact action.
@@ -1585,6 +1586,10 @@ function Execute($request = null)
                 if($hasSession&&($iahWidgetArgs[2]??null)==='pair'&&isset($widgetResult['pair'])){
                     return TellResponse::CreatePlainText($widgetResult['pair']==='approved'?'Echo ist bereits freigegeben.':'Echo ist angemeldet. Bitte in IP-Symcon freigeben.');
                 }
+                if($hasSession&&($iahWidgetArgs[1]??null)==='general'
+                    &&in_array($widgetResult['navigation']??null,['home','webfront','tile'],true)){
+                    $iahGeneralTarget=$widgetResult['navigation'];
+                }else{
                 $music=$widgetResult['music']??null;
                 if(!is_array($music))return null; // No speech/directive for INLINE events or lifecycle callbacks.
                 if(is_array($music['apl']??null)) {
@@ -1600,6 +1605,7 @@ function Execute($request = null)
                     return $response;
                 }
                 return TellResponse::CreatePlainText((string)($music['speech']??'Hausmusik nicht verfügbar.'));
+                }
             } catch(Throwable $e) {
                 $token=$widgetResult['music']['directive']['audioItem']['stream']['token']??'';
                 if(is_string($token)&&$token!==''&&function_exists('IAH_HausmusikRejectDirective'))
@@ -5018,6 +5024,22 @@ function Execute($request = null)
             $__route = 'external';
         }
         // IAH_EXTERNAL_ROUTE_V1_END
+        // IAH_GENERAL_ROUTE_BEGIN
+        if(isset($iahGeneralTarget)){
+            $selected=null;
+            $navForce=true;
+            $__route=match($iahGeneralTarget){'home'=>'main_launch','tile'=>'kacheltest','webfront'=>'external'};
+            if($iahGeneralTarget==='webfront'){
+                $selected='webfront';
+                $externalPages[$selected]=['title'=>'WebFront','pageKey'=>'webfront'];
+                if(empty($pageMappings[$selected]['value'])){
+                    $start=trim((string)($V['StartPage']??''));
+                    if(!preg_match('/^#[0-9]+$/D',$start))$start=(int)($V['WfcId']??0)>0?'#'.(int)$V['WfcId']:'';
+                    $pageMappings[$selected]=['type'=>'external_url','value'=>rtrim($baseUrl,'/').'/'.$start];
+                }
+            }
+        }
+        // IAH_GENERAL_ROUTE_END
 
         // --------- Lazy rooms nur wenn benötigt ---------
         $needsRooms = in_array($__route ?? '', ['main_launch','heizung','jalousie','licht','lueftung','geraete','bewaesserung'], true)
