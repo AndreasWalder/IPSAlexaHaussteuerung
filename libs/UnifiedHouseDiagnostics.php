@@ -281,7 +281,7 @@ final class IAHUnifiedHouseDiagnostics
     public static function systemWarnings(string $dir): array
     {
         $files=array_merge(glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.log')?:[],glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.txt')?:[]);
-        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];$alexaRender=[];$queues=[];$seen=[];
+        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];$alexaRender=[];$queues=[];$seen=[];$events=[];$reloads=[];
         foreach(array_reverse(array_slice($files,0,3)) as $path){
             if(!is_file($path)||!is_readable($path))continue;
             $h=@fopen($path,'rb');if(!$h)continue;
@@ -289,8 +289,40 @@ final class IAHUnifiedHouseDiagnostics
                 $offset=max(0,(int)filesize($path)-1024*1024);
                 if(fseek($h,$offset)!==0)continue;
                 if($offset)fgets($h);
+                $context=null;
                 while(($line=fgets($h))!==false){
+                    if(preg_match('/^(\\d{2}\\.\\d{2}\\.\\d{4} \\d{2}:\\d{2}:\\d{2})\\s*\\|\\s*(\\d+)\\s*\\|\\s*(\\w+)\\s*\\|\\s*([^|]+)\\|\\s*(.*)$/u',$line,$parts)){
+                        [, $stamp,$id,$level,$source,$message]=$parts;
+                        $context=null;
+                        if(trim($source)==='DataServer'&&preg_match('/(?:registriere|register).*?\\b(Patami|IAH|IJS|ACSWebHook|IHD)_/i',$message,$match)){
+                            $reloads[$stamp][strtolower($match[1])]=true;
+                            if(count($reloads)>100)array_shift($reloads);
+                        }
+                        if(in_array($level,['WARNING','ERROR','FATAL'],true)){
+                            $context=hash('sha256',trim($line));
+                            $events[$context]??=['at'=>$stamp,'id'=>(int)$id,'source'=>trim($source),'level'=>$level,
+                                'kind'=>match(true){
+                                    str_contains($message,'RefreshSelectedProgram')=>'program_request',
+                                    str_contains($message,'WidgetRefresh')=>'widget_refresh',
+                                    str_contains($message,'Warteschlange')=>'queue',
+                                    str_contains($message,'Verbindung verweigerte')=>'connection_refused',
+                                    str_contains($message,'Remotehost geschlossen')=>'remote_closed',
+                                    str_contains($message,'Zeitüberschreitung')=>'timeout',
+                                    str_contains($message,'Patami_')=>'patami_signature',
+                                    default=>'other'
+                                }];
+                            if(count($events)>100)array_shift($events);
+                        }
+                    }elseif($context!==null&&isset($events[$context])){
+                        if(str_contains($line,'InstanceInterface is not available')){
+                            $events[$context]['interfaceLost']=true;
+                            if(preg_match('~modules[\\\\/]+([a-z0-9_-]+)[\\\\/]+~i',$line,$m))$events[$context]['pathModule']=$m[1];
+                        }
+                        if(str_contains($line,'Request cannot be performed in the current operation state'))
+                            $events[$context]['stateRejected']=true;
+                    }
                     // Overlapping log files can contain the same timestamped entry.
+                    if(isset($source)&&trim($source)==='DataServer'&&$context===null&&str_contains($line,' | MESSAGE '))continue;
                     if(!preg_match('/warning|warnung|fatal|error|fehler|konnte daten nicht konvertieren|timerpool|Warteschlange|MessageSink|message queue|verarbeitet ihre Nachrichten nicht|HueDim\.|ROUTE_ALL|ExternalHTML\./i',$line))continue;
                     if(preg_match('/\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}/',$line)){
                         $key=hash('sha256',trim($line));
@@ -316,6 +348,20 @@ final class IAHUnifiedHouseDiagnostics
             $entry['origin']=$origins[$id]??=self::queueOrigin($id);
         }
         unset($entry);
-        return ['queueWarnings'=>$queues,'queueSource'=>'Protokollmeldungen, kein Live-Warteschlangenstand','state'=>$files?'bounded_local_log':'not_available','messages'=>$result,'alexaRenderMessages'=>array_values(array_unique($alexaRender)),'note'=>'Bis zu 100 relevante lokale Warnungen und separat bis zu 50 Alexa-Renderzeilen, zuletzt gelesene Dateien; keine vollständige Meldungshistorie.'];
+        foreach($events as &$event){
+            $id=$event['id'];
+            if($id)$event['origin']=$origins[$id]??=self::queueOrigin($id);
+            $time=strtotime($event['at']);
+            foreach($reloads as $stamp=>$families){
+                $dt=$time-strtotime($stamp);
+                if($dt>=0&&$dt<=30&&$dt<($event['registrationSecondsAgo']??31)){
+                    $event['registrationSecondsAgo']=$dt;
+                    $event['registeredPrefixes']=array_keys($families);
+                }
+            }
+        }
+        unset($event);
+        return ['incidents'=>array_values($events),'registrationContext'=>'Zeitliche Nähe zu Funktionsregistrierungen, kein Nachweis einer Ursache.',
+            'queueWarnings'=>$queues,'queueSource'=>'Protokollmeldungen, kein Live-Warteschlangenstand','state'=>$files?'bounded_local_log':'not_available','messages'=>$result,'alexaRenderMessages'=>array_values(array_unique($alexaRender)),'note'=>'Bis zu 100 relevante lokale Warnungen und separat bis zu 50 Alexa-Renderzeilen, zuletzt gelesene Dateien; keine vollständige Meldungshistorie.'];
     }
 }

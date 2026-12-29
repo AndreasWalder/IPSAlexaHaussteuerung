@@ -82,10 +82,23 @@ class IPSJalousieSteuerung extends IPSModule
             IPS_SetVariableProfileAssociation('IJS.Scene',$value,$label,'',-1);
     }
 
+    private function windContextKey():string
+    {
+        return hash('sha256',IAHLightingCatalog::json([$this->ReadPropertyInteger('WindID'),$this->ReadPropertyInteger('GustID'),
+            $this->ReadPropertyFloat('WindMax'),$this->ReadPropertyFloat('GustMax'),$this->ReadPropertyInteger('WeatherAge'),
+            $this->ReadPropertyBoolean('WindOutput'),$this->ReadPropertyBoolean('OfficeOnly'),$this->ReadPropertyBoolean('ControlEnabled')]));
+    }
+
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        $before=json_decode($this->GetBuffer('WindState'),true)?:[];
         $this->SetBuffer('WindState','{}');
+        if($before&&$this->ReadPropertyBoolean('Active')&&!$this->ReadPropertyBoolean('WindOutput')){
+            $resume=IAHOfficeWind::resume($before,IPS_GetKernelStartTime(),$this->windContextKey(),
+                IAHOfficeWind::station(52*1000+763,'windspeedmph'),IAHOfficeWind::station(31*1000+520,'windgustmph'),time());
+            if($resume)$this->SetBuffer('WindState',IAHLightingCatalog::json($resume));
+        }
         $this->SetValue('WindPreview','Keine aktuelle Auswertung');
         $this->SetTimerInterval('WindWatch',$this->ReadPropertyBoolean('Active')?10*1000:0);
         $this->ensureSceneProfile();
@@ -129,6 +142,8 @@ class IPSJalousieSteuerung extends IPSModule
                 IAHOfficeWind::station(31*1000+520,'windgustmph'),$this->ReadPropertyFloat('WindMax'),
                 $this->ReadPropertyFloat('GustMax'),$this->ReadPropertyInteger('WeatherAge'),$now);
             $notice=IAHOfficeWind::notice($last['notice']??[],$state,$this->ReadPropertyFloat('WindNotice'),$this->ReadPropertyFloat('GustNotice'));
+            $state['boot']=IPS_GetKernelStartTime();
+            $state['config']=$this->windContextKey();
             $state['notice']=$notice;
             $preview=IAHOfficeWind::notice([],$state,50.0,50.0);
             $state['preview50']=$preview;

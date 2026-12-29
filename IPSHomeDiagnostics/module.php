@@ -4,6 +4,7 @@ require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
+require_once __DIR__.'/../libs/HouseHealth.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 require_once __DIR__.'/../libs/JalousieRuntime.php';
 
@@ -28,6 +29,7 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterAttributeInteger('TraceCursor',0);
         $this->RegisterAttributeInteger('TraceBoot',0);
         $this->RegisterAttributeString('CatalogHash','');
+        $this->RegisterAttributeString('IntegrityHistory','[]');
         $this->RegisterAttributeString('ReviewExportState','{}');
         $this->RegisterVariableString('Summary','Diagnose Zusammenfassung','',0);
         $this->RegisterVariableString('Report','Diagnose JSON Export','',1);
@@ -172,10 +174,28 @@ class IPSHomeDiagnostics extends IPSModule
         }
     }
 
+    private function collectIntegrity():array
+    {
+        $current=IAHHouseHealth::integrity();
+        $history=json_decode($this->ReadAttributeString('IntegrityHistory'),true)?:[];
+        $changed=false;
+        foreach($current as $id=>$row){
+            if(empty($row['errors'])&&empty($row['warnings']))continue;
+            $entries=$history[$id]??[];
+            if(end($entries)===$row)continue;
+            $entries[]=$row;
+            $history[$id]=array_slice($entries,-5);
+            $changed=true;
+        }
+        if($changed)$this->WriteAttributeString('IntegrityHistory',IAHLightingCatalog::json($history));
+        return ['current'=>$current,'lastProblems'=>$history];
+    }
+
     private function observeOnce(): void
     {
         if (!$this->ReadPropertyBoolean('Active')) return;
         $interval=$this->ReadPropertyInteger('Interval');
+        try{$this->collectIntegrity();}catch(Throwable $e){if(self::lostInterface($e))throw $e;}
         try {
             $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
             [$catalog,$hash]=IAHLightingCatalog::read($id);
@@ -393,6 +413,9 @@ class IPSHomeDiagnostics extends IPSModule
             $state=json_decode($this->ReadAttributeString('ReviewExportState'),true)?:[];
             // Compare against the exact report being written, even if a passive timer ran in between.
             $state=IAHUnifiedHouseDiagnostics::observe($state,$report['findings']??[],(int)$report['at'],$hash);
+            try{$health=IAHHouseHealth::scan($report['jalousieController']??[],time());}
+            catch(Throwable $e){$health=['state'=>'unavailable'];}
+            try{$health['integrity']=$this->collectIntegrity();}catch(Throwable $e){$health['integrity']=['state'=>'unavailable'];}
             $warnings=IAHUnifiedHouseDiagnostics::systemWarnings(IPS_GetLogDir());
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
             $houseMode=IAHHouseMode::current();
@@ -407,7 +430,7 @@ class IPSHomeDiagnostics extends IPSModule
                 'roomsCatalog'=>['prod'=>['id'=>$catalogId,'hash'=>$hash,'catalog'=>IAHUnifiedHouseDiagnostics::redact($catalog)],
                     'edit'=>$edit,'sameContent'=>isset($edit['hash'])?$edit['hash']===$hash:null,'bindings'=>IAHUnifiedHouseDiagnostics::catalogVariables($catalog)],
                 'alexaHaussteuerung'=>$alexa,'adaptiveHeating'=>$heating,
-                'houseMode'=>$houseMode,'symconWarnings'=>$warnings];
+                'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health];
             $json=json_encode(IAHUnifiedHouseDiagnostics::redact($result),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
             $media=IAHUnifiedHouseDiagnostics::child($this->InstanceID,'CompleteDiagnosticFile');
             $file='media/Hausanalyse-'.$this->InstanceID.'.txt';

@@ -105,6 +105,10 @@ runtimeCheck(count(json_decode($module->attrs['WindHistory'],true))===1,'same al
 $calm=['available'=>true,'value'=>0,'updated'=>2000];
 $wait=IAHOfficeWind::evaluate([],$calm,$calm,50,40,180,2000);
 runtimeCheck($wait['cause']==='startup'&&IAHOfficeWind::label($wait,2010)==='Windwartezeit 09:50','startup countdown');
+$proof=$wait+['boot'=>123,'config'=>'same','output'=>'Vorschau'];
+runtimeCheck(IAHOfficeWind::resume($proof,123,'same',$calm,$calm,2010)===$proof,'same samples preserve calm period');
+foreach([[124,'same',$calm,2010],[123,'changed',$calm,2010],[123,'same',$calm,2030],[123,'same',['updated'=>2001]+$calm,2010],[123,'same',['value'=>55]+$calm,2010]] as [$b,$cfg,$sample,$at])
+    runtimeCheck(IAHOfficeWind::resume($proof,$b,$cfg,$sample,$calm,$at)===[],'reset if continuity uncertain');
 $gap=IAHOfficeWind::evaluate($wait,$calm,$calm,50,40,180,2030);
 runtimeCheck($gap['cause']==='monitor_gap'&&$gap['remainingSeconds']===600,'gap restarts wait');
 $high=IAHOfficeWind::evaluate($gap,$calm,['value'=>42]+$calm,50,40,180,2040);

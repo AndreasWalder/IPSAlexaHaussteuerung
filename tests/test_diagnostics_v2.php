@@ -373,6 +373,14 @@ try {
     ensure(count($logs['messages'])===2&&count($logs['queueWarnings'])===2&&isset($logs['queueWarnings'][0]['origin']),'distinct queue times and origin');
     $origin=$logs['queueWarnings'][0]['origin'];
     ensure($origin['resolved']&&$origin['moduleName']==='Utils'&&$origin['libraryName']==='Test library','resolve module and library from metadata');
+    ensure(IAHHouseHealth::freshness(800,5000,1000)['state']==='stale','old cached Modbus reading');
+    ensure(IAHHouseHealth::freshness(999,0,1000)['state']==='not_polled','manual address');
+    ensure(IAHHouseHealth::classification(104,true)==='expected_off'&&IAHHouseHealth::classification(218,true)==='error','expected off never masks fault');
+    $overview=IAHHouseHealth::overview('<style>hidden</style><tr><td>Fehler</td><td>1</td></tr><span>Modul 123 fehlt</span><br>token=private');
+    ensure(in_array('Modul 123 fehlt',$overview,true)&&!str_contains(implode(' ',$overview),'private'),'integrity plain text details');
+    file_put_contents($dir.'/overlap/c.log',"29.12.2026 21:12:06 | 00000 | MESSAGE | DataServer | Registriere Funktion... Patami_IsErrorHandlerEnabled\n29.12.2026 21:12:24 | 29042 | WARNING | InstanceManager | 10000 Nachrichten in Warteschlange\n29.12.2026 21:12:25 | 16021 | ERROR | TimerPool | RefreshSelectedProgram1\nWarning: Request cannot be performed in the current operation state\n");
+    $events=IAHUnifiedHouseDiagnostics::systemWarnings($dir.'/overlap')['incidents'];
+    ensure($events[0]['registrationSecondsAgo']===18&&$events[0]['origin']['moduleName']==='Utils'&&$events[1]['stateRejected'],'registration correlation and multiline errors');
     $detached=new class extends IPSHomeDiagnostics {
         public function ReadPropertyInteger(string $name):int{
             if($name==='Interval')throw new RuntimeException('InstanceInterface is not available');
