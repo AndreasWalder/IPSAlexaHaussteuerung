@@ -591,6 +591,18 @@ class IPSAlexaHaussteuerung extends IPSModule
         $form['elements'] = $collapsePanels($form['elements']);
         $form['actions'] = $collapsePanels($form['actions']);
 
+        // Read the installed library on every form load, including local updates.
+        $metadataPath = dirname(__DIR__) . '/library.json';
+        $metadata = is_readable($metadataPath)
+            ? json_decode((string) file_get_contents($metadataPath), true)
+            : null;
+        $version = trim((string) ($metadata['version'] ?? ''));
+        $build = $metadata['build'] ?? null;
+        $caption = 'IPSAlexaHaussteuerung'
+            . ($version !== '' ? ' · Version ' . $version : '')
+            . ' · Build ' . (is_numeric($build) ? (string) $build : 'unbekannt');
+        array_unshift($form['elements'], ['type' => 'Label', 'caption' => $caption]);
+
         return json_encode($form, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
