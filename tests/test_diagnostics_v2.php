@@ -345,6 +345,20 @@ try {
     $form=json_decode($module->GetConfigurationForm(),true,512,JSON_THROW_ON_ERROR);
     $buttons=array_column($form['actions'],'onClick','caption');
     ensure($buttons['JSON für ausgewählten Raum erzeugen']==='echo IHD_ExportSelectedRoom($id);','form action has no undefined property variable');
+    $detached=new class extends IPSHomeDiagnostics {
+        public function ReadPropertyInteger(string $name):int{
+            if($name==='Interval')throw new RuntimeException('InstanceInterface is not available');
+            return parent::ReadPropertyInteger($name);
+        }
+    };
+    $detached->values['Report']='last valid';
+    $detached->Tick();
+    ensure($detached->values===['Report'=>'last valid']&&$detached->attributes['Subscribed']==='[11,12]','reload preserves diagnostics');
+    $other=new class extends IPSHomeDiagnostics {
+        public function ReadPropertyBoolean(string $name):bool{throw new RuntimeException('different error');}
+    };
+    try{$other->Tick();ensure(false,'unexpected error swallowed');}
+    catch(RuntimeException $e){ensure($e->getMessage()==='different error','unrelated exceptions propagate');}
     $module->properties['ReportRoom']='unknown';
     ensure(str_contains($module->ExportSelectedRoom(),'nicht im aktuellen Diagnosebericht'),'invalid room handled');
 } finally {
