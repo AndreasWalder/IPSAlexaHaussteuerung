@@ -17,7 +17,7 @@ class IPSJalousieSteuerung extends IPSModule
     public function Create()
     {
         parent::Create();
-        foreach(['WindOutput','OfficeOnly','Active','ControlEnabled','OwnershipConfirmed','SolarAnalysis'] as $name)$this->RegisterPropertyBoolean($name,false);
+        foreach(['OfficeManualWidget','WindOutput','OfficeOnly','Active','ControlEnabled','OwnershipConfirmed','SolarAnalysis'] as $name)$this->RegisterPropertyBoolean($name,false);
         foreach(['CatalogScriptID'=>0,'LegacyShadeVariableID'=>0,'DayStatusID'=>0,'NightStatusID'=>0,'WindID'=>0,'GustID'=>0,'SolarID'=>0,'SunAzimuthID'=>0,'SunElevationID'=>0,'Interval'=>10,'WeatherAge'=>180,'SolarAge'=>600,'TravelTimeout'=>90] as $name=>$value)$this->RegisterPropertyInteger($name,$value);
         foreach(['WindMax'=>0.0,'GustMax'=>0.0,'SolarOn'=>0.0,'SolarOff'=>0.0,'TemperatureOn'=>23.0,'SunAngle'=>70.0,'MinElevation'=>5.0] as $name=>$value)$this->RegisterPropertyFloat($name,$value);
         $this->RegisterPropertyString('Mappings','[]');
@@ -318,6 +318,49 @@ class IPSJalousieSteuerung extends IPSModule
         return array_values(array_unique(array_merge($issues,IAHJalousieCore::safety($m,$c,[IAHJalousieRuntime::class,'read'],time(),$stop))));
     }
 
+    private const OFFICE_KEYS=['open'=>0,'close'=>100,'middle'=>50,'stop'=>999];
+
+    private function officeKeyStatus(array $m,array $live,array $duplicates):string
+    {
+        if(!$this->ReadPropertyBoolean('OfficeManualWidget'))return 'aus';
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('OfficeOnly')
+            ||$this->ReadPropertyBoolean('ControlEnabled')||$this->ReadPropertyBoolean('OwnershipConfirmed')
+            ||$this->ReadPropertyBoolean('WindOutput'))return 'Modus prüfen';
+        $ref=$m['ref'];$meta=[IAHJalousieRuntime::class,'metadata'];
+        if(!IAHJalousieCore::officeChannel($m,$meta)||isset($duplicates[$ref])||IAHJalousieCore::mappingIssues($m,$meta)
+            ||($live[$ref]['room']??'')!=='buero'||($live[$ref]['floor']??'')!=='EG'||($m['floor']??'')!=='EG'
+            ||($live[$ref]['legacyAction']??0)!==$m['legacyAction']||($live[$ref]['catalogPosition']??0)!==$m['positionFeedback']
+            ||!empty($m['legacyRetired']))return 'Büro-Zuordnung prüfen';
+        foreach(IPS_GetInstanceListByModuleID(IAHJalousieCore::MODULE) as $other)
+            if($other!==$this->InstanceID&&IPS_GetProperty($other,'Active')&&IPS_GetProperty($other,'ControlEnabled'))return 'Zweite Steuerung aktiv';
+        $script=44*1000+513;
+        if(!IPS_VariableExists($m['legacyAction'])||!IPS_ScriptExists($script)
+            ||(IPS_GetVariable($m['legacyAction'])['VariableCustomAction']??0)!==$script
+            ||base64_encode(hash('sha256',trim(str_replace("\r","",IPS_GetScriptContent($script))),true))!=='71XnD3bNiNfO3g8jWmz/k+DM1v73SwimWlIdJqbbl34=')return 'Büro-Tasterskript geändert';
+        $lock=$meta(52*1000+839);
+        if(($lock['ga']??'')!=='2/6/0'||($lock['dimension']??0)!==3)return 'Sperrobjekt prüfen';
+        $value=IAHJalousieRuntime::read(52*1000+839);
+        if(empty($value['available'])||($value['value']??null)!==false)return 'Sperrbefehl aktiv oder unbekannt';
+        return 'bereit';
+    }
+
+    public function OfficeWidgetKey(string $group,string $scene):bool
+    {
+        if(!isset(self::OFFICE_KEYS[$scene])||!str_starts_with($group,'DEVICE:')||!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,500))return false;
+        try{
+            $ref=substr($group,7);$rows=$this->mappings();$m=$rows[$ref]??null;
+            if(!$m||!$this->ReadPropertyBoolean('OfficeManualWidget'))return false;
+            [, $catalog]=$this->catalog();
+            $dup=IAHJalousieRuntime::duplicates($rows,[IAHJalousieRuntime::class,'metadata']);
+            if($this->officeKeyStatus($m,IAHJalousieCore::catalogRows($catalog),$dup)!=='bereit')return false;
+            $ok=(bool)RequestAction($m['legacyAction'],self::OFFICE_KEYS[$scene]);
+            $this->SetValue('LastCommand','Büro-Taster '.$scene.($ok?' angefordert – Position prüfen':' abgelehnt'));
+            if($ok)$this->SetBuffer('DeviceActions',(string)((int)$this->GetBuffer('DeviceActions')+1));
+            return $ok;
+        }catch(Throwable $e){return false;}
+        finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+    }
+
     private function officeReleaseCheck():array
     {
         if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('OfficeOnly'))
@@ -524,6 +567,8 @@ class IPSJalousieSteuerung extends IPSModule
                     $item['activationBlockers']=$issues;
                     $item['autoBindings']=IAHOfficeWind::bindings($item['commandGA']??'',$meta,$read);
                     if(($m['room']??'')==='buero'){
+                        $item['officeKey']=isset($rows[$ref])?$this->officeKeyStatus($m,$live,$duplicates):'Nicht importiert';
+                        $report['officeKey']=$item['officeKey'];
                         $item['officeTest']=['channelMatched'=>IAHJalousieCore::officeChannel($m,$meta),
                             'officeOnly'=>$this->ReadPropertyBoolean('OfficeOnly'),'ready'=>!$issues&&$this->ReadPropertyBoolean('OfficeOnly'),
                             'doorPolicy'=>$m['doorPolicy']??'unknown','lockPolicy'=>$m['lockPolicy']??'unknown',
@@ -551,7 +596,7 @@ class IPSJalousieSteuerung extends IPSModule
                 'solarMode'=>'proposal_only','imported'=>count($rows),'legacyShadeCount'=>$discovery['legacyShadeCount']];
             $this->SetValue('HouseMode',match($c['mode']){'day'=>'Tag','night'=>'Nacht',default=>'Unbekannt / widersprüchlich'});
             $this->SetValue('Report',IAHLightingCatalog::json($report));
-            $this->SetValue('Summary',count($inspect).' Jalousien, '.count($rows).' übernommen, '.$report['counts']['review'].' Prüfhinweise. '.($c['control']?'Manuelle Steuerung freigegeben.':'Analysemodus – keine Geräteaktionen.'));
+            $this->SetValue('Summary',count($inspect).' Jalousien, '.count($rows).' übernommen, '.$report['counts']['review'].' Prüfhinweise. '.($c['control']?'Manuelle Steuerung freigegeben.':('Büro-Widget: '.($report['officeKey']??'aus').'. Modulfahrten deaktiviert.')));
         }catch(Throwable $e){
             $this->SetValue('Report','{}');$this->SetValue('Summary','Analyse nicht verfügbar: '.$e->getMessage());$this->SetValue('HouseMode','Unbekannt');
         }
@@ -605,6 +650,8 @@ class IPSJalousieSteuerung extends IPSModule
                 [['type'=>'CheckBox','name'=>'SolarAnalysis','caption'=>'Solarvorschläge analysieren (keine automatische Fahrt)']])],
             ['type'=>'List','name'=>'Mappings','caption'=>'Jalousien und Zuordnungen','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$cols,'values'=>$rows],
             ['type'=>'ExpansionPanel','caption'=>'Aktive manuelle Steuerung – erst nach Übergabe','items'=>[
+                ['type'=>'CheckBox','name'=>'OfficeManualWidget','caption'=>'Büro einzeln im Widget über bisherigen Taster bedienen (ohne Wind- und Kontaktprüfung, nur unter Sicht)'],
+                ['type'=>'Label','caption'=>'Dafür Büro-Test und Analyse aktiv lassen. Übergabe, manuelle Modulsteuerung und Windalarm-Ausgabe ausgeschaltet lassen.'],
                 ['type'=>'CheckBox','name'=>'OfficeOnly','caption'=>'Test auf Büro beschränken (alle anderen Kanäle sperren, Schutzprüfungen bleiben aktiv)'],
                 ['type'=>'CheckBox','name'=>'OwnershipConfirmed','caption'=>'Alte Skripte und überlappende Symcon-Automatik bewusst abgelöst; KNX-Sicherheit bleibt aktiv'],
                 ['type'=>'CheckBox','name'=>'ControlEnabled','caption'=>'Manuelle Steuerung freigeben'],
@@ -632,7 +679,8 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'Button','caption'=>'Geprüfte Kanalzuordnungen gemeinsam nach EDIT übernehmen','enabled'=>!empty($migration['changes'])&&!$this->ReadPropertyBoolean('ControlEnabled'),'onClick'=>'echo IJS_ApplyCatalogMigration($id, '.var_export($migration['token']??'',true).');'],
             ['type'=>'Button','caption'=>'Letzte Mappingsicherung wiederherstellen (Steuerung deaktivieren)','onClick'=>'echo IJS_RestoreLastMappingBackup($id);'],
             ['type'=>'Button','caption'=>'Analyse aktualisieren','onClick'=>'IJS_Tick($id); echo "Aktualisiert. Formular erneut laden.";'],
-            ['type'=>'Button','caption'=>'Büro – Widget-Freigabe prüfen (ohne Fahrt)','onClick'=>'echo IJS_OfficeWidgetTest($id, false);'],
+            ['type'=>'Label','caption'=>'Büro-Widget über bisherigen Taster: '.($report['officeKey']??'aus')],
+            ['type'=>'Button','caption'=>'Büro – neue Modulsteuerung prüfen (ohne Fahrt)','onClick'=>'echo IJS_OfficeWidgetTest($id, false);'],
             ['type'=>'Button','caption'=>'Nur Büro – manuelle Steuerung freigeben','enabled'=>$this->ReadPropertyBoolean('OfficeOnly')&&!$this->ReadPropertyBoolean('ControlEnabled'),
                 'confirm'=>'Nur Büro für manuelle Befehle einschließlich Widget freigeben? Andere technische Freigaben werden zurückgesetzt. Keine Testfahrt.',
                 'onClick'=>'echo IJS_OfficeWidgetTest($id, true);'],

@@ -624,6 +624,10 @@ trait IAHWidgetTrait
                 $detail=$this->widgetBlindDetails($ctx,$read)['commands'][$args[5]]??null;
                 if($detail!==null){
                     if($detail['floor']!==$args[3]||$detail['index']!==$args[4]){$log('detail_scope_mismatch');return '{}';}
+                    if(!empty($detail['officeKey'])){
+                        $ok=function_exists('IJS_OfficeWidgetKey')&&IJS_OfficeWidgetKey($detail['instance'],$detail['group'],$detail['scene']);
+                        $log($ok?'office_key_requested':'office_key_rejected');return '{}';
+                    }
                     $ok=str_ends_with(IJS_ExecuteScene($detail['instance'],$detail['group'],$detail['scene']),'Aufträge vorgemerkt (noch nicht bestätigt).');
                     $log($ok?'controller_detail_accepted':'controller_detail_rejected');return '{}';
                 }
