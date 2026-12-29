@@ -176,7 +176,10 @@ final class IAHWidgetManager
             if(!in_array($entry['floor'],['EG','OG'],true))continue;
             $byFloor[$entry['floor']][$entry['room']][$ref]=$entry;
         }
-        $actions=static function(string $floor,string $group,array $refs)use($ready,$mappings,$items,$live,$controllerId,$rawConfig,$catalogHash,$extended,&$commands):array{
+        $office=$controllerSelected&&$controllerId>0&&$catalogHash!==''&&($report['mode']??'')==='analysis_only'
+            &&!empty($cfg['Active'])&&!empty($cfg['OfficeOnly'])&&!empty($cfg['OfficeManualWidget'])
+            &&empty($cfg['ControlEnabled'])&&empty($cfg['OwnershipConfirmed'])&&empty($cfg['WindOutput']);
+        $actions=static function(string $floor,string $group,array $refs)use($office,$ready,$mappings,$items,$live,$controllerId,$rawConfig,$catalogHash,$extended,&$commands):array{
             $result=[];
             foreach(self::BLIND_SCENES as $i=>$scene){
                 $ok=$ready&&$refs!==[]&&($i<3||$extended);$count=0;
@@ -195,8 +198,18 @@ final class IAHWidgetManager
                     ++$count;
                 }
                 $hash=$ok&&$count?hash('sha256',serialize(['widget-blind-detail-v1',$controllerId,$rawConfig,$catalogHash,$floor,$group,$scene])):'';
+                $key=false;
+                if($office&&$extended&&$floor==='EG'&&count($refs)===1&&$group==='DEVICE:'.$refs[0]
+                    &&in_array($scene,['open','close','middle','stop'],true)){
+                    $ref=$refs[0];
+                    if(($live[$ref]['room']??'')==='buero'&&($items[$ref]['officeKey']??'')==='bereit'
+                        &&($mappings[$ref]['legacyAction']??0)===28*1000+160&&($live[$ref]['legacyAction']??0)===28*1000+160){
+                        $hash=hash('sha256',serialize(['office-key-v1',$controllerId,$rawConfig,$catalogHash,$group,$scene]));
+                        $key=true;
+                    }
+                }
                 $result['action'.$i]=$hash!=='';$result['hash'.$i]=$hash;
-                if($hash!=='')$commands[$hash]=['instance'=>$controllerId,'floor'=>$floor,'index'=>$i,'group'=>$group,'scene'=>$scene];
+                if($hash!=='')$commands[$hash]=['instance'=>$controllerId,'floor'=>$floor,'index'=>$i,'group'=>$group,'scene'=>$scene]+($key?['officeKey'=>true]:[]);
             }
             return $result;
         };

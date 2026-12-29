@@ -109,6 +109,15 @@ foreach($detailLive as $ref=>$entry){
 }
 $detailCfg=['Active'=>true,'ControlEnabled'=>true,'OwnershipConfirmed'=>true,'Mappings'=>json_encode($detailMappings)];
 $detailReport=['mode'=>'manual','items'=>$detailItems];
+$officeCatalog=['buero'=>['floor'=>'EG','domains'=>['jalousie'=>['fenster'=>['title'=>'Büro','wert'=>28160,'ai'=>['variables'=>['action'=>28160,'position'=>38429]]]]]]];
+$officeRef=array_key_first(IAHJalousieCore::catalogRows($officeCatalog));
+$officeConfig=['Active'=>true,'OfficeManualWidget'=>true,'OfficeOnly'=>true,'Mappings'=>json_encode([['ref'=>$officeRef,'legacyAction'=>28160]])];
+$officeReport=['mode'=>'analysis_only','items'=>[['ref'=>$officeRef,'officeKey'=>'bereit','activationBlockers'=>['activation_missing']]]];
+$officeTree=IAHWidgetManager::blindDetails($officeCatalog,$officeReport,true,$detailRead,800,json_encode($officeConfig),'catalog',true);
+widgetCheck(array_column($officeTree['commands'],'scene')===['open','close','middle','stop'],'only four office keys');
+foreach($officeTree['commands'] as $officeCmd)widgetCheck(!empty($officeCmd['officeKey'])&&$officeCmd['group']==='DEVICE:'.$officeRef,'single office device only');
+$officeConfig['OfficeOnly']=false;
+widgetCheck(!IAHWidgetManager::blindDetails($officeCatalog,$officeReport,true,$detailRead,800,json_encode($officeConfig),'catalog',true)['commands'],'office test disabled');
 $nativeTree=IAHWidgetManager::blindDetails($detailsCatalog,$detailReport,true,$detailRead,800,json_encode($detailCfg),'catalog');
 $roomHash=$nativeTree['pages']['EG']['rows'][0]['hash1'];
 $deviceHash=$nativeTree['pages'][$roomPage]['rows'][0]['hash1'];
