@@ -382,6 +382,7 @@ trait IAHAnnouncementTrait
                     ['type'=>'Button','caption'=>'Liste und Vorlagen aktualisieren','onClick'=>'IAH_RefreshHomeConnectDevices($id); IAH_ReloadAnnouncementList($id);'],
                     ['type'=>'Button','caption'=>'Regeln und Verlauf als JSON','onClick'=>'IAH_ExportAnnouncementRules($id);'],
                 ]],
+                ['type'=>'Button','caption'=>'Windvorwarnung Raffstores aktivieren','onClick'=>'IAH_EnableWindNotice($id);'],
                 ['type'=>'List','name'=>'AnnouncementRules','caption'=>'Gemeinsame Durchsagenliste','rowCount'=>12,
                     'add'=>false,'delete'=>true,'loadValuesFromConfiguration'=>false,
                     'columns'=>[
@@ -411,6 +412,29 @@ trait IAHAnnouncementTrait
                     ['type'=>'Button','caption'=>'Ausgewählte Durchsage jetzt testen','onClick'=>'IAH_TestAnnouncementRule($id, (string)$AnnouncementTestKey);'],
                 ]],
             ]];
+    }
+
+    public function EnableWindNotice(): void
+    {
+        $lock='IAH.Announcements.'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,1000)){echo 'Bitte erneut versuchen.';return;}
+        try{
+            $owners=IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}');
+            if(count($owners)!==1){echo 'Jalousiesteuerung nicht eindeutig.';return;}
+            $owner=(int)reset($owners);
+            $key='wind_notice_'.$owner;
+            $rules=$this->announcementTemplates($this->announcementRead('AnnouncementRules'));
+            $r=$rules[$key]??[];
+            if(!$r||!$this->announcementValid($r)||(int)$r['variableId']!==(int)@IPS_GetObjectIDByIdent('WindNoticeActive',$owner)
+                ||$r['operator']!=='equals'||$r['expected']!=='true'){
+                echo 'Windvorlage fehlt oder wurde verändert. Bitte Regeln prüfen.';return;
+            }
+            $rules[$key]['enabled']=true;
+            $this->announcementWrite('AnnouncementRules',$rules);
+        }finally{IPS_SemaphoreLeave($lock);}
+        $this->RefreshAnnouncements();
+        $this->ReloadAnnouncementList();
+        echo $this->ReadPropertyBoolean('AnnouncementsEnabled')?'Windregel aktiviert. Echo mit Testdurchsage prüfen.':'Windregel gespeichert. Automatische Durchsagen noch einschalten und übernehmen.';
     }
 
     public function ReloadAnnouncementList(): void
