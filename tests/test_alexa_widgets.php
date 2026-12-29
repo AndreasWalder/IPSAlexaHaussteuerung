@@ -201,13 +201,15 @@ echo "PASS Alexa widgets: feedback, rule approval/hash, device identity, stale r
 require __DIR__.'/../IPSAlexaHaussteuerung/src/VoiceRuleLiteralReader.php';
 require __DIR__.'/../IPSAlexaHaussteuerung/src/WidgetTrait.php';
 function IPS_SemaphoreEnter(string $name,int $wait): bool { return true; }
-function IPS_SemaphoreLeave(string $name): bool { return true; }
+function IPS_SemaphoreLeave(string $name): bool { $GLOBALS['widgetReleased'][]=$name;return true; }
 function IPS_LogMessage(string $name,string $message): void {}
 function IPS_VariableExists(int $id): bool { return isset($GLOBALS['widgetValues'][$id]); }
 function GetValue(int $id): mixed { return $GLOBALS['widgetValues'][$id]??null; }
 function IPS_GetInstanceListByModuleID(string $id): array{if($id==='{F528D4D0-5729-4315-AE88-9BBABDBD0392}')return $GLOBALS['widgetGatewayOwners']??[];return $id===IAHHouseMode::MODULE?($GLOBALS['widgetCentralInstances']??[]):($id==='{441A16EE-8215-43C5-B11A-6BAE0FCB1635}'?($GLOBALS['widgetBlindInstances']??[]):[]);}
 function IPS_GetConfiguration(int $id): string{return json_encode($id===800?($GLOBALS['widgetBlindConfig']??[]):($GLOBALS['widgetCentralConfig']??[]));}
-function IPS_InstanceExists(int $id): bool{return $id===800;}
+const KR_READY=10103;
+function IPS_GetKernelRunlevel():int{return $GLOBALS['widgetRunlevel']??KR_READY;}
+function IPS_InstanceExists(int $id): bool{return $id===800||($id===123&&!empty($GLOBALS['widgetRunning']));}
 function IPS_GetInstance(int $id): array{return ['InstanceStatus'=>$GLOBALS['widgetControllerStatus']??102,'ModuleInfo'=>['ModuleID'=>'{441A16EE-8215-43C5-B11A-6BAE0FCB1635}']];}
 function IPS_GetChildrenIDs(int $id): array{return $id===800?[801]:[];}
 function IPS_GetObject(int $id): array{return ['ObjectIdent'=>'Report'];}
@@ -241,9 +243,19 @@ final class FakeWidgets
     private function ReadPropertyBoolean(string $n): bool{return (bool)($this->props[$n]??false);}
     private function ReadPropertyString(string $n): string{return (string)($this->props[$n]??'');}
     private function ReadPropertyInteger(string $n): int{return (int)($this->props[$n]??0);}
-    private function ReadAttributeString(string $n): string{return $this->attr[$n]??'{}';}
+    public string $fault='';
+    public array $timerChanges=[];
+    private function GetBuffer(string $n):string{return $this->buffers[$n]??'';}
+    private function ReadAttributeString(string $n): string{
+        if($this->fault==='throw')throw new RuntimeException('InstanceInterface is not available');
+        return $this->attr[$n]??'{}';
+    }
     private function WriteAttributeString(string $n,string $v):void{$this->attr[$n]=$v;}
-    private function SetTimerInterval(string $n,int $v):void{}
+    private function SetTimerInterval(string $n,int $v):void{
+        if($this->fault==='warn')trigger_error('InstanceInterface is not available',E_USER_WARNING);
+        if($this->fault==='other')trigger_error('unrelated warning',E_USER_WARNING);
+        $this->timerChanges[]=$v;
+    }
     private function SetBuffer(string $n,string $v):void{$this->buffers[$n]=$v;}
     private function UpdateFormField(string $n,string $field,mixed $v):void{}
     private function getObjectIDByIdentOrName(int $parent,string $ident,string $name):int{return $ident==='roomsCatalog'?501:500;}
@@ -251,6 +263,32 @@ final class FakeWidgets
     private function getScriptContent(int $id):?string{return $this->scripts[$id]??null;}
     private function voiceRuleForbiddenScripts(array $ids,int $catalog):array{return array_merge(array_values($ids),[$catalog]);}
 }
+$probe=new FakeWidgets($catalog,$rules);
+$probe->buffers['WidgetDirty']='1';
+$probe->RefreshWidgets();
+widgetCheck(!$probe->timerChanges,'no timer access on missing instance');
+$GLOBALS['widgetRunning']=true;
+$GLOBALS['widgetRunlevel']=0;
+$probe->RefreshWidgets();
+widgetCheck(!$probe->timerChanges,'no timer access during shutdown');
+unset($GLOBALS['widgetRunlevel']);
+$warnings=[];
+set_error_handler(static function($level,$message)use(&$warnings){$warnings[]=$message;return true;});
+try{
+    $probe->fault='warn';
+    $probe->RefreshWidgets();
+    widgetCheck(!$warnings&&!$probe->timerChanges,'detach warning interrupts timer reset');
+    $probe->fault='throw';
+    $GLOBALS['widgetReleased']=[];
+    $probe->RefreshWidgets();
+    widgetCheck($GLOBALS['widgetReleased']===['IAH.Widget.Sync.123']&&!$probe->attr,'detached refresh releases lock without diagnostic retry');
+    $probe->fault='other';
+    $probe->buffers['WidgetDirty']='1';
+    $probe->RefreshWidgets();
+    $probe->RefreshWidgets();
+    trigger_error('handler restored',E_USER_WARNING);
+    widgetCheck($warnings===['unrelated warning','handler restored']&&$probe->timerChanges===[15000],'forward unrelated warnings and leave periodic timer unchanged');
+}finally{restore_error_handler();unset($GLOBALS['widgetRunning']);}
 $fake=new FakeWidgets($catalog,$rules);
 $GLOBALS['widgetScriptCalls']=[];
 $env['context']['System']['user']['userId']='amzn1.ask.account.user';
