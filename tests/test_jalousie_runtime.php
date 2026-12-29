@@ -249,6 +249,18 @@ foreach([[1,10412,51366,43006,58504,45441,24808,59062],[2,32291,13472,14875,2235
     $roller['legacyAction']++;
     runtimeCheck(!empty(IAHJalousieCore::channelAudit($roller,$metadata)['stop']['reasons']),'no generic switch as stop');
 }
+$winter=['legacyAction'=>58722,'positionFeedback'=>42100,'positionSet'=>13524,'tiltSet'=>59520,'stop'=>45488];
+$winterMeta=static fn($id)=>match($id){
+    45488=>['parent'=>54930,'ga'=>'2/2/16','module'=>IAHJalousieCore::DPT1,'type'=>0,'dimension'=>8,'action'=>54930,'customAction'=>0,'write'=>true],
+    42100=>['parent'=>59816,'ga'=>'2/4/16'],13524=>['parent'=>41104,'ga'=>'2/5/16'],59520=>['parent'=>19328,'ga'=>'2/7/16'],default=>[]};
+runtimeCheck(!IAHJalousieCore::channelAudit($winter,$winterMeta)['stop']['reasons'],'confirmed winter stop');
+$winter['tiltSet']=0;
+runtimeCheck(!empty(IAHJalousieCore::channelAudit($winter,$winterMeta)['stop']['reasons']),'reject other DPT8 channels');
+$src=['id'=>601,'ga'=>'2/7/119'];
+runtimeCheck(IAHJalousieCore::slatPlan('2/5/19','2/7/19',[$src])['source']===601,'separate feedback');
+runtimeCheck(!IAHJalousieCore::slatPlan('2/5/19','2/7/19',[$src,$src])['source'],'ambiguous feedback');
+runtimeCheck(!IAHJalousieCore::slatPlan('2/5/19','2/7/20',[$src]),'different channel');
+runtimeCheck(!$test->KitchenInput(100)&&!$test->KitchenInput(999),'kitchen without takeover blocked');
 $noticeSample=static function($t,$g,$last=[]){
     $w=['available'=>true,'value'=>0,'updated'=>$t];
     return IAHOfficeWind::notice($last,['at'=>$t,'wind'=>$w,'gust'=>['value'=>$g]+$w,'maxAge'=>180],20,25);

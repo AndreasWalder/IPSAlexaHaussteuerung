@@ -9,12 +9,13 @@ require_once __DIR__.'/../libs/BlindPreparation.php';
 require_once __DIR__.'/../libs/OfficeWind.php';
 
 require_once __DIR__.'/../libs/OfficeTransfer.php';
+require_once __DIR__.'/../libs/KitchenTransfer.php';
 
 require_once __DIR__.'/../libs/BlindViews.php';
 
 class IPSJalousieSteuerung extends IPSModule
 {
-    use IAHOfficeTransfer, IAHBlindViews;
+    use IAHOfficeTransfer, IAHBlindViews, IAHKitchenTransfer;
     private const VIEW_PARENTS=['EG'=>59*1000+828,'OG'=>54*1000+819];
     private const VIEW_COMMANDS=[0=>'open',100=>'close',50=>'middle',70=>'vent',888=>'shade',999=>'stop'];
 
@@ -43,6 +44,8 @@ class IPSJalousieSteuerung extends IPSModule
         $this->RegisterPropertyFloat('GustNotice',25.0);
         $this->RegisterVariableBoolean('WindNoticeActive','Windvorwarnung Raffstores','',7);
         $this->RegisterAttributeString('OfficeBackup','[]');
+        $this->RegisterAttributeString('KitchenBackup','[]');
+        $this->RegisterAttributeString('KitchenBridge','0');
         $this->RegisterAttributeString('OfficeBridge','0');
         $this->RegisterVariableString('OfficeFeedback','Büro – KNX-Istposition','',8);
         $this->RegisterAttributeString('MappingBackups','[]');
@@ -224,6 +227,7 @@ class IPSJalousieSteuerung extends IPSModule
     /** Explicit import; writes only this instance's configuration. Existing mappings remain intact. */
     public function ImportLegacy(): string
     {
+        if($this->kitchenBackup())return 'Zuerst Küche Fenster zurückstellen.';
         if($this->officeBackup())return 'Vor Neuimport Büro zurückstellen.';
         [$id,$catalog,$hash]=$this->catalog();
         $discovered=IAHJalousieRuntime::discover($catalog,$this->ReadPropertyInteger('LegacyShadeVariableID'));
@@ -293,6 +297,7 @@ class IPSJalousieSteuerung extends IPSModule
     /** Restore configuration only, with disarm and approval reset. No legacy script changes. */
     public function RestoreLastMappingBackup(): string
     {
+        if($this->kitchenBackup())return 'Zuerst Küche Fenster zurückstellen.';
         if($this->officeBackup())return 'Zuerst manuelle Büro-Übernahme zurückstellen.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
@@ -339,6 +344,7 @@ class IPSJalousieSteuerung extends IPSModule
             if(!$m)return 'Gespeicherte Jalousie auswählen.';
             $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
             if($operation==='revoke'){
+                if(($this->kitchenBackup()['ref']??'')===$ref)return 'Zuerst Küche Fenster wiederherstellen.';
                 if(($this->officeBackup()['ref']??'')===$ref)return 'Bitte Büro über die Büro-Rücksicherung wiederherstellen.';
                 if(json_decode($this->GetBuffer('Queue'),true))return 'Erst Stillstand und leere Warteschlange abwarten.';
                 unset($approved[$ref]);
@@ -386,6 +392,11 @@ class IPSJalousieSteuerung extends IPSModule
     {
         $metadata=[IAHJalousieRuntime::class,'metadata'];$ref=$m['ref'];
         $issues=IAHJalousieCore::mappingIssues($m,$metadata);
+        $kb=$this->kitchenBackup();
+        if($kb&&($ref===$kb['ref']||$m['legacyAction']===self::KINPUT)){
+            if($ref!==$kb['ref']||$kb['state']!=='manual'||!$this->kitchenChannel($m)
+                ||IPS_GetVariable(self::KINPUT)['VariableCustomAction']!==$kb['bridge']||array_filter($this->kitchenEvents()))$issues[]='kitchen_transfer_changed';
+        }
         if(IAHJalousieCore::officeChannel($m,$metadata)){
             $wind=json_decode($this->GetBuffer('WindState'),true)?:[];
             if(($wind['alarm']??true)||time()-($wind['at']??0)>25||($wind['at']??0)>time())$issues[]='office_wind_hold';
@@ -659,13 +670,25 @@ class IPSJalousieSteuerung extends IPSModule
             // Display current catalog references after EDIT→PROD without overwriting stored actuator mappings.
             foreach($inspect as &$candidate){$latest=$live[$candidate['ref']]??[];$candidate=array_replace($candidate,array_intersect_key($latest,array_flip(['catalogPosition','catalogTilt','catalogStatus'])));}unset($candidate);
             $meta=[IAHJalousieRuntime::class,'metadata'];$read=[IAHJalousieRuntime::class,'read'];
-            $report=IAHJalousieCore::report($inspect,$meta,$read);
+            $analysis=$inspect;$slatPlans=[];
+            try{$sources=$this->tiltSources();}catch(Throwable $e){$sources=[];}
+            foreach($analysis as &$row){
+                if(empty($row['tiltSet']))continue;
+                $p=IAHJalousieCore::slatPlan($meta($row['positionSet'])['ga']??'',$meta($row['tiltSet'])['ga']??'',$sources);
+                if(!$p)continue;
+                $slatPlans[$row['ref']]=$p;
+                if(empty($row['tiltFeedback'])&&$p['source']>0)$row['tiltFeedback']=$p['source'];
+            }
+            unset($row);
+            $report=IAHJalousieCore::report($analysis,$meta,$read);
+            $report['kitchenTransfer']=$this->kitchenBackup()?:['state'=>'legacy'];
             $duplicates=IAHJalousieRuntime::duplicates($inspect,$meta);
             $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
             foreach($inspect as $m){
                 $ref=$m['ref'];$issues=$this->blockers($m,$live,$duplicates,$approved,$c,false);
                 foreach($report['items'] as &$item)if($item['ref']===$ref){
                     $item['activationBlockers']=$issues;
+                    if(isset($slatPlans[$ref]))$item['slatPlan']=$slatPlans[$ref];
                     $item['autoBindings']=IAHOfficeWind::bindings($item['commandGA']??'',$meta,$read);
                     if(($m['room']??'')==='buero'){
                         try{
@@ -710,8 +733,7 @@ class IPSJalousieSteuerung extends IPSModule
                 foreach(array_intersect($issues,['catalog_mapping_changed','shared_actuator_binding','mapping_not_confirmed_or_changed','other_controller_active']) as $issue)
                     $report['findings'][]=['kind'=>'review','code'=>'jalousie_'.$issue,'ref'=>$ref,'room'=>$m['room'],'title'=>$m['title'],'note'=>$issue];
             }
-            try{$report['tiltSourcesForReview']=$this->tiltSources();}
-            catch(Throwable $e){$report['tiltSourcesForReview']=null;}
+            $report['tiltSourcesForReview']=$sources;
             if($this->visualBindings()){
                 try{
                     $routes=json_decode($this->VisualRoutes($id),true,512,JSON_THROW_ON_ERROR);
@@ -809,6 +831,12 @@ class IPSJalousieSteuerung extends IPSModule
         $mcols=[];foreach(['title'=>'Jalousie','expected'=>'KNX Soll-GA','actual'=>'Katalog-GA','old'=>'Alt Pos/Lam/Status','new'=>'Vorschlag Pos/Lam/Status','note'=>'Prüfung'] as $k=>$caption)$mcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
+            ['type'=>'ExpansionPanel','caption'=>'Küche Fenster – Altaktion und zwei Anzeigeereignisse','items'=>[
+                ['type'=>'Label','caption'=>'Küche Fenster Auto ausschalten. Erst nach geprüfter Einzelfreigabe und bei Stillstand übernehmen. Zustand: '.($this->kitchenBackup()['state']??'bisheriges Skript')],
+                ['type'=>'Button','caption'=>'Übergabe prüfen','onClick'=>'echo IJS_KitchenTransfer($id, "check");'],
+                ['type'=>'Button','caption'=>'Küche Fenster übernehmen','confirm'=>'Bei Stillstand Altaktion sichern und Anzeigeereignisse pausieren?','onClick'=>'echo IJS_KitchenTransfer($id, "apply");'],
+                ['type'=>'Button','caption'=>'Küche Fenster wiederherstellen','confirm'=>'Bei Stillstand ursprüngliche Aktion, Link und Ereigniszustände wiederherstellen?','onClick'=>'echo IJS_KitchenTransfer($id, "restore");']
+            ]],
             ['type'=>'ExpansionPanel','caption'=>'Einzelübernahme – Büro und Küche Fenster zuerst','items'=>[
                 ['type'=>'Label','caption'=>'Gespeicherte Zuordnung prüfen. Für Büro den eigenen Übergabedialog verwenden. Alte Automatik je Kanal separat ablösen und Schutz prüfen.'],
                 ['type'=>'Select','name'=>'SingleRef','caption'=>'Jalousie','options'=>array_merge([['caption'=>'Bitte auswählen','value'=>'']],$choices),'value'=>''],
@@ -835,6 +863,7 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'Button','caption'=>'Analyse aktualisieren','onClick'=>'IJS_Tick($id); echo "Aktualisiert. Formular erneut laden.";'],
             ['type'=>'ExpansionPanel','caption'=>'Büro – bisherige Steuerung ablösen','expanded'=>true,'items'=>[
                 ['type'=>'Label','caption'=>'Manuelle Bedienung und bestehende Gruppen. Büro Auto muss aus bleiben. Die optionalen Sperren gelten nach Übernahme für neue Fahrbefehle.'],
+                ['type'=>'Label','caption'=>'Büro-Test: '.($report['officeKey']??'Analyse aktualisieren').($this->ReadPropertyBoolean('ControlEnabled')?' · Für den Büro-Widget-Test „Manuelle Steuerung freigeben“ ausschalten.':'')],
                 ['type'=>'Label','caption'=>'Übernahme: '.($this->officeBackup()['state']??'bisheriges Skript')],
                 ['type'=>'Button','caption'=>'Übernahme prüfen','onClick'=>'echo IJS_OfficeTransfer($id, "check");'],
                 ['type'=>'Button','caption'=>'Büro übernehmen','enabled'=>!$this->officeBackup(),'confirm'=>'Büro-Aktion umstellen und die beiden alten Anzeigeereignisse pausieren? Nur bei Stillstand und freiem Fahrweg. Keine Fahrt.','onClick'=>'echo IJS_OfficeTransfer($id, "apply");'],
