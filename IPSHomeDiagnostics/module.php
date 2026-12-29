@@ -142,9 +142,35 @@ class IPSHomeDiagnostics extends IPSModule
         return ['coverage'=>'recent_bounded_best_effort','rows'=>$rows];
     }
 
+    private static function lostInterface(Throwable $e):bool
+    {
+        return str_contains($e->getMessage(),'InstanceInterface is not available');
+    }
+
     public function Tick(): void
     {
+        // A running timer can lose its own module interface during a reload.
+        // Do not call another SDK method on the detached instance.
+        $previous=null;
+        $previous=set_error_handler(static function(int $level,string $message,string $file,int $line)use(&$previous){
+            if(in_array($level,[E_WARNING,E_USER_WARNING],true)&&$file===__FILE__&&str_contains($message,'InstanceInterface is not available')){
+                throw new ErrorException($message,0,$level,$file,$line);
+            }
+            return $previous?$previous($level,$message,$file,$line):false;
+        });
+        try{
+            $this->observeOnce();
+        }catch(Throwable $e){
+            if(!self::lostInterface($e))throw $e;
+        }finally{
+            restore_error_handler();
+        }
+    }
+
+    private function observeOnce(): void
+    {
         if (!$this->ReadPropertyBoolean('Active')) return;
+        $interval=$this->ReadPropertyInteger('Interval');
         try {
             $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
             [$catalog,$hash]=IAHLightingCatalog::read($id);
@@ -171,7 +197,7 @@ class IPSHomeDiagnostics extends IPSModule
                 $result['jalousien']=$blindReport;
                 $result['findings']=array_merge($result['findings'],$blindReport['findings']);
                 $result['variables']=array_merge($result['variables'],$blindReport['variables']);
-            }catch(Throwable $e){$result['jalousien']=['state'=>'unavailable','deviceActions'=>0];}
+            }catch(Throwable $e){if(self::lostInterface($e))throw $e;$result['jalousien']=['state'=>'unavailable','deviceActions'=>0];}
             $result['variables']=array_values(array_unique($result['variables']));
             // Only observe catalog-derived lighting/sensor/blind variables.
             $subscription=$this->subscribe($result['variables']);
@@ -233,8 +259,8 @@ class IPSHomeDiagnostics extends IPSModule
                     if(!IPS_VariableExists($id)||$expectedParent<=0||IPS_GetParent($id)!==$expectedParent) return ['available'=>false,'reason'=>'source_changed'];
                     return IAHLightingCatalog::value($id);
                 });
-            $result['knxObservation']=IAHHomeDiagnosticsCore::knxCoverage($result['items'],$knx['instances'],$samples['knx'],$knxData,$now,$this->ReadPropertyInteger('Interval'));
-            $result['variableObservation']=IAHHomeDiagnosticsCore::variableCoverage($result['items'],$samples['variable'],$now,$this->ReadPropertyInteger('Interval'),$subscription,[
+            $result['knxObservation']=IAHHomeDiagnosticsCore::knxCoverage($result['items'],$knx['instances'],$samples['knx'],$knxData,$now,$interval);
+            $result['variableObservation']=IAHHomeDiagnosticsCore::variableCoverage($result['items'],$samples['variable'],$now,$interval,$subscription,[
                 'lastReceivedAt'=>(int)$this->GetBuffer('VmLastReceived'),'lastWrittenAt'=>(int)$this->GetBuffer('VmLastWritten'),
                 'received'=>(int)$this->GetBuffer('VmReceived'),'errors'=>(int)$this->GetBuffer('VmWriteErrors')]);
             $aggregate=json_decode($this->ReadAttributeString('AggregateState'),true)?:[];
@@ -275,6 +301,7 @@ class IPSHomeDiagnostics extends IPSModule
             $this->SetValue('Summary',count($result['items']).' Licht/Sensor-Katalogeinträge, '.($result['jalousien']['counts']['devices']??0).' Jalousien, '.($result['findingCounts']['review']??0).' zu prüfen, '.($result['findingCounts']['info']??0).' Informationen, '.count($recent).' Ereignisse. Keine Geraeteaktionen.');
             $this->WriteAttributeString('CatalogHash',$hash);
         } catch(Throwable $e) {
+            if(self::lostInterface($e))throw $e;
             $this->subscribe([]);
             $this->SetValue('Summary','Diagnose unvollstaendig: '.$e->getMessage());
             $this->SetValue('Report','{}');
