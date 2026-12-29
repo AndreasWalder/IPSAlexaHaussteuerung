@@ -406,6 +406,12 @@ final class IAHUnifiedHouseDiagnostics
             'note'=>'Namensabgleich. Rückmelderichtung und physische Funktion vor Übernahme prüfen. Keine Katalogänderung.'];
     }
 
+    private static function incidentText(string $line):string
+    {
+        $safe=self::recentLogs(rtrim($line),1)[0]??'';
+        return is_string($safe)?$safe:(string)json_encode($safe,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
     public static function systemWarnings(string $dir): array
     {
         $files=array_merge(glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.log')?:[],glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.txt')?:[]);
@@ -417,7 +423,7 @@ final class IAHUnifiedHouseDiagnostics
                 $offset=max(0,(int)filesize($path)-1024*1024);
                 if(fseek($h,$offset)!==0)continue;
                 if($offset)fgets($h);
-                $context=null;
+                $context=null;$occurrences=[];
                 while(($line=fgets($h))!==false){
                     if(preg_match('/^(\\d{2}\\.\\d{2}\\.\\d{4} \\d{2}:\\d{2}:\\d{2})\\s*\\|\\s*(\\d+)\\s*\\|\\s*(\\w+)\\s*\\|\\s*([^|]+)\\|\\s*(.*)$/u',$line,$parts)){
                         [, $stamp,$id,$level,$source,$message]=$parts;
@@ -427,10 +433,13 @@ final class IAHUnifiedHouseDiagnostics
                             if(count($reloads)>100)array_shift($reloads);
                         }
                         if(in_array($level,['WARNING','ERROR','FATAL'],true)){
-                            $context=hash('sha256',trim($line));
+                            // Identical timer headers can precede different stack traces in one second.
+                            $header=hash('sha256',trim($line));
+                            $occurrences[$header]=($occurrences[$header]??0)+1;
+                            $context=$header.'.'.$occurrences[$header];
                             if(isset($events[$context])){$context=null;continue;}
                             $events[$context]??=['at'=>$stamp,'id'=>(int)$id,'source'=>trim($source),'level'=>$level,
-                                'message'=>self::recentLogs(trim($message),1)[0]??'','truncated'=>mb_strlen($message)>8*1024,
+                                'message'=>self::incidentText($message),'truncated'=>mb_strlen($message)>8*1024,
                                 'kind'=>match(true){
                                     str_contains($message,'RefreshSelectedProgram')=>'program_request',
                                     str_contains($message,'WidgetRefresh')=>'widget_refresh',
@@ -446,7 +455,7 @@ final class IAHUnifiedHouseDiagnostics
                     }elseif($context!==null&&isset($events[$context])){
                         // Preserve the originating header for stack frames and multiline warnings.
                         if(trim($line)!==''&&!$events[$context]['truncated']){
-                            $text=$events[$context]['message']."\n".(self::recentLogs(rtrim($line),1)[0]??'');
+                            $text=$events[$context]['message']."\n".self::incidentText($line);
                             $events[$context]['truncated']=mb_strlen($text)>8*1024||mb_strlen($line)>8*1024;
                             $events[$context]['message']=mb_substr($text,0,8*1024);
                         }

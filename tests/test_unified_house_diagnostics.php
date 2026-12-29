@@ -54,11 +54,13 @@ try{
     file_put_contents($dir.'/events.log',$when(120)." | 00041 | WARNING | ScriptEngine | Frühere Warnung\n".
         $when(15)." | 00042 | ERROR | TimerPool | WidgetRefresh\nWarning: action0 in C:\\Symcon\\scripts\\42.ips.php\nStack trace:\n#0 Modul\nAuthorization: Bearer invisible\n".
         $when(8)." | 00042 | MESSAGE | TimerPool | harmless\n");
+    file_put_contents($dir.'/events.log',$when(15)." | 00042 | ERROR | TimerPool | WidgetRefresh\nWarning: action1\n{\"detail\":\"trace\"}\n",FILE_APPEND);
     $cases=IAHUnifiedHouseDiagnostics::classify(IAHUnifiedHouseDiagnostics::systemWarnings($dir),['lib'=>['firstObservedAt'=>$now-60]],$now-30,$now,'lib');
     $last=$cases['incidents'][1];
+    ensure(str_contains($cases['incidents'][2]['message'],'action1')&&str_contains($cases['incidents'][2]['message'],'trace'),'identical headers keep separate details');
     ensure($last['id']===42&&$last['scriptId']===42&&str_contains($last['message'],'#0 Modul')&&!str_contains($last['message'],'harmless'),'full stack with ID and event boundaries');
     ensure(!str_contains(json_encode($cases),'invisible'),'redact continuation');
-    ensure($cases['timeline']['sinceHouseBuildIncidentIndexes']===[1]&&$cases['incidents'][0]['period']==='earlier'&&$last['period']==='since_export','separate historical incidents and update window');
+    ensure($cases['timeline']['sinceHouseBuildIncidentIndexes']===[1,2]&&$cases['incidents'][0]['period']==='earlier'&&$last['period']==='since_export','separate historical incidents and update window');
 }finally{unlink($dir.'/events.log');rmdir($dir);}
 $lamp=['items'=>[['ref'=>'light','title'=>'Hobbyraum Tür Deckenlicht','kind'=>'light','ids'=>['command'=>31,'status'=>31]]],
     'findings'=>[['kind'=>'review','code'=>'knx_emulated_status','refs'=>['light'],'id'=>31,'ga'=>['1/1/7']]],
