@@ -28,8 +28,6 @@ class IPSJalousieSteuerung extends IPSModule
         $this->RegisterVariableString('HouseMode','Hausmodus (nur Rückmeldung)','',2);
         $this->RegisterVariableString('LastCommand','Letzter Auftrag','',3);
         $this->ensureSceneProfile();
-        $this->SetBuffer('WindState','{}');
-        $this->SetTimerInterval('WindWatch',$this->ReadPropertyBoolean('Active')?10*1000:0);
         foreach(self::ACTIONS as $ident=>$group){
             $this->RegisterVariableInteger($ident,IAHJalousieCore::GROUPS[$group],'IJS.Scene',10+array_search($ident,array_keys(self::ACTIONS),true));
             $this->EnableAction($ident);
@@ -52,6 +50,8 @@ class IPSJalousieSteuerung extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        $this->SetBuffer('WindState','{}');
+        $this->SetTimerInterval('WindWatch',$this->ReadPropertyBoolean('Active')?10*1000:0);
         $this->ensureSceneProfile();
         $this->SetBuffer('Queue','[]');
         $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
