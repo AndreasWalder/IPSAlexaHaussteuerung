@@ -7,6 +7,31 @@ require_once __DIR__.'/../../libs/AdaptiveLightingCore.php';
 
 trait RCCLightingEditorTrait
 {
+    public function ReloadLightingEditView(): void
+    {
+        echo $this->refreshLightingView('Gespeicherten Licht-EDIT neu geladen. Keine Katalogänderung.');
+    }
+
+    private function refreshLightingView(string $message): string
+    {
+        try {
+            IAHLightingCatalog::read($this->ReadPropertyInteger('RoomsCatalogEditScriptID'));
+        } catch(Throwable $e) {return 'EDIT nicht lesbar: '.$e->getMessage();}
+        try {
+            $this->reloadAllFromCatalog();
+            $this->RefreshVisibleLists();
+            [$values,$scopes]=$this->lightingFormData();
+            $this->UpdateFormField('LightingRows','values',IAHLightingCatalog::json($values));
+            $this->UpdateFormField('LightingScopes','values',IAHLightingCatalog::json($scopes));
+            $this->UpdateFormField('LightingProposals','values','[]');
+            $this->UpdateFormField('LightingProposalNotice','caption','Ansicht aktualisiert; Vorschläge bei Bedarf neu suchen.');
+            $this->UpdateFormField('LightingNotice','caption',$message);
+        } catch(Throwable $e) {
+            return $message.' Anzeige nicht vollständig aktualisiert. Formular erneut öffnen. '.$e->getMessage();
+        }
+        return $message;
+    }
+
     private function lightingDefaults(): array
     {
         return ['enabled'=>false,'dayAllowed'=>false,'nightAllowed'=>false,'dayStart'=>'05:00','nightStart'=>'22:00',
@@ -102,6 +127,7 @@ trait RCCLightingEditorTrait
             $unassigned=[];
             foreach($discovery['unassigned'] as $d)$unassigned[]=['name'=>$d['name'],'module'=>$d['module'],'instance'=>$d['instance'],'status'=>implode(', ',array_column($d['properties']['status']??[],'id'))];
             return ['type'=>'ExpansionPanel','caption'=>'Adaptive Lichtsteuerung (RoomsCatalog EDIT)','expanded'=>false,'items'=>[
+                ['type'=>'Button','caption'=>'Gespeicherten Licht-EDIT neu laden','onClick'=>'RCC_ReloadLightingEditView($id);'],
                 ['type'=>'Label','name'=>'LightingNotice','caption'=>'Nur Analyse. Keine Geraeteaktionen. Speichern aendert ausschliesslich EDIT; PROD-Uebernahme wie bisher.'],
                 ['type'=>'Label','caption'=>'Haus-/Raumvorgaben werden geerbt. Nur geaenderte Werte werden als eigene Vorgabe gespeichert. Vorgaben zurücksetzen entfernt eigene Lichtregeln, nicht den Katalogeintrag oder die explizite Hue-Stromversorgung oder Statusableitung.'],
                 ['type'=>'List','name'=>'LightingScopes','caption'=>'Vorgaben Haus und Raeume','rowCount'=>5,'add'=>false,'delete'=>false,
@@ -359,8 +385,7 @@ trait RCCLightingEditorTrait
             if((string)IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT gleichzeitig geändert.');
             IPS_SetScriptContent($edit,$next);
             if((string)IPS_GetScriptContent($edit)!==$next) throw new RuntimeException('Schreibverifikation fehlgeschlagen; Backup #'.$backup.' prüfen.');
-            $this->reloadAllFromCatalog();$this->RefreshVisibleLists();
-            echo 'EDIT gespeichert, Backup #'.$backup.'. '.$message.' PROD unverändert. Keine Geräteaktionen.';
+            echo $this->refreshLightingView('EDIT gespeichert, Backup #'.$backup.'. '.$message.' PROD unverändert. Keine Geräteaktionen.');
         } catch(Throwable $e) {echo 'Hue-Gruppendimmer: '.$e->getMessage();}
     }
 
@@ -422,7 +447,7 @@ trait RCCLightingEditorTrait
             $out=(int)@IPS_GetObjectIDByIdent($ident,$parent);
             if($out>0&&($group['state']??0)===$out&&($group['lighting']['statusMode']??'')==='all_on'
                 &&($group['lighting']['statusSources']??'')===$top.','.$bottom&&($group['lighting']['statusOutputId']??0)===$out){
-                echo 'Bereits in EDIT eingerichtet. Keine Änderung.';return;
+                echo $this->refreshLightingView('Bereits in EDIT eingerichtet. Keine Änderung.');return;
             }
             if($out>0||($group['state']??null)!==$top||($group['ai']['variables']['status']??null)!==$top
                 ||($group['ai']['variables']['power']??null)!==$top||($group['ai']['variables']['control']??null)!==$command
@@ -443,7 +468,7 @@ trait RCCLightingEditorTrait
             if(IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT geändert. Neue Variable #'.$out.' prüfen.');
             IPS_SetScriptContent($edit,$next);
             if(IPS_GetScriptContent($edit)!==$next) throw new RuntimeException('EDIT prüfen. Backup #'.$backup);
-            echo 'EDIT gespeichert. Status #'.$out.', Backup #'.$backup.'. PROD unverändert. Neu öffnen, prüfen und EDIT nach PROD übernehmen.';
+            echo $this->refreshLightingView('EDIT gespeichert. Status #'.$out.', Backup #'.$backup.'. PROD unverändert. Bitte prüfen.');
         } catch(Throwable $e){echo $e->getMessage();}
         finally { IPS_SemaphoreLeave($lock); }
     }
@@ -528,8 +553,7 @@ trait RCCLightingEditorTrait
             if((string)IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT gleichzeitig geändert.');
             IPS_SetScriptContent($edit,$next);
             if((string)IPS_GetScriptContent($edit)!==$next) throw new RuntimeException('Schreibverifikation fehlgeschlagen; Backup #'.$backup.' prüfen.');
-            $this->reloadAllFromCatalog();$this->RefreshVisibleLists();
-            echo 'EDIT gespeichert, Backup #'.$backup.'. '.implode('; ',$messages).'. PROD unverändert. Keine Geräteaktionen.';
+            echo $this->refreshLightingView('EDIT gespeichert, Backup #'.$backup.'. '.implode('; ',$messages).'. PROD unverändert. Keine Geräteaktionen.');
         } catch(Throwable $e) {echo 'Status-Batch: '.$e->getMessage();}
     }
 
@@ -631,14 +655,7 @@ trait RCCLightingEditorTrait
             if ((string)IPS_GetScriptContent($edit)!==$original) throw new RuntimeException('EDIT gleichzeitig geaendert.');
             IPS_SetScriptContent($edit,$next);
             if ((string)IPS_GetScriptContent($edit)!==$next) throw new RuntimeException('Schreibverifikation fehlgeschlagen; Backup #'.$backup.' pruefen.');
-            $this->reloadAllFromCatalog();
-            $this->RefreshVisibleLists();
-            [$values,$scopes]=$this->lightingFormData();
-            $this->UpdateFormField('LightingRows','values',IAHLightingCatalog::json($values));
-            $this->UpdateFormField('LightingScopes','values',IAHLightingCatalog::json($scopes));
-            $this->UpdateFormField('LightingProposals','values','[]');
-            $this->UpdateFormField('LightingProposalNotice','caption','EDIT geändert; Vorschläge bei Bedarf neu suchen.');
-            $message='EDIT gespeichert, Backup #'.$backup.'. PROD unveraendert.';
+            $message=$this->refreshLightingView('EDIT gespeichert, Backup #'.$backup.'. PROD unveraendert.');
         } catch(Throwable $e) {$message='Licht-EDIT: '.$e->getMessage();}
         $this->UpdateFormField('LightingNotice','caption',$message);
         echo $message;
