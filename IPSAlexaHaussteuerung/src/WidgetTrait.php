@@ -58,7 +58,7 @@ trait IAHWidgetTrait
             // No raw Alexa request, URL, token, user ID, session ID or exception message in logs.
             if(!$repeated)IPS_LogMessage('AlexaWidgets',json_encode($row,JSON_THROW_ON_ERROR));
             if(method_exists($this,'SetValue'))$this->SetValue('WidgetDiagnosticReport',$this->GetWidgetDiagnostics());
-        }catch(Throwable $e){IPS_LogMessage('AlexaWidgets','diagnostic_storage_error');}
+        }catch(Throwable $e){if(self::widgetDetached($e))return;IPS_LogMessage('AlexaWidgets','diagnostic_storage_error');}
         finally{IPS_SemaphoreLeave($lock);}
     }
 
@@ -476,10 +476,7 @@ trait IAHWidgetTrait
 
     public function ForceWidgetRefresh(): void
     {
-        $this->SetBuffer('WidgetForce','1');
-        $this->RefreshWidgets();
-        $this->RefreshWidgetPanel();
-        $this->UpdateFormField('WidgetNotice','caption','Synchronisierung angestoßen. Liste nach Abschluss neu öffnen.');
+        $this->runWidgetRefresh(true);
     }
 
     /** Local navigation is independent from action permissions. Rebuild all detail tokens
@@ -568,9 +565,54 @@ trait IAHWidgetTrait
     /** Push only changed snapshots (heartbeat every 5 min); retry with bounded backoff. */
     public function RefreshWidgets(): void
     {
-        $this->SetBuffer('WidgetDirty','0');
-        $this->SetTimerInterval('WidgetRefresh',$this->ReadPropertyBoolean('WidgetEnabled')?15*1000:0);
-        if(!$this->ReadPropertyBoolean('WidgetEnabled')){if($this->GetBuffer('WidgetForce')==='1'){$this->SetBuffer('WidgetForce','0');$this->widgetDiagnostic('widget_system_disabled');}return;}
+        $this->runWidgetRefresh(false);
+    }
+
+    private function widgetRefreshReady():bool
+    {
+        return empty($this->isApplyingChanges)&&IPS_GetKernelRunlevel()===KR_READY&&IPS_InstanceExists($this->InstanceID);
+    }
+
+    private static function widgetDetached(Throwable $e):bool
+    {
+        return str_contains($e->getMessage(),'InstanceInterface is not available');
+    }
+
+    private function runWidgetRefresh(bool $manual):void
+    {
+        if(!$this->widgetRefreshReady())return;
+        // A module reload can detach the SDK interface even while the instance ID still exists.
+        $previous=null;
+        $previous=set_error_handler(static function(int $level,string $message,string $file,int $line)use(&$previous){
+            if($file===__FILE__&&in_array($level,[E_WARNING,E_USER_WARNING],true)
+                &&str_contains($message,'InstanceInterface is not available')){
+                throw new ErrorException($message,0,$level,$file,$line);
+            }
+            return $previous?$previous($level,$message,$file,$line):false;
+        });
+        try{
+            if($manual)$this->SetBuffer('WidgetForce','1');
+            $this->syncWidgetsOnce();
+            if($manual&&$this->widgetRefreshReady()){
+                $this->RefreshWidgetPanel();
+                $this->UpdateFormField('WidgetNotice','caption','Synchronisierung angestoßen. Liste nach Abschluss neu öffnen.');
+            }
+        }catch(Throwable $e){
+            if(!self::widgetDetached($e))throw $e;
+        }finally{
+            restore_error_handler();
+        }
+    }
+
+    private function syncWidgetsOnce():void
+    {
+        $enabled=$this->ReadPropertyBoolean('WidgetEnabled');
+        // Only accelerated callbacks need to restore the normal periodic interval.
+        if(!$enabled||$this->GetBuffer('WidgetDirty')==='1'||$this->GetBuffer('WidgetForce')==='1'){
+            $this->SetBuffer('WidgetDirty','0');
+            $this->SetTimerInterval('WidgetRefresh',$enabled?15*1000:0);
+        }
+        if(!$enabled){if($this->GetBuffer('WidgetForce')==='1'){$this->SetBuffer('WidgetForce','0');$this->widgetDiagnostic('widget_system_disabled');}return;}
         $lock='IAH.Widget.Sync.'.$this->InstanceID;
         if(!IPS_SemaphoreEnter($lock,100))return;
         try {
@@ -604,6 +646,7 @@ trait IAHWidgetTrait
                 if($client!==''&&$secret!=='') {
                     if(($auth['key']??'')!==$authKey||(int)($auth['expires']??0)<=time()) {
                         $auth=IAHWidgetDataStore::token($client,$secret,$http)+['key'=>$authKey];
+                        if(!$this->widgetRefreshReady()||!$this->ReadPropertyBoolean('WidgetEnabled'))return;
                         $this->SetBuffer('WidgetLwa',json_encode($auth,JSON_THROW_ON_ERROR));
                     }
                     $code='lwa_failed';$status=(int)($auth['http']??0);$curl=(int)($auth['curl']??0);
@@ -617,6 +660,7 @@ trait IAHWidgetTrait
                         $current=$this->widgetRead('WidgetDevices')[$key]??[];
                         if(empty($current['approved'])||($current['skill']??'')!==$skill)continue;
                         $res=IAHWidgetDataStore::push($auth['token'],$device['device'],$commands,$http);
+                        if(!$this->widgetRefreshReady()||!$this->ReadPropertyBoolean('WidgetEnabled'))return;
                         $status=(int)($res['status']??0);$curl=(int)($res['curl']??0);
                         $success=$status===200&&IAHWidgetManager::delivered($res['body'],$device['device']);
                         $code=$success?'zugestellt':($status===200?'Echo nicht erreicht':'HTTP '.$status);
@@ -631,7 +675,10 @@ trait IAHWidgetTrait
             $this->widgetWrite('WidgetDelivery',array_intersect_key($delivery,$devices));
             if(method_exists($this,'SetValue'))$this->SetValue('WidgetDiagnosticReport',$this->GetWidgetDiagnostics());
             if($force)$this->RefreshWidgetPanel();
-        } catch(Throwable $e){$this->widgetDiagnostic('sync_exception');}
+        } catch(Throwable $e){
+            if(self::widgetDetached($e))throw $e;
+            if($this->widgetRefreshReady())$this->widgetDiagnostic('sync_exception');
+        }
         finally{IPS_SemaphoreLeave($lock);}
     }
 
