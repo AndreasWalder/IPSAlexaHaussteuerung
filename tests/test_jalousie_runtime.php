@@ -68,14 +68,24 @@ function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(
 function IPS_HasChanges($id){return false;}
 function IPS_GetParent($id){if(isset($GLOBALS['officeParents'][$id]))return $GLOBALS['officeParents'][$id];return $id<1000?$id+1000:0;}
 function IPS_InstanceExists($id){return $id>=1000;}
-function IPS_GetInstance($id){if(isset($GLOBALS['types'][$id]))return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$GLOBALS['types'][$id]]];return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
+function IPS_GetObject($id){return ['ObjectIdent'=>$GLOBALS['oldIdent'][$id]??''];}
+function IPS_RequestAction($id,$key,$value){
+    runtimeCheck($key==='ACTIVATED'&&$value===false,'only deactivate');
+    $GLOBALS['vals'][$GLOBALS['oldAuto'][$id]]=false;
+    $GLOBALS['oldState'][$id]=104;return true;
+}
+function IPS_GetInstance($id){if(isset($GLOBALS['oldState'][$id]))return ['InstanceStatus'=>$GLOBALS['oldState'][$id],'ModuleInfo'=>['ModuleID'=>$GLOBALS['constants']['OLD_BLIND_MODULE']]];if(isset($GLOBALS['types'][$id]))return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$GLOBALS['types'][$id]]];return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
 function IPS_GetConfiguration($id){if(isset($GLOBALS['cfgs'][$id]))return json_encode($GLOBALS['cfgs'][$id]);if(isset($GLOBALS['kga'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['kga'][$id],'Address3'=>19,'Dimension'=>$id===25297?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if(isset($GLOBALS['officeGa'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['officeGa'][$id],'Address3'=>0,'Dimension'=>$id===15153?3:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
 function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
 function GetValue($id){return $GLOBALS['vals'][$id];}
 function IPS_GetObjectIDByIdent($ident,$id){return $id===900&&$ident==='Report'?910:false;}
-function IPS_SetProperty($id,$key,$value){$GLOBALS['module']->props[$key]=$value;}
+function IPS_SetProperty($id,$key,$value){if(isset($GLOBALS['oldState'][$id])){
+    runtimeCheck($key==='SlatsLevelID','only optional slat binding');$GLOBALS['cfgs'][$id][$key]=$value;return;
+}$GLOBALS['module']->props[$key]=$value;}
 function IPS_GetProperty($id,$key){return $GLOBALS['module']->props[$key];}
-function IPS_ApplyChanges($id){$GLOBALS['module']->ApplyChanges();}
+function IPS_ApplyChanges($id){if(isset($GLOBALS['oldState'][$id])){
+    $GLOBALS['oldState'][$id]=$GLOBALS['cfgs'][$id]['SlatsLevelID']?218:($id===($GLOBALS['failOld']??0)?203:104);return;
+}$GLOBALS['module']->ApplyChanges();}
 function IPS_SemaphoreEnter($name,$time){return true;}
 function IPS_SemaphoreLeave($name){}
 function RequestAction($id,$value){$GLOBALS['calls'][]=[$id,$value];return true;}
@@ -385,6 +395,30 @@ runtimeCheck($audit['state']==='ok'&&$audit['actions']===26&&$audit['paused']===
 $eventStates[21235]=true;
 runtimeCheck($auditMethod->invoke($module)['paused']===57&&$eventStates[21235],'detect reactivated event without changing it');
 $eventStates[21235]=false;
+foreach($constants['HOUSE_CHANNELS'] as $input=>[$n,$parent,$auto,$action,$digest,$set,$feedback,$tilt]){
+    $oldIdent[$auto]='ACTIVATED';$oldAuto[$parent]=$auto;
+    $oldState[$parent]=$tilt?218:104;
+    $cfgs[$parent]=['BlindLevelID'=>$set,'SlatsLevelID'=>$tilt];
+}
+$module->Tick();
+$legacy=json_decode($module->GetReport(),true)['legacyControllers'];
+runtimeCheck($legacy['inactive']===5&&$legacy['error']===21,'read all controllers before retirement');
+$beforeOld=$cfgs;
+$oldIdent[15343]='foreign';
+runtimeCheck(str_contains($module->HouseTransfer('retireOld'),'abweichend')&&$beforeOld===$cfgs,'reject foreign identity before writes');
+$oldIdent[15343]='ACTIVATED';
+$failOld=20255;
+runtimeCheck(str_contains($module->HouseTransfer('retireOld'),'zurückgenommen')&&$beforeOld===$cfgs,'revert failed optional detach');
+$failOld=0;
+$oldState[20255]=203;
+runtimeCheck(str_contains($module->HouseTransfer('retireOld'),'25/26')&&$cfgs[20255]['SlatsLevelID']===14262,'unrelated errors stay visible');
+$oldState[20255]=218;
+$oldState[40042]=102;$vals[$oldAuto[40042]]=true;
+runtimeCheck(str_contains($module->HouseTransfer('retireOld'),'26/26')&&!$vals[$oldAuto[40042]],'retire remaining and disarm');
+runtimeCheck(str_contains($module->HouseTransfer('retireOld'),'26/26')&&count(json_decode($module->attrs['LegacySlats'],true))===21,'idempotent backup');
+$module->HouseTransfer('restoreOld');
+runtimeCheck($beforeOld===$cfgs,'standalone restore');
+$module->HouseTransfer('retireOld');
 $groupPlan=json_decode($module->PlanScene('ALL','open'),true)['plan'];
 $bad=array_filter(array_column($groupPlan,'blockers'));
 runtimeCheck(count($groupPlan)===26&&!$bad,'all channels in plan '.json_encode(array_slice($bad,0,2)));
@@ -394,6 +428,7 @@ $vals[22582]=false;
 runtimeCheck($module->HouseInput(46924,50),'kitchen via old input');
 $module->SetBuffer('Queue','[]');
 $restore=$module->HouseTransfer('restore');
+runtimeCheck($beforeOld===$cfgs,'restore legacy bindings with house');
 runtimeCheck($original===[$actions,$targets,$eventStates,$module->props,$calls],'whole house restore '.$restore);
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
 

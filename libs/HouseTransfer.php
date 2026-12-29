@@ -135,6 +135,142 @@ SCRIPT
         return $e['EventActive'];
     }
 
+    private const OLD_BLIND_MODULE='{538F6461-5410-4F4C-91D3-B39122152D56}';
+    private const SLAT_ERRORS=[218,235,236,239,240];
+
+    private static function oldStatusLabel(int $code):string
+    {
+        return [
+            101=>'Wird erstellt',102=>'Aktiv',104=>'Inaktiv',200=>'Instanzfehler',
+            201=>'Zeitplan-ID',202=>'Feiertagsanzeige',203=>'Positionsvariable oder Aktion',
+            204=>'Helligkeit',205=>'Helligkeitsgrenze',206=>'Taganzeige',207=>'Manuelle Sperrzeit',
+            208=>'Automatische Sperrzeit',209=>'Zeitplan',210=>'Kontakt 1',211=>'Kontakt 2',
+            212=>'Notkontakt',213=>'Weckzeit',214=>'Schlafenszeit',215=>'Tagesbeginn',216=>'Tagesende',
+            217=>'Position emuliert',218=>'Lamellenstatus emuliert',220=>'Freigabe Sonnenstand',
+            221=>'Azimut',222=>'Sonnenhöhe',223=>'Helligkeit Sonnenstand',224=>'Grenze Sonnenstand',
+            225=>'Raumtemperatur',230=>'Freigabe Helligkeit',231=>'Beschattungshelligkeit',
+            232=>'Obere Helligkeitsgrenze',233=>'Untere Helligkeitsgrenze',234=>'Position außerhalb Bereich',
+            235=>'Lamelle außerhalb Bereich',236=>'Lamellenvariable oder Aktion',
+            237=>'Positionsprofil fehlt',238=>'Positionsprofil Min/Max',239=>'Lamellenprofil Min/Max',
+            240=>'Lamellenprofil fehlt',242=>'Kontaktwerte',243=>'Wertebereich'
+        ][$code]??'Status im alten Modul prüfen';
+    }
+
+    private function oldController(array $spec):array
+    {
+        [, $parent,$auto,,, $set,,$tilt]=$spec;
+        if(!IPS_InstanceExists($parent))throw new RuntimeException('Instanz fehlt');
+        $info=IPS_GetInstance($parent);
+        if(strtoupper($info['ModuleInfo']['ModuleID']??'')!==self::OLD_BLIND_MODULE
+            ||!IPS_VariableExists($auto)||IPS_GetParent($auto)!==$parent
+            ||(IPS_GetObject($auto)['ObjectIdent']??'')!=='ACTIVATED'||!is_bool($enabled=GetValue($auto)))
+            throw new RuntimeException('Modul oder Automatikvariable abweichend');
+        $status=(int)($info['InstanceStatus']??0);
+        $cfg=json_decode(IPS_GetConfiguration($parent),true,512,JSON_THROW_ON_ERROR);
+        $slats=$cfg['SlatsLevelID']??null;
+        $matches=($cfg['BlindLevelID']??null)===$set&&in_array($slats,[0,$tilt],true);
+        return ['instance'=>$parent,'name'=>IPS_GetName($parent),'autoId'=>$auto,'enabled'=>$enabled,
+            'automation'=>$enabled?'Ein':'Aus','status'=>$status,'detail'=>self::oldStatusLabel($status),
+            'positionId'=>$cfg['BlindLevelID']??null,'slatsId'=>$slats,'matches'=>$matches,
+            'state'=>!$matches?'unknown':($status>=200?'error':($enabled||$status===102?'active':($status===104?'inactive':'unknown')))];
+    }
+
+    private function oldControllerReport():array
+    {
+        $summary=['inactive'=>0,'active'=>0,'error'=>0,'unknown'=>0,'items'=>[]];
+        foreach(self::HOUSE_CHANNELS as $spec){
+            try{$row=$this->oldController($spec);}
+            catch(Throwable $e){$row=['instance'=>$spec[1],'name'=>'Unbekannt','autoId'=>$spec[2],'automation'=>'?','status'=>null,
+                'state'=>'unknown','detail'=>'Instanz, Modul oder Automatikvariable prüfen'];}
+            ++$summary[$row['state']];
+            $summary['items'][]=$row;
+        }
+        return $summary;
+    }
+
+    private function oldBackups():array
+    {
+        $saved=json_decode($this->ReadAttributeString('LegacySlats'),true,512,JSON_THROW_ON_ERROR);
+        if(!is_array($saved))throw new RuntimeException('Altsicherung ungültig.');
+        foreach($saved as $input=>$tilt){
+            if(!$tilt||$tilt!==(self::HOUSE_CHANNELS[$input][7]??null))throw new RuntimeException('Altsicherung prüfen.');
+        }
+        return $saved;
+    }
+
+    private function saveOldSlats(array $saved):void
+    {
+        $this->WriteAttributeString('LegacySlats',IAHLightingCatalog::json($saved));
+        if($this->oldBackups()!==$saved)throw new RuntimeException('Altsicherung nicht gespeichert.');
+    }
+
+    private function changeOldSlats(int $input,bool $restore):void
+    {
+        $spec=self::HOUSE_CHANNELS[$input];
+        $id=$spec[1];$tilt=$spec[7];
+        $before=$this->oldController($spec);
+        $target=$restore?$tilt:0;
+        if(!$tilt||$before['enabled']||!$before['matches']||IPS_HasChanges($id)
+            ||(!$restore&&(!in_array($before['status'],self::SLAT_ERRORS,true)||$before['slatsId']!==$tilt)))
+            throw new RuntimeException('Altzuordnung prüfen #'.$id);
+        if($before['slatsId']!==$target){
+            IPS_SetProperty($id,'SlatsLevelID',$target);
+            IPS_ApplyChanges($id);
+        }
+        $after=$this->oldController($spec);
+        if($after['enabled']||$after['slatsId']!==$target||!$after['matches']||IPS_HasChanges($id)
+            ||(!$restore&&$after['status']!==104))throw new RuntimeException('Altstatus prüfen #'.$id.' ('.$after['status'].')');
+    }
+
+    private function restoreOldSlats(array $only):void
+    {
+        $saved=$this->oldBackups();
+        foreach($only as $input){
+            if(!isset($saved[$input]))continue;
+            $this->changeOldSlats($input,true);
+            unset($saved[$input]);
+            $this->saveOldSlats($saved);
+        }
+    }
+
+    private function retireOldControllers():string
+    {
+        $audit=$this->auditHandover();
+        if($this->houseModeState()!=='manual'||!$this->ReadPropertyBoolean('Active')
+            ||!$this->ReadPropertyBoolean('ControlEnabled')||!$this->ReadPropertyBoolean('OwnershipConfirmed')
+            ||($audit['actions']??0)!==26||$audit['links']!==26||$audit['paused']!==58)
+            throw new RuntimeException('Vollständige manuelle Hausübernahme erforderlich.');
+        foreach($audit['issues'] as $issue)if(!str_starts_with($issue,'Alte Automatik prüfen #'))throw new RuntimeException($issue);
+        $saved=$this->oldBackups();
+        foreach(self::HOUSE_CHANNELS as $spec){
+            $row=$this->oldController($spec);
+            if(!$row['matches']||IPS_HasChanges($spec[1]))throw new RuntimeException('Altinstanz prüfen #'.$spec[1]);
+        }
+        $changed=[];
+        try{
+            foreach(self::HOUSE_CHANNELS as $input=>$spec){
+                $row=$this->oldController($spec);
+                $id=$spec[1];
+                if(!$row['matches']||IPS_HasChanges($id))throw new RuntimeException('Änderung an #'.$id);
+                if($row['enabled']||$row['status']===102){
+                    IPS_RequestAction($id,'ACTIVATED',false);
+                    $row=$this->oldController($spec);
+                    if($row['enabled'])throw new RuntimeException('Automatik noch aktiv #'.$id);
+                }
+                if(!$spec[7]||$row['slatsId']!==$spec[7]||!in_array($row['status'],self::SLAT_ERRORS,true))continue;
+                $saved[$input]=$spec[7];
+                $this->saveOldSlats($saved);
+                $changed[]=$input;
+                $this->changeOldSlats($input,false);
+            }
+        }catch(Throwable $e){
+            $this->restoreOldSlats(array_reverse($changed));
+            throw new RuntimeException('Lamellenänderungen zurückgenommen. Automatik bleibt aus. '.$e->getMessage());
+        }
+        $report=$this->oldControllerReport();
+        return $report['inactive'].'/26 inaktiv, '.(26-$report['inactive']).' prüfen. '.count($changed).' alte Lamellenzuordnungen gesichert und gelöst. Diagnose aktualisieren.';
+    }
+
     private function auditHandover():array
     {
         $stage=$this->houseModeState();
@@ -259,6 +395,7 @@ SCRIPT
                 throw new RuntimeException('Fremde Änderung #'.$input.' bleibt erhalten.');
         }
         foreach($b['events'] as $id=>$active)$this->houseEvent($id);
+        $this->restoreOldSlats(array_keys($this->oldBackups()));
         $this->WriteAttributeString('TransferStage','restoring');
         $this->WriteAttributeString('Approvals','{}');
         foreach($b['refs'] as $input=>$ref){
@@ -284,6 +421,11 @@ SCRIPT
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             if(IPS_HasChanges($this->InstanceID)||json_decode($this->GetBuffer('Queue'),true))return 'Erst Änderungen speichern und Stillstand abwarten.';
+            if($operation==='retireOld')return $this->retireOldControllers();
+            if($operation==='restoreOld'){
+                $this->restoreOldSlats(array_keys($this->oldBackups()));
+                return 'Alte Lamellenzuordnungen wiederhergestellt. Automatik bleibt aus.';
+            }
             if($operation==='restore'){
                 $this->restoreHouse($this->houseSnapshot());
                 return '26 bisherige Aktionen, Links und Ereigniszustände wiederhergestellt.';
