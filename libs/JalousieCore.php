@@ -217,9 +217,37 @@ final class IAHJalousieCore
         return false;
     }
 
+    // Confirmed by owner: 1.1.8 E, object 140. Never accept DPT 1.008 globally.
+    private static function winterStop(array $m,callable $meta):bool
+    {
+        if(($m['legacyAction']??0)!==58*1000+722)return false;
+        foreach(['stop'=>[45*1000+488,54*1000+930,2],'positionSet'=>[13*1000+524,41*1000+104,5],
+            'positionFeedback'=>[42*1000+100,59*1000+816,4],'tiltSet'=>[59*1000+520,19*1000+328,7]] as $role=>[$id,$parent,$group]){
+            if(($m[$role]??0)!==$id)return false;
+            $v=$meta($id);
+            if(($v['parent']??0)!==$parent||($v['ga']??'')!=="2/$group/16")return false;
+        }
+        return true;
+    }
+
+    public static function slatPlan(string $command,string $tilt,array $sources):array
+    {
+        // MDT channels in current ETS export. A dedicated return GA is reserved by convention only.
+        $map=[5=>[11,236],6=>[11,33],7=>[11,149],8=>[11,178],9=>[11,207],10=>[11,91],11=>[11,62],12=>[12,149],
+            13=>[8,62],14=>[8,91],15=>[8,120],16=>[8,149],17=>[8,178],19=>[19,33],20=>[19,62],21=>[19,91],
+            22=>[19,120],23=>[19,149],24=>[19,178],25=>[8,207],26=>[8,236]];
+        $n=(int)substr($command,4);
+        if(!isset($map[$n])||$command!=="2/5/$n"||$tilt!=="2/7/$n")return [];
+        [$device,$object]=$map[$n];$ga='2/7/'.(100+$n);
+        $matches=array_values(array_filter($sources,static fn($s)=>$s['ga']===$ga));
+        return ['actor'=>'1.1.'.$device,'object'=>$object,'command'=>$tilt,'plannedFeedback'=>$ga,
+            'source'=>count($matches)===1?$matches[0]['id']:0,'matches'=>count($matches)];
+    }
+
     private static function stopType(array $m,array $stop,callable $meta):bool
     {
         return in_array($stop['dimension']??0,[7,9],true)
+            ||(($stop['dimension']??0)===8&&self::winterStop($m,$meta))
             ||(($stop['dimension']??0)===1&&(self::officeChannel($m,$meta)||self::rollerStop($m,$meta)));
     }
 
