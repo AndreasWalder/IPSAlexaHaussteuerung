@@ -39,3 +39,15 @@ Build 51 enthält die bereits veröffentlichten Builds 49 (Küchen-Hue-Dimmen) u
 4. Neue PROD-Rückmeldezuordnungen erscheinen automatisch im Diagnosebericht. Abweichende Kanalbindung blockiert eine Fahrt im neuen Modul. Mappingsicherung wiederherstellen setzt die Steuerung und Freigaben zurück; die alten Skripte und ETS-Konfiguration werden nicht verändert. Vor Freigabe weiterhin Tür-/Wind-/Sperrschutz vor Ort bestätigen und die bisherige Automatik bewusst ablösen. Änderungen an der KNX-Metadatenstruktur können frühere technische Freigaben ungültig machen; erneut prüfen.
 
 Die passive Hausdiagnose enthält den Kanalabgleich, die konkreten Stop-Prüfgründe und weiterhin die getrennten Controllerdaten. Keine Geräteaktion durch Diagnose oder Katalogmigration.
+
+## Build 65 – manuelle Übernahme im Büro
+
+Der Pilot gilt ausschließlich für das Büro. Die übrigen Kanäle behalten ihre bisherige Steuerung. Eine Sicherung der Symcon-Installation vor dem Wechsel erleichtert die Wiederherstellung bei einem Serverausfall.
+
+1. Bei ruhendem Rollladen und freiem Fahrweg die bisherige Büro-Automatik ausgeschaltet lassen. Analyse, Büro-Test und manuelle Einzelbedienung im Widget bleiben aktiv. Globale Übernahme, neue Modulsteuerung und KNX-Windalarmausgabe bleiben aus.
+2. Unter „Büro – bisherige Steuerung ablösen“ zuerst „Übernahme prüfen“. Die Prüfung liest das bisherige Aktionsskript, die beiden Anzeigeereignisse, die KNX-Adressen und die bekannte Sperrvariable. Der Sperrbefehl ist keine unabhängige Rückmeldung.
+3. „Büro übernehmen“ speichert die bisherige Aktion und die Ereigniszustände, pausiert die beiden Anzeigeereignisse und verbindet die vorhandene Eingabe mit dem Modul. Es werden keine Geräte angesteuert. Die alten Skripte und der bisherige Controller bleiben installiert. Büro Auto darf während der Übernahme nicht eingeschaltet werden.
+4. Status im Widget aktualisieren. Unter Sicht die Einzelbefehle testen. Mitte bleibt 44 Prozent. Als Rückmeldung gilt die KNX-Istposition im Modul und Widget. Die bisherige Eingabe dient als Befehlsweg für bestehende Gruppen. Gruppen können weiterhin weitere Geräte bewegen.
+5. „Alte Steuerung wiederherstellen“ verbindet die Originalaktion wieder und stellt die vorherigen Ereigniszustände her. Das inaktive Eingangsskript bleibt zur Wiederverwendung bestehen. Vor Modulwechsel, Deinstallation oder Abschalten der manuellen Einzelbedienung zuerst wiederherstellen.
+
+Die optionalen Wind- und Kontaktprüfungen sperren nach Übernahme neue Fahrbefehle. Sie lösen keine Schutzfahrt aus und halten laufende Fahrten nicht selbst an. Stop bleibt von diesen beiden Prüfungen ausgenommen. Der Kontakt benötigt eine bestätigte Polarität, geprüften Schutz und frische Daten. Ohne diese Prüfungen nur bei freiem Fahrweg und unter Sicht bedienen.
