@@ -271,6 +271,7 @@ foreach(['home','webfront','tile'] as $target){
     widgetCheck(json_decode($general->HandleWidgetEvent($input),true)===['navigation'=>$target],'general navigation '.$target);
     widgetCheck($general->HandleWidgetEvent($input)==='{}','general replay denied');
 }
+(static function()use($catalog,$rules,$req,$id):void{
 $origin='http://192.168.10.20:3777';
 foreach(['http://example.org','http://127.0.0.1','http://192.168.1.1:65536','http://192.168.0.1@evil.test','http://10.1.2.3/?x','http://172.32.0.1'] as $bad)
     widgetCheck(IAHWidgetBrowser::url($bad,'tile',12345,false)===null,'unsafe browser origin');
@@ -304,6 +305,7 @@ foreach(['webfront','tile'] as $target)foreach(['auto','local'] as $mode)foreach
     }
     widgetCheck($result===['navigation'=>$target]&&$send('manual',$token)===[],'fallback once');
 }
+})();
 $tap=['iahWidgetV1','blinds','rule','EG',1,$r['hash']];
 $fake->HandleWidgetEvent($req($tap,'before-refresh'));
 widgetCheck($GLOBALS['widgetScriptCalls']===[],'unknown device denied');
