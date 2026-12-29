@@ -195,10 +195,32 @@ final class IAHJalousieCore
         return true;
     }
 
+    // ETS P-041F MDT 1.1.12, dedicated Stop objects 25, 54, 83, 112.
+    private static function rollerStop(array $m,callable $meta):bool
+    {
+        if(!empty($m['tiltSet']))return false;
+        $channels=[
+            1=>[10*1000+412,51*1000+366,43*1000+6,58*1000+504,45*1000+441,24*1000+808,59*1000+62],
+            2=>[32*1000+291,13*1000+472,14*1000+875,22*1000+353,42*1000+253,53*1000+20,28*1000+173],
+            3=>[45*1000+259,33*1000+56,13*1000+394,36*1000+836,11*1000+940,52*1000+428,50*1000+101],
+            4=>[43*1000+222,30*1000+907,32*1000+826,28*1000+30,38*1000+282,59*1000+422,37*1000+190],
+        ];
+        foreach($channels as $n=>[$action,$stop,$sp,$set,$wp,$feedback,$fp]){
+            if(($m['legacyAction']??0)!==$action)continue;
+            foreach(['stop'=>[$stop,$sp,2],'positionSet'=>[$set,$wp,5],'positionFeedback'=>[$feedback,$fp,4]] as $role=>[$id,$parent,$group]){
+                if(($m[$role]??0)!==$id)return false;
+                $v=$meta($id);
+                if(($v['parent']??0)!==$parent||($v['ga']??'')!=="2/$group/$n")return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
     private static function stopType(array $m,array $stop,callable $meta):bool
     {
         return in_array($stop['dimension']??0,[7,9],true)
-            ||(($stop['dimension']??0)===1&&self::officeChannel($m,$meta));
+            ||(($stop['dimension']??0)===1&&(self::officeChannel($m,$meta)||self::rollerStop($m,$meta)));
     }
 
     public static function mappingIssues(array $m,callable $metadata): array

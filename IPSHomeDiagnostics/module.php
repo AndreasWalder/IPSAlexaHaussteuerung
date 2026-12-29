@@ -334,7 +334,11 @@ class IPSHomeDiagnostics extends IPSModule
                     if(!$systemProd||!IPS_ScriptExists($systemProd))$systemProd=$settings?IAHUnifiedHouseDiagnostics::child($settings,'iahSystemConfiguration'):0;
                     $systemEdit=$settings?IAHUnifiedHouseDiagnostics::child($settings,'iahSystemConfigurationEdit'):0;
                     $log=IAHUnifiedHouseDiagnostics::variable($instance,'logRecent');
-                    $alexa[]=['instance'=>$instance,'status'=>IPS_GetInstance($instance)['InstanceStatus']??null,'configuration'=>$selected,
+                    $windNotice=null;
+                    try{
+                        if(function_exists('IAH_WindNoticeDiagnostics'))$windNotice=json_decode(IAH_WindNoticeDiagnostics($instance),true);
+                    }catch(Throwable $e){}
+                    $alexa[]=['windNotice'=>$windNotice,'instance'=>$instance,'status'=>IPS_GetInstance($instance)['InstanceStatus']??null,'configuration'=>$selected,
                         'roomsCatalogId'=>$settings?IAHUnifiedHouseDiagnostics::child($settings,'roomsCatalog'):0,
                         'systemConfiguration'=>IAHUnifiedHouseDiagnostics::readCatalog($systemProd),'systemConfigurationEdit'=>IAHUnifiedHouseDiagnostics::readCatalog($systemEdit),
                         'skillActive'=>IAHUnifiedHouseDiagnostics::variable($instance,'skillActive'),

@@ -316,6 +316,57 @@ class IPSJalousieSteuerung extends IPSModule
     }
 
     /** Explicitly capture binding metadata. This does not certify external hardware safety. */
+    private function tiltSources():array
+    {
+        $found=[];
+        foreach(IPS_GetInstanceListByModuleID(IAHJalousieCore::DPT5) as $parent){
+            if(!preg_match('/lamell|slat|neigung/i',IPS_GetName($parent)))continue;
+            foreach(IPS_GetChildrenIDs($parent) as $id){
+                $v=IAHJalousieRuntime::metadata($id);
+                if(!$v||!$v['receive']||$v['emulated']||$v['write']||$v['dimension']!==1||$v['type']!==1
+                    ||!$v['ga']||str_starts_with($v['ga'],'2/7/'))continue;
+                $found[]=['id'=>$id,'ga'=>$v['ga'],'name'=>IPS_GetName($parent)];
+            }
+        }
+        return $found;
+    }
+
+    public function SingleBlind(string $ref,string $operation):string
+    {
+        if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
+        try{
+            $rows=$this->mappings();$m=$rows[$ref]??null;
+            if(!$m)return 'Gespeicherte Jalousie auswählen.';
+            $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
+            if($operation==='revoke'){
+                if(($this->officeBackup()['ref']??'')===$ref)return 'Bitte Büro über die Büro-Rücksicherung wiederherstellen.';
+                if(json_decode($this->GetBuffer('Queue'),true))return 'Erst Stillstand und leere Warteschlange abwarten.';
+                unset($approved[$ref]);
+                $this->WriteAttributeString('Approvals',IAHLightingCatalog::json($approved));
+                $this->visualRestore($ref);
+                return $m['title'].' – Freigabe entfernt. Alte Automatik bleibt unverändert.';
+            }
+            [, $catalog]=$this->catalog();$live=IAHJalousieCore::catalogRows($catalog);
+            $meta=[IAHJalousieRuntime::class,'metadata'];
+            $dups=IAHJalousieRuntime::duplicates($rows,$meta);
+            $approved[$ref]=IAHJalousieCore::seal($m,$meta);
+            $issues=$this->blockers($m,$live,$dups,$approved,$this->context(),false);
+            $audit=IAHJalousieCore::channelAudit(array_replace($m,array_intersect_key($live[$ref]??[],array_flip(['catalogPosition','catalogTilt','catalogStatus']))),$meta);
+            if(!in_array($audit['state'],['same_channel','same_variable'],true))$issues[]='channel_unverified';
+            $view=$this->visualSync($m,[],$live[$ref]??[],false,false);
+            if(!in_array($view['state'],['legacy','blocked'],true))$issues[]=$view['state'];
+            if(IAHJalousieCore::officeChannel($m,$meta))$issues[]='use_office_transfer';
+            if($operation==='check')return IAHLightingCatalog::json(['title'=>$m['title'],'blockers'=>$issues,'views'=>$view,'audit'=>$audit,
+                'reviewed'=>!empty($m['reviewed']),'legacyRetired'=>!empty($m['legacyRetired']),'safetyVerified'=>!empty($m['safetyVerified']),
+                'tiltSourcesForReview'=>$this->tiltSources(),'deviceActions'=>0]);
+            if($operation!=='approve'||!$this->ReadPropertyBoolean('Active')||$issues)return 'Gesperrt – '.implode(', ',$issues?:['Modus prüfen']);
+            if(json_decode($this->GetBuffer('Queue'),true))return 'Warteschlange noch belegt.';
+            $this->WriteAttributeString('Approvals',IAHLightingCatalog::json($approved));
+            return $m['title'].' freigegeben. Verknüpfungen nach der nächsten Analyse kontrollieren. Keine Fahrt ausgelöst.';
+        }catch(Throwable $e){return 'Prüfung: '.$e->getMessage();}
+        finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+    }
+
     public function ReviewMappings(): string
     {
         [, $catalog]=$this->catalog();$live=IAHJalousieCore::catalogRows($catalog);
@@ -627,6 +678,7 @@ class IPSJalousieSteuerung extends IPSModule
                             }
                         }catch(Throwable $e){$item['officeKey']=$e->getMessage();}
                         $report['officeKey']=$item['officeKey'];
+                        $report['windOutputRequested']=$this->ReadPropertyBoolean('WindOutput');
                         $item['officeTest']=['channelMatched'=>IAHJalousieCore::officeChannel($m,$meta),
                             'officeOnly'=>$this->ReadPropertyBoolean('OfficeOnly'),'ready'=>!$issues&&$this->ReadPropertyBoolean('OfficeOnly'),
                             'doorPolicy'=>$m['doorPolicy']??'unknown','lockPolicy'=>$m['lockPolicy']??'unknown',
@@ -644,6 +696,10 @@ class IPSJalousieSteuerung extends IPSModule
                             $office=($this->officeBackup()['ref']??'')===$ref&&($item['officeKey']??'')==='bereit';
                             $native=$c['control']&&$c['ownership']&&!empty($m['legacyRetired'])&&!empty($m['reviewed'])&&!empty($m['safetyVerified'])&&!$issues;
                             $item['views']=$this->visualSync($m,$item,$live[$ref]??[],$office,$native);
+                            $v=$item['views'];$tile=($m['floor']??'')==='EG'?14*1000+505:21*1000+716;
+                            $linked=$v['state']==='linked';
+                            $item['routes']=['webFrontLink'=>$linked,'tileLink'=>$linked&&IPS_LinkExists($tile)&&IPS_GetParent($tile)===17*1000+858&&IPS_GetLink($tile)['TargetID']===$v['floorParent'],
+                                'alexaMapped'=>false,'widgetEligible'=>$office||$native||($item['officeKey']??'')==='bereit'];
                         }catch(Throwable $e){$item['views']=['state'=>'error','message'=>$e->getMessage()];}
                         finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
                     }
@@ -653,6 +709,21 @@ class IPSJalousieSteuerung extends IPSModule
                 unset($item);
                 foreach(array_intersect($issues,['catalog_mapping_changed','shared_actuator_binding','mapping_not_confirmed_or_changed','other_controller_active']) as $issue)
                     $report['findings'][]=['kind'=>'review','code'=>'jalousie_'.$issue,'ref'=>$ref,'room'=>$m['room'],'title'=>$m['title'],'note'=>$issue];
+            }
+            try{$report['tiltSourcesForReview']=$this->tiltSources();}
+            catch(Throwable $e){$report['tiltSourcesForReview']=null;}
+            if($this->visualBindings()){
+                try{
+                    $routes=json_decode($this->VisualRoutes($id),true,512,JSON_THROW_ON_ERROR);
+                    foreach($report['items'] as &$row){
+                        if(!isset($row['routes']))continue;
+                        $view=$row['views'];
+                        $route=$routes[$view['input']??0]??[];
+                        $row['routes']['alexaMapped']=isset($view['control'])&&($route['control']??0)===$view['control']
+                            &&($route['feedback']??0)===$view['feedback'];
+                    }
+                    unset($row);
+                }catch(Throwable $e){$report['routeCheck']='unavailable';}
             }
             $report['officeWind']=json_decode($this->GetBuffer('WindState'),true)?:[];
             $report['counts']['review']=count($report['findings']);
@@ -693,6 +764,8 @@ class IPSJalousieSteuerung extends IPSModule
         $preview=[];
         foreach($report['items']??[] as $item)$preview[]=['room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
         try{$prep=$this->housePreparation();}catch(Throwable $e){$prep=['error'=>$e->getMessage()];}
+        $choices=[];
+        foreach($rows as $row)$choices[]=['caption'=>$row['title'],'value'=>$row['ref']];
         $elements=[
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'Label','caption'=>'Erst Zuordnung und KNX-Schutz prüfen. Import und Analyse senden keine Telegramme. Mitte/Lüften: -1 verwendet 50/20 % des bestätigten Auf-Zu-Wegs; eigene Positionswerte müssen erneut bestätigt werden.'],
@@ -709,9 +782,9 @@ class IPSJalousieSteuerung extends IPSModule
                 ['type'=>'NumberSpinner','name'=>'GustNotice','caption'=>'Vorwarnung Böen km/h','digits'=>1,'minimum'=>0],
                 ['type'=>'Label','caption'=>'Froggit. Nur Hinweis, keine Schutzgrenze. Durchsage bei Alexa aktivieren. Entwarnung nach 10 ruhigen Minuten.']
             ]],
-            ['type'=>'ExpansionPanel','caption'=>'Büro – Windalarm (eigene Froggit-Station, automatisch)','items'=>[
+            ['type'=>'ExpansionPanel','caption'=>'KNX-Windalarm Büro – aktive Ausgabe, getrennt von Alexa','items'=>[
                 ['type'=>'Label','caption'=>'Wind und Böen in km/h. Bei Grenzwert, fehlenden oder alten Daten Alarm. Rücknahme nach 10 ruhigen Minuten.'],
-                ['type'=>'Label','caption'=>'Nur nach ETS-Inbetriebnahme 2/0/9, DPT 1.005, EG Büro Windalarm. Zyklus 60 s, Überwachung im Aktor 180 s.'],
+                ['type'=>'Label','caption'=>'Für Alexa ausgeschaltet lassen. Aktivierung blockiert den manuellen Büro-Widget-Test. Nur nach ETS-Inbetriebnahme 2/0/9, DPT 1.005, EG Büro Windalarm. Zyklus 60 s, Überwachung im Aktor 180 s.'],
                 ['type'=>'Label','caption'=>'Start kann Schutzfahrt auslösen. Bei Abschaltung fällt das zyklische Signal aus. Bestehende Sperrobjekte bleiben unverändert.'],
                 ['type'=>'Label','caption'=>(string)$this->GetValue('WindStatus')],
                 ['type'=>'CheckBox','name'=>'WindOutput','caption'=>'ETS-Ziel ausschließlich Büro, sichere Alarmfahrt und Überwachung geprüft – Windalarm senden (nur bei Büro-Test, Übergabe und manueller Freigabe)']
@@ -736,6 +809,13 @@ class IPSJalousieSteuerung extends IPSModule
         $mcols=[];foreach(['title'=>'Jalousie','expected'=>'KNX Soll-GA','actual'=>'Katalog-GA','old'=>'Alt Pos/Lam/Status','new'=>'Vorschlag Pos/Lam/Status','note'=>'Prüfung'] as $k=>$caption)$mcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
+            ['type'=>'ExpansionPanel','caption'=>'Einzelübernahme – Büro und Küche Fenster zuerst','items'=>[
+                ['type'=>'Label','caption'=>'Gespeicherte Zuordnung prüfen. Für Büro den eigenen Übergabedialog verwenden. Alte Automatik je Kanal separat ablösen und Schutz prüfen.'],
+                ['type'=>'Select','name'=>'SingleRef','caption'=>'Jalousie','options'=>array_merge([['caption'=>'Bitte auswählen','value'=>'']],$choices),'value'=>''],
+                ['type'=>'Button','caption'=>'Kanal und Lamellenquellen prüfen','onClick'=>'echo IJS_SingleBlind($id, (string)$SingleRef, "check");'],
+                ['type'=>'Button','caption'=>'Nur diese Jalousie freigeben','confirm'=>'Zuordnung, Schutz, Stillstand und Ablösung der alten Steuerung geprüft?','onClick'=>'echo IJS_SingleBlind($id, (string)$SingleRef, "approve");'],
+                ['type'=>'Button','caption'=>'Einzelfreigabe zurücknehmen und Link zurücksetzen','confirm'=>'Bei Stillstand das bisherige Linkziel wiederherstellen?','onClick'=>'echo IJS_SingleBlind($id, (string)$SingleRef, "revoke");']
+            ]],
             ['type'=>'ExpansionPanel','caption'=>'Hauskonfiguration automatisch vorbereiten','expanded'=>false,'items'=>[
                 ['type'=>'Label','caption'=>$prep['error']??(count($prep['changes']).' Wetter-/Sonnenwerte und '.$prep['added'].' Raumzuordnungen ergänzbar. Nur gespeicherte Einstellungen. Vorher sichern wir den Stand.')],
                 ['type'=>'Label','caption'=>'Einheiten am Sensor prüfen. Windgrenzen, Türschutz, Sperren, Kanaltausch und Freigaben bleiben unverändert.'],
