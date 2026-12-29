@@ -394,7 +394,7 @@ final class IAHJalousieCore
     /** EG Wintergarten Tür, KNX channel 17. Keep independent of the display name. */
     public static function directOnly(array $m): bool
     {
-        $ids=$m['ids']??$m;
+        $ids=$m+(array)($m['ids']??[]);
         return self::id($ids['legacyAction']??0)===20*1000+90
             ||self::id($ids['positionSet']??0)===20*1000+659;
     }

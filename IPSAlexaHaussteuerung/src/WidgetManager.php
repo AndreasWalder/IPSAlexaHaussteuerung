@@ -246,7 +246,7 @@ final class IAHWidgetManager
                     $devices[]=['title'=>$name,'status'=>$status,'next'=>'','floor'=>$floor]
                         +$actions($floor,'DEVICE:'.$ref,[$ref]);
                 }
-                $summary=count($groupRefs).' in Gruppe'.($positions?' · '.round(array_sum($positions)/count($positions)).' % Ø':'');
+                $summary=count($groupRefs).(count($groupRefs)<count($devices)?' in Gruppe':' Jalousien').($positions?' · '.round(array_sum($positions)/count($positions)).' % Ø':'');
                 if(count($positions)<count($groupRefs))$summary.=' · '.(count($groupRefs)-count($positions)).' ohne Status';
                 if(count($groupRefs)<count($devices))$summary.=' · Tür separat';
                 $floorRows[]=['title'=>$title,'status'=>$summary,'next'=>$page,'floor'=>$floor]
