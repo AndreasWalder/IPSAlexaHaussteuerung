@@ -182,6 +182,25 @@ final class IAHJalousieCore
             (!$write?($m['receive']??false)===true:($m['write']??false)===true&&($m['action']??0)===$m['parent']&&($m['customAction']??0)===0);
     }
 
+    // ETS P-041F, 1.1.8 channel A, object 25 (Stop, DPST-1-1). Never generalize to switches.
+    public static function officeChannel(array $m,callable $meta):bool
+    {
+        if(($m['room']??'')!=='buero'||($m['legacyAction']??0)!==28*1000+160||!empty($m['tiltSet']))return false;
+        foreach(['stop'=>[10*1000+698,14*1000+588,'2/2/0'],'positionSet'=>[21*1000+163,35*1000+707,'2/5/0'],
+            'positionFeedback'=>[38*1000+429,27*1000+789,'2/4/0']] as $role=>[$id,$parent,$ga]){
+            if(($m[$role]??0)!==$id)return false;
+            $v=$meta($id);
+            if(($v['parent']??0)!==$parent||($v['ga']??'')!==$ga)return false;
+        }
+        return true;
+    }
+
+    private static function stopType(array $m,array $stop,callable $meta):bool
+    {
+        return in_array($stop['dimension']??0,[7,9],true)
+            ||(($stop['dimension']??0)===1&&self::officeChannel($m,$meta));
+    }
+
     public static function mappingIssues(array $m,callable $metadata): array
     {
         $out=[];
@@ -190,7 +209,7 @@ final class IAHJalousieCore
         if(!self::direct($w,self::DPT5,true)||($w['type']??-1)!==1||($w['dimension']??0)!==1)$out[]='position_command_unverified';
         if(($m['positionFeedback']??0)===($m['positionSet']??0)||(($p['ga']??'')!==''&&($p['ga']??'')===($w['ga']??'')))$out[]='feedback_command_same';
         $s=$metadata(self::id($m['stop']??0));
-        if(!self::direct($s,self::DPT1,true)||($s['type']??-1)!==0||!in_array($s['dimension']??0,[7,9],true))$out[]='stop_unverified';
+        if(!self::direct($s,self::DPT1,true)||($s['type']??-1)!==0||!self::stopType($m,$s,$metadata))$out[]='stop_unverified';
         $tilt=self::id($m['tiltSet']??0);
         if($tilt){
             $t=$metadata($tilt);
@@ -226,7 +245,7 @@ final class IAHJalousieCore
         else{
             if(($stop['module']??'')!==self::DPT1)$stopReasons[]='Kein KNX DPT 1';
             if(($stop['type']??-1)!==0)$stopReasons[]='Nicht Boolean';
-            if(!in_array($stop['dimension']??0,[7,9],true))$stopReasons[]='DPT1-Untertyp (Dimension) '.($stop['dimension']??'unbekannt').' nicht als Schritt/Stop freigegeben';
+            if(!self::stopType($m,$stop,$metadata))$stopReasons[]='DPT1-Untertyp (Dimension) '.($stop['dimension']??'unbekannt').' nicht als Schritt/Stop freigegeben';
             if(empty($stop['ga']))$stopReasons[]='Keine GA';
             if(empty($stop['write'])||($stop['action']??0)!==($stop['parent']??-1)||($stop['customAction']??0)!==0)$stopReasons[]='Kein direkter Schreibpfad';
         }
