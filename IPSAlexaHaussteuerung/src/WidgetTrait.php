@@ -176,7 +176,7 @@ trait IAHWidgetTrait
         if(!$this->ReadPropertyBoolean('GeneralBrowserFullscreen'))return $url;
         $ticket=bin2hex(random_bytes(24));
         $device['screenTicket']=['hash'=>hash('sha256',$ticket),'target'=>$target,'id'=>$id,'until'=>time()+60];
-        return rtrim($base,'/').'/hook/iah-visu-'.$this->InstanceID.'?v=81#'.$ticket;
+        return rtrim($base,'/').'/hook/iah-visu-'.$this->InstanceID.'?v=82#'.$ticket;
     }
 
     /** Pair an approved widget with exactly one local Echo Remote device. */
