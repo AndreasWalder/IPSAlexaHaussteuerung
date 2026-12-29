@@ -13,6 +13,7 @@ require_once __DIR__.'/../libs/KitchenTransfer.php';
 require_once __DIR__.'/../libs/HouseTransfer.php';
 
 require_once __DIR__.'/../libs/BlindViews.php';
+require_once __DIR__.'/../libs/BlindScenes.php';
 
 class IPSJalousieSteuerung extends IPSModule
 {
@@ -40,6 +41,8 @@ class IPSJalousieSteuerung extends IPSModule
         foreach(['CatalogScriptID'=>0,'LegacyShadeVariableID'=>0,'DayStatusID'=>0,'NightStatusID'=>0,'WindID'=>0,'GustID'=>0,'SolarID'=>0,'SunAzimuthID'=>0,'SunElevationID'=>0,'Interval'=>10,'WeatherAge'=>180,'SolarAge'=>600,'TravelTimeout'=>90] as $name=>$value)$this->RegisterPropertyInteger($name,$value);
         foreach(['WindMax'=>0.0,'GustMax'=>0.0,'SolarOn'=>0.0,'SolarOff'=>0.0,'TemperatureOn'=>23.0,'SunAngle'=>70.0,'MinElevation'=>5.0] as $name=>$value)$this->RegisterPropertyFloat($name,$value);
         $this->RegisterPropertyString('Mappings','[]');
+        $this->RegisterPropertyString('NamedScenes','[]');
+        $this->RegisterAttributeString('SceneControls','[]');
         $this->RegisterAttributeString('VisualBindings','[]');
         $this->RegisterPropertyFloat('WindNotice',20.0);
         $this->RegisterPropertyFloat('GustNotice',25.0);
@@ -114,6 +117,7 @@ class IPSJalousieSteuerung extends IPSModule
         $this->SetValue('WindPreview','Keine aktuelle Auswertung');
         $this->SetTimerInterval('WindWatch',$this->ReadPropertyBoolean('Active')?10*1000:0);
         $this->ensureSceneProfile();
+        $this->syncNamedControls();
         $this->SetBuffer('Queue','[]');
         $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
         $this->SetBuffer('Results',$this->ReadAttributeString('CommandHistory'));
@@ -593,18 +597,59 @@ class IPSJalousieSteuerung extends IPSModule
         finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
     }
 
+    private function namedGroups():array
+    {
+        return IJSNamedScenes::read($this->ReadPropertyString('NamedScenes'),$this->mappings());
+    }
+
+    private function syncNamedControls():void
+    {
+        $old=json_decode($this->ReadAttributeString('SceneControls'),true)?:[];
+        try{$groups=$this->namedGroups();}
+        catch(InvalidArgumentException $e){$this->SetValue('LastCommand',$e->getMessage());return;}
+        $next=[];
+        foreach($groups as $group=>$item){
+            $ident=$item['ident'];
+            $this->RegisterVariableInteger($ident,'Szene · '.$item['title'],'IJS.Scene',30+count($next));
+            $this->EnableAction($ident);
+            $next[$ident]=$group;
+        }
+        foreach(array_diff_key($old,$next) as $ident=>$unused){
+            if(preg_match('/^Named[a-f0-9]{24}$/D',$ident))$this->UnregisterVariable($ident);
+        }
+        $this->WriteAttributeString('SceneControls',IAHLightingCatalog::json($next));
+    }
+
+    public function NamedSceneRoutes(int $catalogId):string
+    {
+        try{
+            [$id]=$this->catalog();
+            if($id!==$catalogId||!$this->ReadPropertyBoolean('Active'))return '[]';
+            $out=[];
+            foreach($this->namedGroups() as $group=>$item)
+                $out[]=['title'=>$item['title'],'group'=>$group];
+            return IAHLightingCatalog::json($out);
+        }catch(Throwable $e){return '[]';}
+    }
+
     private function plan(string $group,string $scene): array
     {
         [, $catalog]=$this->catalog();$live=IAHJalousieCore::catalogRows($catalog);
         $rows=$this->mappings();$metadata=[IAHJalousieRuntime::class,'metadata'];
         $duplicates=IAHJalousieRuntime::duplicates($rows,$metadata);
         $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];$c=$this->context();$plan=[];
+        $named=null;
+        if(str_starts_with($group,'NAMED:')){
+            $named=$this->namedGroups()[$group]['refs']??[];
+            if(!$named)throw new RuntimeException('Szene geändert oder nicht vorhanden.');
+        }
         $discovered=IAHJalousieRuntime::discover($catalog,$this->ReadPropertyInteger('LegacyShadeVariableID'),false);
         foreach($discovered['rows'] as $ref=>$candidate)if(!isset($rows[$ref])&&IAHJalousieCore::selected($candidate,$group))
             $plan[]=['ref'=>$ref,'title'=>$candidate['title'],'target'=>null,'blockers'=>['not_imported']];
         foreach($rows as $ref=>$m){
-            if(!IAHJalousieCore::selected($m,$group))continue;
-            $target=IAHJalousieCore::target($m,$group,$scene);
+            $selected=$named!==null?in_array($ref,$named,true):IAHJalousieCore::selected($m,$group);
+            if(!$selected)continue;
+            $target=IAHJalousieCore::target($m,$named!==null?'DEVICE:'.$ref:$group,$scene);
             if($target===null){$skip=$scene==='shade'&&($group==='LEGACY_SHADE'?($m['legacyShadePolicy']??'none'):($m['shadePolicy']??'none'))==='none';$plan[]=['ref'=>$ref,'title'=>$m['title']??$ref,'target'=>null,'blockers'=>[$skip?'shade_not_applicable':'scene_not_configured']];continue;}
             $issues=$this->blockers($m,$live,$duplicates,$approved,$c,$scene==='stop');
             if(isset($target['tilt'])&&!$m['tiltSet'])$issues[]='tilt_command_missing';
@@ -623,6 +668,15 @@ class IPSJalousieSteuerung extends IPSModule
     {
         if(is_string($Ident)&&str_starts_with($Ident,'Blind')&&is_int($Value)){
             $this->visualCommand($Ident,$Value);return;
+        }
+        if(is_string($Ident)&&str_starts_with($Ident,'Named')){
+            if(!is_int($Value)||!isset(self::COMMANDS[$Value]))throw new InvalidArgumentException('Ungültige Szenenaktion.');
+            $controls=json_decode($this->ReadAttributeString('SceneControls'),true)?:[];
+            $group=$controls[$Ident]??'';
+            if(($this->namedGroups()[$group]['ident']??null)!==$Ident)throw new RuntimeException('Szene erneut laden.');
+            $message=$this->ExecuteScene($group,self::COMMANDS[$Value]);
+            if(!str_ends_with($message,'Aufträge vorgemerkt (noch nicht bestätigt).'))throw new RuntimeException($message);
+            return;
         }
         if(!isset(self::ACTIONS[$Ident])||!is_int($Value)||!isset(self::COMMANDS[$Value]))throw new InvalidArgumentException('Ungültiger Jalousieauftrag.');
         $this->SetValue($Ident,0);
@@ -678,7 +732,12 @@ class IPSJalousieSteuerung extends IPSModule
             foreach($queue as $ref=>&$p){
                 $m=$rows[$ref]??null;$stage=$p['stage'];$target=$p['target'];
                 $reason=null;
-                if(!$m||$p['seal']!==($approved[$ref]??null)||IAHJalousieCore::target($m,$p['group'],$p['scene'])!==$target)$reason='mapping_changed';
+                $scope=$p['group'];
+                if(str_starts_with($scope,'NAMED:')){
+                    try{$refs=$this->namedGroups()[$scope]['refs']??[];}catch(Throwable $e){$refs=[];}
+                    if(in_array($ref,$refs,true))$scope='DEVICE:'.$ref;
+                }
+                if(!$m||$p['seal']!==($approved[$ref]??null)||IAHJalousieCore::target($m,$scope,$p['scene'])!==$target)$reason='mapping_changed';
                 elseif($now-$p['queued']>300)$reason='queue_expired';
                 elseif($bad=$this->blockers($m,$live,$duplicates,$approved,$ctx,!empty($target['stop'])))$reason=implode(', ',$bad);
                 elseif($stage==='wait_position'||$stage==='wait_tilt'){
@@ -912,7 +971,7 @@ class IPSJalousieSteuerung extends IPSModule
         foreach(['doorClosed'=>'Tür geschlossen bei TRUE','lockClear'=>'Sperre frei bei TRUE','exterior'=>'Außen','reviewed'=>'Zuordnung geprüft','legacyRetired'=>'Alt-Automatik abgelöst','safetyVerified'=>'Schutz geprüft','auto'=>'Solar analysieren'] as $k=>$caption)$cols[]=$col($k,$caption,'CheckBox');
         $cols[]=$col('azimuth','Fassadenrichtung °','NumberSpinner',['minimum'=>-1,'maximum'=>359]);
         $preview=[];
-        foreach($report['items']??[] as $item)$preview[]=['scope'=>!empty($item['directOnly'])?'Nur einzeln':'Gruppe + einzeln','test'=>$item['testEvidence']['label']??'Offen','wind'=>$item['windHoldLabel']??'','room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
+        foreach($report['items']??[] as $item)$preview[]=['scope'=>!empty($item['directOnly'])?'Einzeln + explizite Szene':'Gruppe + einzeln','test'=>$item['testEvidence']['label']??'Offen','wind'=>$item['windHoldLabel']??'','room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
         try{$prep=$this->housePreparation();}catch(Throwable $e){$prep=['error'=>$e->getMessage()];}
         $audit=$report['handoverAudit']??[];
         $old=$report['legacyControllers']??[];
@@ -939,7 +998,19 @@ class IPSJalousieSteuerung extends IPSModule
             $slatColumns[]=['name'=>$name,'caption'=>$caption,'width'=>'auto','save'=>false];
         $choices=[];
         foreach($rows as $row)$choices[]=['caption'=>$row['title'],'value'=>$row['ref']];
+        $options=[];
+        foreach($rows as $m)if(!empty($m['legacyAction'])&&in_array($m['floor']??'',['EG','OG'],true))
+            $options[]=['value'=>IJSNamedScenes::option($m),'caption'=>$m['floor'].' · '.$m['title']];
+        try{$summary=count($this->namedGroups()).' gespeicherte Szenen';}
+        catch(InvalidArgumentException $e){$summary=$e->getMessage().' Szenen bis zur Korrektur gesperrt.';}
         $elements=[
+            ['type'=>'ExpansionPanel','caption'=>'Zentrale Jalousien-Szenen','expanded'=>true,'items'=>[
+                ['type'=>'Label','caption'=>'Je Jalousie eine Zeile anlegen. Gleiche Namen bilden eine Szene über Räume und Etagen hinweg. Die Wintergarten-Tür fährt nur bei ausdrücklicher Auswahl mit.'],
+                ['type'=>'List','name'=>'NamedScenes','rowCount'=>5,'add'=>true,'delete'=>true,'columns'=>[
+                    ['name'=>'name','caption'=>'Szenenname','width'=>'250px','save'=>true,'edit'=>['type'=>'ValidationTextBox']],
+                    ['name'=>'member','caption'=>'Jalousie','width'=>'auto','save'=>true,'edit'=>['type'=>'Select','options'=>$options]]]],
+                ['type'=>'Label','caption'=>$summary.' · Nach Übernehmen steht je Szene eine Variable „Szene · Name“ zum Verlinken im WebFront bereit. Beim Umbenennen oder Entfernen entfällt die bisherige Variable.']
+            ]],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'Label','caption'=>'Erst Zuordnung und KNX-Schutz prüfen. Import und Analyse senden keine Telegramme. Mitte/Lüften: -1 verwendet 50/20 % des bestätigten Auf-Zu-Wegs; eigene Positionswerte müssen erneut bestätigt werden.'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],

@@ -321,6 +321,24 @@ if (isset($GJ['scenes']) && is_array($GJ['scenes'])) {
     }
 }
 
+// Opaque IDs bind the controller and exact saved membership. No arbitrary variable targets.
+$namedRoutes=[];
+if(function_exists('IJS_NamedSceneRoutes')&&function_exists('IJS_ExecuteScene')&&function_exists('IPS_GetInstanceListByModuleID')){
+    foreach(IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}') as $controller){
+        try{
+            $definitions=json_decode(IJS_NamedSceneRoutes($controller,(int)$roomsFileId),true,64,JSON_THROW_ON_ERROR);
+            foreach($definitions as $def){
+                if(!preg_match('/^NAMED:[a-f0-9]{64}$/D',$def['group']??''))continue;
+                $key='ijs_'.hash('sha256',$controller.'|'.$def['group']);
+                $id='szene.'.$key;
+                $namedRoutes[$id]=[$controller,$def['group']];
+                $sceneTitles[$key]=$def['title'];
+                $sceneOrderKs[]=$key;
+            }
+        }catch(Throwable $e){IPS_LogMessage('Alexa','Jalousien: Szenen nicht verfügbar');}
+    }
+}
+
 /* =========================
    Eingaben normalisieren + APL-Map
    ========================= */
@@ -389,6 +407,15 @@ if($directOnly){
     $scene2Var=array_filter($scene2Var,static fn($id)=>!in_array($id,$protected,true));
 }
 
+if($targetEntityId===''&&trim($szene)!==''){
+    $matches=[];
+    foreach($sceneTitles as $key=>$name)if(j_norm($name)===j_norm($szene))$matches[]='szene.'.$key;
+    $legacy='szene.'.j_norm($szene);
+    if(isset($scene2Var[$legacy]))$matches[]=$legacy;
+    $matches=array_unique($matches);
+    $targetEntityId=count($matches)===1?reset($matches):'szene.unresolved';
+    if(count($matches)!==1)$speech='Bitte wähle eine eindeutige Szene.';
+}
 /* ===== Frühes TARGET_PRE-Log (immer) ===== */
 $preVarId = null;
 if ($targetEntityId !== '') {
@@ -624,7 +651,23 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
     ]);
 
     /* Szene schreiben */
-    if ($targetEntityId !== '' && isset($scene2Var[$targetEntityId])) {
+    if(isset($namedRoutes[$targetEntityId])){
+        [$instance,$group]=$namedRoutes[$targetEntityId];
+        $command=match($actionNorm){
+            'öffnen','oeffnen'=>'open','schließen','schliessen'=>'close',
+            'mitte'=>'middle','lueften'=>'vent','beschatten'=>'shade','stop'=>'stop',default=>''
+        };
+        $speech='Szene gesperrt oder nicht verfügbar.';
+        if($command!==''&&$percent===null){
+            try{
+                $answer=IJS_ExecuteScene($instance,$group,$command);
+                if(str_ends_with($answer,'Aufträge vorgemerkt (noch nicht bestätigt).'))
+                    $speech='Szene '.$sceneTitles[substr($targetEntityId,6)].' vorgemerkt.';
+            }catch(Throwable $e){IPS_LogMessage('Alexa','Jalousien: Szenenauftrag abgelehnt');}
+        }
+    }elseif(str_starts_with((string)$targetEntityId,'szene.ijs_')){
+        $speech='Szene geändert. Bitte öffne die Jalousien erneut.';
+    }elseif ($targetEntityId !== '' && isset($scene2Var[$targetEntityId])) {
         $ok = applySceneAction($scene2Var, $targetEntityId, $actionNorm, $CAN_JAL, $logB, $iahDispatch);
         if (!$ok) $speech="Der Szenenauftrag wurde nicht bestätigt.";
         if ($ok) {
@@ -749,7 +792,7 @@ $sceneTitleFromKey = static function(string $key, array $sceneTitles): string {
 $scenesForDs = [];
 foreach ($sceneOrderKs as $k) {
     $id = 'szene.'.$k;
-    if (isset($scene2Var[$id])) $scenesForDs[] = ['id'=>$id,'title'=>$sceneTitleFromKey($k, $sceneTitles)];
+    if (isset($scene2Var[$id])||isset($namedRoutes[$id])) $scenesForDs[] = ['id'=>$id,'title'=>$sceneTitleFromKey($k, $sceneTitles)];
 }
 $already = array_column($scenesForDs, 'id');
 foreach ($scene2Var as $id => $_varId) {

@@ -89,39 +89,47 @@ def blinds_doc():
             cells.append(button2(caption,['iahWidgetV1','blinds','rule',dp(path+'.floor' if 'details' in path else path+'.id'),idx,dp(path+'.hash'+str(idx))],
                  exists+' && state.actions && '+path+'.action'+str(idx),color,dp(w+' * 0.28'),'100%',accessibility=desc))
         return {'type':'Container','width':'100%','height':'31%','direction':'row','justifyContent':'spaceBetween','items':cells}
-    def card_row(path,exists,open_cmd,open_enabled,offset,slot,is_home):
+    def card_row(path,exists,open_cmd,open_enabled,slot):
         # The same action rows are shown for floor, room and individual device.
         # On a single-row page the font and buttons have more breathing room.
         title=dp(exists+" ? "+path+".title : ''")
-        if is_home:
-            title=dp(exists+" ? ("+w+" < 240 ? ("+path+".id == 'OG' ? 'OG' : ("+path+".id == 'EG' ? 'EG' : 'Haus')) : "+path+".title) : ''")
         label=t(title,rowfont,width=dp(w+' * 0.72'),fontWeight='bold',height='100%',textAlignVertical='center')
         next_btn=nav('›',go(open_cmd),open_enabled,dp(w+' * 0.13'),'100%','Details öffnen')
         next_btn['display']=dp(open_enabled+" ? 'normal' : 'none'")
         label={'type':'TouchWrapper','width':dp(w+' * 0.72'),'height':'100%','disabled':dp('!('+open_enabled+')'),'accessibilityLabel':'Details öffnen','onPress':{'type':'Sequential','commands':go(open_cmd)},'item':{**label,'width':'100%'}}
         top={'type':'Container','direction':'row','width':'100%','height':'17%','alignItems':'center','justifyContent':'spaceBetween','items':[label,next_btn]}
         status=t(dp(exists+" ? "+path+".status : ''"),subfont,muted,width='100%',height='16%',textAlignVertical='center',maxLines=1)
-        height=dp(h+(' * 0.54 / ' if is_home else ' * 0.70 / ')+count+' - '+h+' * 0.012')
+        height=dp(h+' * 0.70 / '+count+' - '+h+' * 0.012')
         frame=styled_card(height,[top,status,action_line(path,exists,[0,1,2]),action_line(path,exists,[3,4,5])],direction='column',alignItems='stretch',justifyContent='spaceBetween')
         frame['display']=dp(exists+' && '+str(slot)+' < '+count+" ? 'normal' : 'none'")
         if slot>0:frame['spacing']=dp(h+' * 0.012')
         return frame
-    home=[mode_card];detail_items=[]
+    # Navigation only. A tap on a home destination never sends an actuator command.
+    home=[];detail_items=[]
+    for key,label,tint in [('EG','Erdgeschoss','#17454C'),('OG','Obergeschoss','#20435D'),
+                           ('ALL','Ganzes Haus','#35405E'),('SCENES','Szene','#58422D')]:
+        enabled="state && state.enabled && state.details && state.details."+key
+        control=nav(label,go(key),enabled,'100%',dp(h+' * 0.136'),label)
+        control['item']['backgroundColor']=dp(enabled+" ? '"+tint+"' : '#293B49'")
+        cells=[
+            t(label,rowfont,width='78%',height='100%',fontWeight='bold',textAlignVertical='center'),
+            t('›',heading,muted,width='12%',height='100%',textAlign='right',textAlignVertical='center')]
+        control['item']['item']={'type':'Container','direction':'row','width':'100%','height':'100%',
+            'justifyContent':'center','alignItems':'center','items':cells}
+        if home:control['spacing']=dp(h+' * 0.012')
+        home.append(control)
+    mode_card['spacing']=dp(h+' * 0.018')
+    home.append(mode_card)
     for n in range(3):
-        i='HomeOffset + '+str(n)
-        path='state.rows[('+i+') == 2 ? 3 : ('+i+')]'
-        exists='state && state.enabled && ('+i+') < 3 && '+path
-        home.append(card_row(path,exists,dp(path+'.id'),exists+" && "+path+".id != 'ALL' && state.details && state.details["+path+".id]",'HomeOffset',n,True))
         path=page+'.rows[Offset + '+str(n)+']'
         exists=detail+' && '+path
-        detail_items.append(card_row(path,exists,dp(path+'.next'),exists+' && '+path+".next != ''",'Offset',n,False))
+        detail_items.append(card_row(path,exists,dp(path+'.next'),exists+' && '+path+".next != ''",n))
     def pages(offset,length,valid):
         prev=nav('‹',[local(dp('Math.max(0, (Math.ceil('+offset+' / '+count+') - 1) * '+count+')'),offset)],valid+' && '+offset+' > 0',dp(w+' * 0.18'),dp(h+' * 0.062'),'Vorherige Seite')
         nxt=nav('›',[local(dp('(Math.floor('+offset+' / '+count+') + 1) * '+count),offset)],valid+' && '+offset+' + '+count+' < '+length,dp(w+' * 0.18'),dp(h+' * 0.062'),'Nächste Seite')
         number=t(dp(valid+' && '+length+" > 0 ? (Math.floor("+offset+" / "+count+") + 1) + ' / ' + Math.ceil("+length+" / "+count+") : '–'"),subfont,muted)
         return {'type':'Container','direction':'row','width':'100%','height':dp(h+' * 0.068'),'justifyContent':'spaceBetween','alignItems':'center','items':[prev,number,nxt]}
-    home.append(pages('HomeOffset','3','state && state.enabled'))
-    empty=t('Keine Jalousien vorhanden',rowfont,muted,textAlign='center',width='100%',height=dp(h+' * 0.18'))
+    empty=t(dp("PageKey == 'SCENES' && state && state.details && state.details.SCENES ? state.details.SCENES.hint : 'Keine Jalousien vorhanden'"),rowfont,muted,textAlign='center',width='100%',height=dp(h+' * 0.18'))
     empty['display']=dp(detail+" && "+page+".rows.length > Offset ? 'none' : 'normal'")
     footer=t(dp("state && state.updated ? (state.enabled ? 'Stand '+state.updated : 'Widget deaktiviert') : 'Echo in Symcon freigeben'"),
              subfont,muted,width='100%',height=dp(h+' * 0.052'),textAlign='center',textAlignVertical='center')
@@ -132,7 +140,7 @@ def blinds_doc():
     return {'type':'APL','version':'1.9','theme':'dark','extensions':[{'name':'DataStore','uri':'alexaext:datastore:10'}],
        'settings':{'DataStore':{'dataBindings':[{'namespace':'iah.home.widgets','key':'blinds','dataBindingName':'state','dataType':'OBJECT'}]}},
        'mainTemplate':{'parameters':[],'items':[{'type':'Frame','width':'100vw','height':'100vh','backgroundColor':bg,
-          'item':{'type':'Container','id':'blindNavigation','bind':[{'name':'PageKey','type':'string','value':'home'},{'name':'Offset','type':'number','value':0},{'name':'FloorOffset','type':'number','value':0},{'name':'HomeOffset','type':'number','value':0}],'paddingLeft':dp(w+' * 0.04'),'paddingRight':dp(w+' * 0.04'),
+          'item':{'type':'Container','id':'blindNavigation','bind':[{'name':'PageKey','type':'string','value':'home'},{'name':'Offset','type':'number','value':0},{'name':'FloorOffset','type':'number','value':0}],'paddingLeft':dp(w+' * 0.04'),'paddingRight':dp(w+' * 0.04'),
                   'paddingTop':dp(h+' * 0.018'),'paddingBottom':dp(h+' * 0.018'),
                   'height':'100%','width':'100%','items':items}}]}}
 
@@ -197,6 +205,6 @@ def main():
                 'name':title,'description':'IP-Symcon Haussteuerung – '+title,'keywords':['Haussteuerung',title],
                 'iconUri':'https://d3ozx4qyxcxwzd.cloudfront.net/default_icon.png',
                 'previews':['https://d3ozx4qyxcxwzd.cloudfront.net/default_preview.png']}}]}},
-            'manifest':{'id':package,'version':'1.7.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
+            'manifest':{'id':package,'version':'1.8.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
                 'presentationDefinitions':[{'url':'presentations/default.tpl'}],'appliesTo':"${viewport.mode == 'HUB'}"}})
 if __name__=='__main__':main()

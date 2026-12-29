@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../../libs/JalousieCore.php';
+require_once __DIR__.'/../../libs/BlindScenes.php';
 
 /** Pure normalization, status projection and authorization for the APL widgets. */
 final class IAHWidgetManager
@@ -181,7 +182,7 @@ final class IAHWidgetManager
             &&!empty($cfg['Active'])&&!empty($cfg['OfficeOnly'])&&!empty($cfg['OfficeManualWidget'])
             &&empty($cfg['ControlEnabled'])&&empty($cfg['OwnershipConfirmed'])&&empty($cfg['WindOutput']);
         $actions=static function(string $floor,string $group,array $refs)use($office,$ready,$mappings,$items,$live,$controllerId,$rawConfig,$catalogHash,$extended,&$commands):array{
-            $result=[];
+            $result=[];$named=str_starts_with($group,'NAMED:');
             foreach(self::BLIND_SCENES as $i=>$scene){
                 $ok=$ready&&$refs!==[]&&($i<3||$extended);$count=0;
                 // ROOM uses exact catalog room key. Guard mixed floors / stale mappings explicitly.
@@ -189,12 +190,13 @@ final class IAHWidgetManager
                     if(IAHJalousieCore::selected($entry,$group)&&!in_array($ref,$refs,true))$ok=false;
                 foreach($refs as $ref){
                     $m=$mappings[$ref]??null;$item=$items[$ref]??null;$entry=$live[$ref]??null;
-                    if(!$m||!$item||!$entry||($m['room']??null)!==$entry['room']||($m['floor']??null)!==$floor
+                    $expected=$named?($entry['floor']??''):$floor;
+                    if(!$m||!$item||!$entry||($m['room']??null)!==$entry['room']||($m['floor']??null)!==$expected
                         ||($m['legacyAction']??null)!==$entry['legacyAction']||($item['room']??null)!==$entry['room']
-                        ||($item['floor']??null)!==$floor||empty($item['imported'])||($item['activationBlockers']??null)!==[]){$ok=false;continue;}
+                        ||($item['floor']??null)!==$expected||empty($item['imported'])||($item['activationBlockers']??null)!==[]){$ok=false;continue;}
                     // Match controller scene semantics: non-shading rollers are skipped for room shade.
                     if($scene==='shade'&&($m['shadePolicy']??'none')==='none')continue;
-                    $target=IAHJalousieCore::target($m,$group,$scene);
+                    $target=IAHJalousieCore::target($m,$named?'DEVICE:'.$ref:$group,$scene);
                     if($target===null||($scene==='stop'&&empty($m['stop']))||($target['tilt']??null)!==null&&empty($m['tiltSet'])){$ok=false;continue;}
                     ++$count;
                 }
@@ -242,7 +244,7 @@ final class IAHWidgetManager
                     $name=preg_replace('/\s+\d+%\s*(?:\(B\))?$/u','',$entry['title'])??$entry['title'];
                     $short=preg_replace('/^'.preg_quote($title,'/').'\s+/iu','',$name);
                     if(is_string($short)&&trim($short)!=='')$name=$short;
-                    if($single)$status.=' · Nur einzeln';
+                    if($single)$status.=' · Einzeln / eigene Szene';
                     $devices[]=['title'=>$name,'status'=>$status,'next'=>'','floor'=>$floor]
                         +$actions($floor,'DEVICE:'.$ref,[$ref]);
                 }
@@ -255,6 +257,18 @@ final class IAHWidgetManager
             }
             $pages[$floor]=['title'=>self::FLOORS[$floor],'parent'=>'home','rows'=>$floorRows];
         }
+        $scenes=[];$hint='Keine Szenen konfiguriert';
+        try{
+            foreach(IJSNamedScenes::read((string)($cfg['NamedScenes']??'[]'),$mappings) as $group=>$def){
+                $buttons=$actions('ALL',$group,$def['refs']);
+                $active=false;
+                foreach(self::BLIND_SCENES as $i=>$unused)if($buttons['action'.$i])$active=true;
+                $scenes[]=['title'=>$def['title'],'status'=>count($def['refs']).' zugeordnet'.($active?'':' · gesperrt'),
+                    'floor'=>'ALL','next'=>'','scope'=>'scene']+$buttons;
+            }
+        }catch(InvalidArgumentException $e){$hint='Szenenliste prüfen';}
+        if($rawConfig==='')$hint='Detailfreigabe prüfen';
+        $pages['SCENES']=['title'=>'Szene','parent'=>'home','rows'=>$scenes,'hint'=>$hint];
         return ['pages'=>$pages,'commands'=>$commands];
     }
 

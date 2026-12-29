@@ -127,7 +127,7 @@ trait IAHWidgetTrait
                     if($kind==='blinds'){
                         $n=$ready=0;
                         foreach($snap['details']??[] as $page)foreach($page['rows']??[] as $row){
-                            if(!empty($row['next']))continue;
+                            if(!empty($row['next'])||isset($row['scope']))continue;
                             $n++;
                             if(!empty($row['action0'])||!empty($row['action1']))$ready++;
                         }
@@ -425,8 +425,8 @@ trait IAHWidgetTrait
             if($kind==='blinds') {
                 $panel[]=['type'=>'Select','name'=>'WidgetBlindLayout','caption'=>'Darstellung im Widget (Standard für alle Echos)','options'=>$this->widgetLayoutOptions(false)];
                 $panel[]=['type'=>'Label','caption'=>'Amazon bestimmt die äußere Kachelgröße (WIDGET_M). Darstellungsgröße und Einträge pro Seite sind einstellbar. Mitte, Lüften und Stop benötigen Patami 3.7 Build 6.'];
-                $panel[]=['type'=>'CheckBox','name'=>'WidgetBlindDetailActions','caption'=>'Räume und einzelne Jalousien über IPSJalousieSteuerung steuern'];
-                $panel[]=['type'=>'Label','caption'=>'Räume und Jalousien werden automatisch aus PROD erzeugt. Detailaktionen nur mit bestätigten Modul-Zuordnungen und freigegebener Jalousiesteuerung. Keine Alt-Aktor-Schreibzugriffe.'];
+                $panel[]=['type'=>'CheckBox','name'=>'WidgetBlindDetailActions','caption'=>'Räume, einzelne Jalousien und zentrale Szenen über IPSJalousieSteuerung steuern'];
+                $panel[]=['type'=>'Label','caption'=>'Räume und Jalousien kommen aus PROD. Szenen werden in der Jalousie- und Beschattungssteuerung gepflegt. Detailaktionen nur mit bestätigten Modul-Zuordnungen und freigegebener Jalousiesteuerung. Keine Alt-Aktor-Schreibzugriffe.'];
                 $panel[]=['type'=>'SelectInstance','name'=>'WidgetBlindControllerID','caption'=>'IPSJalousieSteuerung (0 = bisherige Katalog-Rückmeldung)'];
                 $panel[]=['type'=>'Label','caption'=>'Bei ausgewählter Jalousiesteuerung werden deren separate KNX-Positionsrückmeldungen gelesen. Ist der Bericht nicht aktuell, wird keine alte Ersatzposition angezeigt. Hausmodus kommt direkt von IPSHouseMode. Automatische Modul-Zuordnungen benutzen ausschließlich dessen geschützte Aufträge.'];
                 $modeItems[]=['type'=>'Label','caption'=>'Die zentrale IPSHouseMode-Instanz liefert den Status automatisch, auch wenn sie unbekannt meldet. Für die Tag-/Nacht-Tasten die zentrale Modul-Zuordnung oder bestätigte PROD-Regeln wählen. Die folgenden Alt-Werte gelten nur ohne IPSHouseMode.'];
@@ -696,6 +696,15 @@ trait IAHWidgetTrait
                 $binding=$commandsAllowed?$this->widgetNativeBinding($property,$ctx):null;
                 $row['action'.$idx]=$binding!==null;$row['hash'.$idx]=$binding['hash']??'';
             }unset($row);
+            // The four home destinations share the same paged detail layout.
+            foreach($data['rows'] as $groupRow){
+                $key=$groupRow['id'];
+                if(!in_array($key,['EG','OG','ALL'],true))continue;
+                $groupRow['floor']=$key;$groupRow['next']='';$groupRow['scope']='group';
+                $groupRow['title']=$key==='ALL'?'Ganzes Haus':'Alle · '.$groupRow['title'];
+                if($key==='ALL')$data['details'][$key]=['title'=>'Ganzes Haus','parent'=>'home','rows'=>[]];
+                array_unshift($data['details'][$key]['rows'],$groupRow);
+            }
             foreach([0,1] as $idx){$property='WidgetRule_blinds_MODE_'.$idx;if($this->ReadPropertyString($property)!=='@controller')continue;
                 $binding=$commandsAllowed?$this->widgetNativeBinding($property,$ctx):null;$data['mode']['action'.$idx]=$binding!==null;$data['mode']['hash'.$idx]=$binding['hash']??'';}
         }
@@ -969,7 +978,7 @@ trait IAHWidgetTrait
             if(!is_array($ctx['catalog'])){$log('prod_catalog_unavailable');return '{}';}
             // Patami validates the signed floor/action/hash envelope.
             // Detail capability has a distinct server-generated hash; do not widen a floor rule.
-            if($kind==='blinds'&&in_array($args[3],['OG','EG'],true)&&$this->ReadPropertyBoolean('WidgetBlindDetailActions')){
+            if($kind==='blinds'&&in_array($args[3],['OG','EG','ALL'],true)&&$this->ReadPropertyBoolean('WidgetBlindDetailActions')){
                 $read=static function(int $id){try{return $id>0&&IPS_VariableExists($id)?GetValue($id):null;}catch(Throwable $e){return null;}};
                 $detail=$this->widgetBlindDetails($ctx,$read)['commands'][$args[5]]??null;
                 if($detail!==null){
