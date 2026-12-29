@@ -325,12 +325,13 @@ class IPSJalousieSteuerung extends IPSModule
     {
         $found=[];
         foreach(IPS_GetInstanceListByModuleID(IAHJalousieCore::DPT5) as $parent){
-            if(!preg_match('/lamell|slat|neigung/i',IPS_GetName($parent)))continue;
+            $instance=IPS_GetInstance($parent);
             foreach(IPS_GetChildrenIDs($parent) as $id){
                 $v=IAHJalousieRuntime::metadata($id);
-                if(!$v||!$v['receive']||$v['emulated']||$v['write']||$v['dimension']!==1||$v['type']!==1
-                    ||!$v['ga']||str_starts_with($v['ga'],'2/7/'))continue;
-                $found[]=['id'=>$id,'ga'=>$v['ga'],'name'=>IPS_GetName($parent)];
+                if(!$v||!preg_match('~^2/4/(3[2-9]|4[0-46-9]|5[0-3])$~D',$v['ga']))continue;
+                $eligible=$v['receive']&&!$v['emulated']&&!$v['write']&&$v['dimension']===1&&$v['type']===1
+                    &&($instance['InstanceStatus']??0)===102&&$v['customAction']===0;
+                $found[]=['id'=>$id,'ga'=>$v['ga'],'name'=>IPS_GetName($parent),'eligible'=>$eligible];
             }
         }
         return $found;
@@ -688,7 +689,18 @@ class IPSJalousieSteuerung extends IPSModule
                 $ref=$m['ref'];$issues=$this->blockers($m,$live,$duplicates,$approved,$c,false);
                 foreach($report['items'] as &$item)if($item['ref']===$ref){
                     $item['activationBlockers']=$issues;
-                    if(isset($slatPlans[$ref]))$item['slatPlan']=$slatPlans[$ref];
+                    if(isset($slatPlans[$ref])){
+                        $p=$slatPlans[$ref];
+                        $p['status']=match(true){
+                            !empty($m['tiltFeedback'])&&$m['tiltFeedback']!==$p['source']=>'Manuelle Quelle prüfen',
+                            !$p['matches']=>'Symcon-Instanz fehlt',
+                            $p['matches']>1=>'Mehrere Quellen',
+                            !$p['source']=>'DPT und Empfang prüfen',
+                            $item['tilt']===null=>'Warte auf Rückmeldung',
+                            default=>'Wert vorhanden'
+                        };
+                        $item['slatPlan']=$p;
+                    }
                     $item['autoBindings']=IAHOfficeWind::bindings($item['commandGA']??'',$meta,$read);
                     if(($m['room']??'')==='buero'){
                         try{
@@ -786,6 +798,19 @@ class IPSJalousieSteuerung extends IPSModule
         $preview=[];
         foreach($report['items']??[] as $item)$preview[]=['room'=>$item['roomLabel'],'title'=>$item['title'],'floor'=>$item['floor'],'position'=>$item['position']===null?'Unbekannt':$item['position'].' %','issues'=>implode(', ',$item['issues']),'channel'=>($item['channelAudit']['state']??'unknown').' | '.implode(', ',$item['channelAudit']['catalogCommandGAs']??[]),'stop'=>implode('; ',$item['channelAudit']['stop']['reasons']??[]),'blocked'=>implode(', ',$item['activationBlockers']??[]),'solar'=>$item['solarProposal']??'hold'];
         try{$prep=$this->housePreparation();}catch(Throwable $e){$prep=['error'=>$e->getMessage()];}
+        $slats=[];
+        foreach($report['items']??[] as $item){
+            $p=$item['slatPlan']??null;
+            if(!$p)continue;
+            $slats[]=['name'=>$item['title'],'ga'=>$p['plannedFeedback'],'actor'=>$p['actor'].' / '.$p['object'],
+                'variable'=>$p['source']?'#'.$p['source']:'–','status'=>$p['status']??'Analyse aktualisieren',
+                'actual'=>isset($item['tilt'])&&($item['ids']['tiltFeedback']??0)===$p['source']?$item['tilt'].' %':'–',
+                'updated'=>!empty($item['states']['tiltFeedback']['updated'])?date('d.m. H:i:s',$item['states']['tiltFeedback']['updated']):'–'];
+        }
+        usort($slats,static fn($a,$b)=>strcmp($a['ga'],$b['ga']));
+        $slatColumns=[];
+        foreach(['name'=>'Jalousie','ga'=>'Status-GA','actor'=>'Aktor / Objekt','variable'=>'Variable','status'=>'Prüfung','actual'=>'Lamelle Ist','updated'=>'Letzter Wert'] as $name=>$caption)
+            $slatColumns[]=['name'=>$name,'caption'=>$caption,'width'=>'auto','save'=>false];
         $choices=[];
         foreach($rows as $row)$choices[]=['caption'=>$row['title'],'value'=>$row['ref']];
         $elements=[
@@ -831,6 +856,10 @@ class IPSJalousieSteuerung extends IPSModule
         $mcols=[];foreach(['title'=>'Jalousie','expected'=>'KNX Soll-GA','actual'=>'Katalog-GA','old'=>'Alt Pos/Lam/Status','new'=>'Vorschlag Pos/Lam/Status','note'=>'Prüfung'] as $k=>$caption)$mcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','position'=>'Istposition','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
+            ['type'=>'ExpansionPanel','caption'=>'Lamellenrückmeldungen – 21 Raffstores','items'=>[
+                ['type'=>'Label','caption'=>'KNX DPT 5.001, Empfangen ein, Schreiben und Status emulieren aus. Automatische Zuordnung nur in der Analyse.'],
+                ['type'=>'List','caption'=>'Rückmeldungen','columns'=>$slatColumns,'values'=>$slats,'rowCount'=>12,'add'=>false,'delete'=>false]
+            ]],
             ['type'=>'ExpansionPanel','caption'=>'Küche Fenster – Altaktion und zwei Anzeigeereignisse','items'=>[
                 ['type'=>'Label','caption'=>'Küche Fenster Auto ausschalten. Erst nach geprüfter Einzelfreigabe und bei Stillstand übernehmen. Zustand: '.($this->kitchenBackup()['state']??'bisheriges Skript')],
                 ['type'=>'Button','caption'=>'Übergabe prüfen','onClick'=>'echo IJS_KitchenTransfer($id, "check");'],
