@@ -161,7 +161,7 @@ function stateFromPercent(int $p): string {
     if ($p <= 25) return 'lueften';
     return 'mitte';
 }
-function applyLivePercentAndState(array $rows, array $entity2PosRead, array $entity2Var): array {
+function applyLivePercentAndState(array $rows, array $entity2PosRead, array $entity2Var, array $boundViews=[]): array {
     foreach ($rows as &$r) {
         if (empty($r['entityId'])) continue;
         $eid = $r['entityId'];
@@ -176,7 +176,7 @@ function applyLivePercentAndState(array $rows, array $entity2PosRead, array $ent
             } else {
                 $r['title'] = rtrim($title).' '.$p.'%';
             }
-            $r['state'] = stateFromPercent($p);
+            $r['state'] = !empty($boundViews[$eid]['office'])&&abs($p-70)<=5?'lueften':stateFromPercent($p);
         }
     }
     unset($r);
@@ -225,6 +225,17 @@ if (isset($GF['section']) && is_array($GF['section'])) $floorSectionDefault = ar
    ========================= */
 $entity2Var     = [];
 $entity2PosRead = [];
+$blindViews=[];$boundViews=[];
+if(function_exists('IJS_VisualRoutes')&&function_exists('IPS_GetInstanceListByModuleID')){
+    foreach(IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}') as $controller){
+        foreach(json_decode(IJS_VisualRoutes($controller,(int)$roomsFileId),true)?:[] as $inputId=>$route){
+            if(isset($blindViews[$inputId])||!IPS_VariableExists($route['control'])||IPS_GetParent($route['control'])!==$controller){
+                $blindViews[$inputId]=['control'=>0];continue;
+            }
+            $blindViews[$inputId]=$route;
+        }
+    }
+}
 $baseRows       = [];
 
 $defaultIconFile = (string)($GJ['icon'] ?? '');
@@ -254,6 +265,10 @@ foreach ($ROOMS as $roomKey => $def) {
         $floorKey = $floorKeyUnit !== '' ? $floorKeyUnit : ($roomFloor !== '' ? $roomFloor : '');
 
         $entityId = 'jalousie.'.$roomKey.'.'.$unitKey;
+        if(isset($blindViews[$wert])){
+            $route=$blindViews[$wert];$boundViews[$entityId]=$route;
+            $wert=(int)$route['control'];$lesen=(int)($route['feedback']??0);
+        }
         $entity2Var[$entityId] = $wert;
         if ($lesen > 0) $entity2PosRead[$entityId] = $lesen;
 
@@ -356,7 +371,7 @@ $logKV('TARGET_PRE', [
 /* =========================
    Rows + Floors sortieren
    ========================= */
-$rows = applyLivePercentAndState($baseRows, $entity2PosRead, $entity2Var);
+$rows = applyLivePercentAndState($baseRows, $entity2PosRead, $entity2Var, $boundViews);
 
 $rowsByFloor = [];
 $unknown = 'Z';
@@ -598,9 +613,24 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
                 case 'beschatten': $valueToWrite = 70;  break;
             }
         }
+        if(isset($boundViews[$targetEntityId])){
+            if($percent!==null&&!in_array((int)$percent,[0,100],true)
+                ||($actionNorm==='beschatten'&&!empty($boundViews[$targetEntityId]['office']))){
+                echo json_encode(['speech'=>'Für diese Jalousie bitte eine verfügbare Position auswählen.','reprompt'=>'','apl'=>null,'endSession'=>false]);
+                return;
+            }
+            if($percent===null&&$actionNorm==='lueften')$valueToWrite=70;
+            if($percent===null&&$actionNorm==='beschatten')$valueToWrite=888;
+        }
         if ($valueToWrite !== null) {
             $logKV('WRITE', ['entityId'=>$targetEntityId,'wertVarId'=>$wertId,'value'=>$valueToWrite]);
-            $iahDispatch('RequestAction', $wertId, $valueToWrite);
+            try{
+                $accepted=$iahDispatch('RequestAction', $wertId, $valueToWrite);
+            }catch(Throwable $e){$accepted=false;}
+            if($accepted===false){
+                echo json_encode(['speech'=>'Auftrag abgelehnt. Bitte prüfe die Jalousiesteuerung.','reprompt'=>'','apl'=>null,'endSession'=>false]);
+                return;
+            }
         }
 
         $title  = titleByEntity($rows, $targetEntityId);
@@ -616,7 +646,7 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
         }
 
         /* Visual re-sync */
-        $rows = applyLivePercentAndState($rows, $entity2PosRead, $entity2Var);
+        $rows = applyLivePercentAndState($rows, $entity2PosRead, $entity2Var, $boundViews);
         $rowsByFloor = [];
         foreach ($rows as $r) {
             $fk = strtoupper((string)($r['floorKey'] ?? ''));

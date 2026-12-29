@@ -126,6 +126,23 @@ trait IAHAnnouncementTrait
                 }
             }
         }
+        if(function_exists('IPS_GetInstanceListByModuleID')&&function_exists('IPS_GetObjectIDByIdent')){
+            $controllers=IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}');
+            if(count($controllers)===1){
+                $owner=(int)reset($controllers);$key='wind_notice_'.$owner;
+                $id=(int)@IPS_GetObjectIDByIdent('WindNoticeActive',$owner);
+                if($id>0&&!isset($rules[$key])&&!in_array($key,$seen,true)&&IPS_VariableExists($id)){
+                    $binding=$this->announcementBinding($id);
+                    if($binding['type']===0&&$binding['parent']===$owner){
+                        $seen[]=$key;
+                        $rules[$key]=['key'=>$key,'title'=>'Windvorwarnung Raffstores','enabled'=>false,'origin'=>'custom',
+                            'variableId'=>$id,'binding'=>$binding,'operator'=>'equals','expected'=>'true',
+                            'text'=>'Der Wind nimmt zu. Bitte prüfe die Raffstores und fahre sie bei Bedarf hoch.',
+                            'cooldown'=>600,'echoDeviceId'=>0,'mode'=>'announcement','quietStart'=>0,'quietEnd'=>0];
+                    }
+                }
+            }
+        }
         $this->announcementWrite('AnnouncementTemplatesSeen', $seen);
         return $rules;
     }
