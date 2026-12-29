@@ -194,11 +194,15 @@ class IPSHomeDiagnostics extends IPSModule
                     unset($item);
                 }
             }
-            // Jalousien: separate passive inventory; never run legacy action scripts or the controller.
+            // Use one validated snapshot for both inventory and controller diagnostics.
+            $blindController=$this->cachedModule(IAHJalousieCore::MODULE,'Report',$id,$hash,180,true);
             try {
-                $blind=IAHJalousieRuntime::discover($catalog,0,false);
-                $blindReport=IAHJalousieCore::report($blind['rows'],[IAHJalousieRuntime::class,'metadata'],[IAHJalousieRuntime::class,'read']);
-                $blindReport+=['mode'=>'passive','deviceActions'=>0];
+                $blindReport=IAHUnifiedHouseDiagnostics::blindInventory($blindController,IAHJalousieCore::catalogRows($catalog));
+                if($blindReport===null){
+                    $blind=IAHJalousieRuntime::discover($catalog,0,false);
+                    $blindReport=IAHJalousieCore::report($blind['rows'],[IAHJalousieRuntime::class,'metadata'],[IAHJalousieRuntime::class,'read']);
+                    $blindReport+=['mode'=>'passive','deviceActions'=>0,'source'=>'legacyDiscovery'];
+                }
                 $result['jalousien']=$blindReport;
                 $result['findings']=array_merge($result['findings'],$blindReport['findings']);
                 $result['variables']=array_merge($result['variables'],$blindReport['variables']);
@@ -284,7 +288,6 @@ class IPSHomeDiagnostics extends IPSModule
             $status=$this->cachedModule('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}','Report',$id,$hash,90);
             $result['adaptiveLighting']=$adaptive['report']??null;
             $result['lightingStatus']=$status['report']??null;
-            $blindController=$this->cachedModule(IAHJalousieCore::MODULE,'Report',$id,$hash,180,true);
             $result['jalousieController']=$blindController['report']??null;
             $result['houseMode']=IAHHouseMode::current();
             unset($adaptive['report'],$status['report'],$blindController['report']);

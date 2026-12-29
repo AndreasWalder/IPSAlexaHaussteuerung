@@ -348,6 +348,13 @@ try {
     $form=json_decode($module->GetConfigurationForm(),true,512,JSON_THROW_ON_ERROR);
     $buttons=array_column($form['actions'],'onClick','caption');
     ensure($buttons['JSON für ausgewählten Raum erzeugen']==='echo IHD_ExportSelectedRoom($id);','form action has no undefined property variable');
+    $snap=['state'=>'current','report'=>['items'=>[['ref'=>'a','ids'=>['legacyAction'=>123]]],'variables'=>[123],'counts'=>[],'findings'=>[],'houseTransfer'=>'manual','deviceActions'=>3]];
+    $expected=['a'=>['legacyAction'=>123]];
+    ensure(IAHUnifiedHouseDiagnostics::blindInventory($snap,$expected)['deviceActions']===0,'passive controller inventory');
+    $snap['state']='stale';
+    ensure(IAHUnifiedHouseDiagnostics::blindInventory($snap,$expected)===null,'no stale controller inventory');
+    $q=IAHUnifiedHouseDiagnostics::queueWarning('29.12.2026 21:12:24 | WARNING | Instanz #29042 (Utils) verarbeitet ihre Nachrichten nicht: 10000 Nachrichten warten in ihrer Warteschlange.');
+    ensure($q['instance']===29042&&$q['queuedAtWarning']===10000,'queue log evidence');
     $detached=new class extends IPSHomeDiagnostics {
         public function ReadPropertyInteger(string $name):int{
             if($name==='Interval')throw new RuntimeException('InstanceInterface is not available');

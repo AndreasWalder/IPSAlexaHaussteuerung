@@ -135,6 +135,41 @@ SCRIPT
         return $e['EventActive'];
     }
 
+    private function auditHandover():array
+    {
+        $stage=$this->houseModeState();
+        if($stage!=='manual')return ['state'=>$stage?:'legacy'];
+        $audit=['at'=>time(),'state'=>'ok','actions'=>0,'links'=>0,'paused'=>0,'issues'=>[]];
+        try{
+            $snapshot=$this->houseSnapshot();
+            $links=$this->visualBindings();
+            $bridge=(int)$this->ReadAttributeString('HouseBridge');
+            if(!$bridge||($snapshot['bridge']??0)!==$bridge||!IPS_ScriptExists($bridge)||IPS_GetParent($bridge)!==$this->InstanceID
+                ||trim(str_replace("\r","",IPS_GetScriptContent($bridge)))!==trim($this->houseBridgeCode()))
+                $audit['issues'][]='Eingangsskript geändert oder nicht verfügbar';
+            foreach(self::HOUSE_CHANNELS as $input=>[$n,$parent,$auto,$action,$digest,$set,$feedback,$tilt,$stop,$link]){
+                $binding=$links[$snapshot['refs'][$input]??'']??[];
+                if(IPS_VariableExists($input)&&IPS_GetParent($input)===$parent&&$bridge>0&&IPS_GetVariable($input)['VariableCustomAction']===$bridge)
+                    ++$audit['actions'];
+                else $audit['issues'][]='Altaktion oder fremde Aktion #'.$input;
+                if(!IPS_ScriptExists($action)||$this->officeHash($action)!==$digest)$audit['issues'][]='Rücksicherung prüfen #'.$action;
+                if(!IPS_VariableExists($auto)||IPS_GetParent($auto)!==$parent||GetValue($auto)!==false)$audit['issues'][]='Alte Automatik prüfen #'.$auto;
+                if(($binding['link']??0)===$link&&($binding['input']??0)===$input&&IPS_LinkExists($link)
+                    &&IPS_GetLink($link)['TargetID']===($binding['control']??-1))++$audit['links'];
+                else $audit['issues'][]='Verknüpfung prüfen #'.$link;
+            }
+            foreach(self::HOUSE_EVENTS as $id=>$unused){
+                try{
+                    if(!isset($snapshot['events'][$id]))$audit['issues'][]='Ereignissicherung fehlt #'.$id;
+                    if($this->houseEvent($id))$audit['issues'][]='Anzeigeereignis wieder aktiv #'.$id;
+                    else ++$audit['paused'];
+                }catch(Throwable $e){$audit['issues'][]='Anzeigeereignis geändert oder fehlt #'.$id;}
+            }
+        }catch(Throwable $e){$audit['issues'][]='Kontrolle unvollständig';}
+        if($audit['issues'])$audit['state']='review';
+        return $audit;
+    }
+
     private function houseGuard(array $m):array
     {
         $input=$m['legacyAction']??0;
