@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Hausvisualisierung</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101d2b;color:white;font:18px system-ui}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
+nav{position:fixed;right:12px;bottom:12px;display:flex;align-items:center;gap:8px;
+background:#102238f5;border:1px solid #486078;border-radius:16px;padding:8px}
+button,a{font:inherit;color:white;border:0;border-radius:10px;padding:12px;background:#156c64;text-decoration:none}
+a{background:#254569}span{padding:0 10px}nav.min>*:not(#toggle){display:none}
+@media(max-width:600px){nav{font-size:14px;max-width:95vw;flex-wrap:wrap}span{font-size:13px}}
+</style>
+<iframe title="Symcon" id="view"></iframe>
+<nav id="bar"><span id="label">Ungültiges Ziel</span><button hidden id="full">Vollbild</button><a hidden id="direct">Direkt öffnen</a><button id="toggle" aria-label="Leiste umschalten">−</button></nav>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+
+const bar=byId('bar'),full=byId('full'),toggle=byId('toggle');
+function collapse(small){bar.classList.toggle('min',small);toggle.textContent=small?'☰':'−'}
+toggle.onclick=()=>collapse(!bar.classList.contains('min'));
+async function start(){
+ const ticket=location.hash.slice(1);
+ if(!/^[a-f0-9]{48}$/.test(ticket))return;
+ history.replaceState(null,'',location.pathname+location.search);
+ byId('label').textContent='Verbinden …';
+ let data;
+ try{
+  const result=await fetch(location.pathname,{method:'POST',body:ticket,cache:'no-store',credentials:'omit'});
+  if(!result.ok)throw Error();
+  data=await result.json();
+  if(!['tile','webfront'].includes(data.target)||!Number.isInteger(data.id)||data.id<1||data.id>99999)throw Error();
+ }catch(e){byId('label').textContent='Bitte erneut über das Widget öffnen';collapse(false);return}
+ const tile=data.target==='tile',path=(tile?'/tile/#/':'/#')+data.id;
+ byId('view').src=path;
+ byId('label').textContent=tile?'Kachelvisu':'WebFront';
+ byId('direct').href=path;byId('direct').hidden=false;
+ const root=document.documentElement;
+ const enter=root.requestFullscreen||root.webkitRequestFullscreen;
+ const leave=document.exitFullscreen||document.webkitExitFullscreen;
+ const active=()=>document.fullscreenElement||document.webkitFullscreenElement;
+ function update(){full.textContent=active()?'Vollbild beenden':'Vollbild';collapse(!!active())}
+ document.onfullscreenchange=update;
+ document.onwebkitfullscreenchange=update;
+ full.hidden=false;
+ if(!enter||!leave){full.disabled=true;full.textContent='Kein Vollbild'}
+ full.onclick=async()=>{
+   try{if(active())await leave.call(document);else await enter.call(root)}
+   catch(e){full.textContent='Vollbild gesperrt'}
+ };
+}
+window.addEventListener('hashchange',start);
+start();
+</script>
+</html>

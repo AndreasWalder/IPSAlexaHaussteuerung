@@ -274,8 +274,8 @@ foreach(['home','webfront','tile'] as $target){
 (static function()use($catalog,$rules,$req,$id):void{
 $origin='http://192.168.10.20:3777';
 foreach(['http://example.org','http://127.0.0.1','http://192.168.1.1:65536','http://192.168.0.1@evil.test','http://10.1.2.3/?x','http://172.32.0.1'] as $bad)
-    widgetCheck(IAHWidgetBrowser::url($bad,'tile',12345,false)===null,'unsafe browser origin');
-widgetCheck(IAHWidgetBrowser::url($origin,'tile',12345,true)===$origin.'/user/IAHVisu.html#tile/12345','fullscreen helper');
+    widgetCheck(IAHWidgetBrowser::url($bad,'tile',12345)===null,'unsafe browser origin');
+widgetCheck(IAHWidgetBrowser::url($origin,'tile',12345)===$origin.'/tile/#/12345','tile path');
 foreach(['webfront','tile'] as $target)foreach(['auto','local'] as $mode)foreach(['allowed','blocked'] as $cap){
     $client=new FakeWidgets($catalog,$rules);
     $client->props+=['WidgetGeneral'=>true,'TileTestEnabled'=>true,'GeneralBrowserMode'=>$mode,'GeneralBrowserBase'=>$origin,
@@ -304,6 +304,31 @@ foreach(['webfront','tile'] as $target)foreach(['auto','local'] as $mode)foreach
         $result=$send('manual',$token);
     }
     widgetCheck($result===['navigation'=>$target]&&$send('manual',$token)===[],'fallback once');
+    $client->props['GeneralHideAlexa']=true;
+    $client->props['GeneralFastStart']=true;
+    $client->props['GeneralBrowserFullscreen']=true;
+    $resetTime=static function()use($client,$id){
+        $list=json_decode($client->attr['WidgetDevices'],true);
+        $list[$id['key']]['lastAction']=0;
+        $client->attr['WidgetDevices']=json_encode($list);
+    };
+    $resetTime();
+    $first=$send()['browser'];
+    widgetCheck(!str_contains(json_encode($first),'manual'),'hide Alexa button');
+    widgetCheck($send('manual',$first['token'])===[],'manual denied while hidden');
+    $cmd=$send('allowed',$first['token'])['browser']['commands'][1];
+    widgetCheck(str_starts_with($cmd['source'],$origin.'/hook/iah-visu-123?v=77#'),'hook target');
+    $ticket=explode('#',$cmd['source'])[1];
+    $redeem=new ReflectionMethod($client,'widgetRedeemScreen');
+    widgetCheck($redeem->invoke($client,$ticket)===['target'=>$target,'id'=>$target==='tile'?23456:12345],'screen path');
+    widgetCheck($redeem->invoke($client,$ticket)===null,'one use');
+    $resetTime();
+    $fast=$send()['browser'];
+    $start=$fast['document']['onMount'][0];
+    widgetCheck($start['type']==='OpenURL'&&$start['source']!==$cmd['source'],'fast fresh open');
+    $client->SetWidgetDevice($id['key'],'Test',false);
+    widgetCheck($redeem->invoke($client,explode('#',$start['source'])[1])===null,'revoked screen');
+
 }
 })();
 $tap=['iahWidgetV1','blinds','rule','EG',1,$r['hash']];

@@ -2214,6 +2214,7 @@ PHP;
             // Neue, modulspezifische Endpunkte: bestehende /hook/icons und
             // /hook/alexa-html-debug aus alten Tests oder anderen Modulen
             // werden nicht angeruehrt.
+            '/hook/iah-visu-'.(int)$this->InstanceID => (int)$this->InstanceID,
             '/hook/iah-alexa-shell' => $icons,
             // Exklusiver Endpunkt fuer Kachel-Icons; vorhandene
             // /hook/icons-Registrierungen bleiben unangetastet.
