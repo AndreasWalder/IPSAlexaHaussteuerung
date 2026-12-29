@@ -699,7 +699,7 @@ class IPSJalousieSteuerung extends IPSModule
                             $v=$item['views'];$tile=($m['floor']??'')==='EG'?14*1000+505:21*1000+716;
                             $linked=$v['state']==='linked';
                             $item['routes']=['webFrontLink'=>$linked,'tileLink'=>$linked&&IPS_LinkExists($tile)&&IPS_GetParent($tile)===17*1000+858&&IPS_GetLink($tile)['TargetID']===$v['floorParent'],
-                                'alexaMapped'=>$linked&&isset($this->visualBindings()[$ref]),'widgetEligible'=>$office||$native||($item['officeKey']??'')==='bereit'];
+                                'alexaMapped'=>false,'widgetEligible'=>$office||$native||($item['officeKey']??'')==='bereit'];
                         }catch(Throwable $e){$item['views']=['state'=>'error','message'=>$e->getMessage()];}
                         finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
                     }
@@ -710,7 +710,21 @@ class IPSJalousieSteuerung extends IPSModule
                 foreach(array_intersect($issues,['catalog_mapping_changed','shared_actuator_binding','mapping_not_confirmed_or_changed','other_controller_active']) as $issue)
                     $report['findings'][]=['kind'=>'review','code'=>'jalousie_'.$issue,'ref'=>$ref,'room'=>$m['room'],'title'=>$m['title'],'note'=>$issue];
             }
-            $report['tiltSourcesForReview']=$this->tiltSources();
+            try{$report['tiltSourcesForReview']=$this->tiltSources();}
+            catch(Throwable $e){$report['tiltSourcesForReview']=null;}
+            if($this->visualBindings()){
+                try{
+                    $routes=json_decode($this->VisualRoutes($id),true,512,JSON_THROW_ON_ERROR);
+                    foreach($report['items'] as &$row){
+                        if(!isset($row['routes']))continue;
+                        $view=$row['views'];
+                        $route=$routes[$view['input']??0]??[];
+                        $row['routes']['alexaMapped']=isset($view['control'])&&($route['control']??0)===$view['control']
+                            &&($route['feedback']??0)===$view['feedback'];
+                    }
+                    unset($row);
+                }catch(Throwable $e){$report['routeCheck']='unavailable';}
+            }
             $report['officeWind']=json_decode($this->GetBuffer('WindState'),true)?:[];
             $report['counts']['review']=count($report['findings']);
             $report+=['schema'=>1,'mode'=>$c['control']?'manual':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,
