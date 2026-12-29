@@ -30,3 +30,11 @@ Die Vollbildtaste nutzt jetzt /hook/iah-visu-<Instanz-ID>. Die Seite kommt aus d
 ### Eigene Seiten und Bilder
 
 „Lokale Inhalte“ prüft bei Bedarf über /user/iah-visu-check.txt die normale Browseranmeldung auf derselben Adresse und demselben Port. Das Modul legt die harmlose Textdatei beim Übernehmen im Symcon-Ordner user an. Nach erfolgreicher Prüfung öffnet die Vollbildseite die gewählte Startansicht erneut. Silk kann den Dialog in einem eingebetteten Fenster unterdrücken. Dann die Prüfdatei direkt in Silk über HTTPS öffnen und im selben Browser das Widget erneut starten. Die Meldung IAH-USER-OK bestätigt den Ordnerzugriff, nicht die Erreichbarkeit jedes Bildes. Gleiche Adresse, gleiches Protokoll und gleicher Port sind wichtig. Keine Kennwörter über HTTP eingeben. Bei anderen Hosts, Ports oder abweichenden Berechtigungen ist eine gesonderte Prüfung erforderlich.
+
+## Automatisches Vollbild und Alexa-Hausvisualisierung ab Build 81
+
+„Automatisches Vollbild mit Menü über lokalen WebHook“ eingeschaltet lassen. Silk bekommt direkt beim Laden eine Vollbildanforderung. Falls der Browser eine Benutzergeste verlangt, versucht die Seite es beim Tippen in die gleichursprüngliche Symcon-Ansicht erneut. ☰ bietet weiterhin eine Vollbildtaste. Nach bewusstem Beenden wird erst beim nächsten Start wieder automatisch umgeschaltet.
+
+Für ☰ → Alexa-Hausvisualisierung die zentrale Echo-Ausgabe aktivieren. Im Widget-Konfigurator das freigegebene Echo auswählen, die passende Echo-Remote-2-Instanz auswählen und „Echo für Hausvisualisierung zuordnen“ drücken. Danach die lokale Ansicht erneut über das Widget starten. Zum Entfernen der Bindung „Zuordnung entfernen“ wählen und speichern. Die Gerätezuordnung manuell prüfen.
+
+Die Seite erhält pro Aufruf ein einmaliges, maximal eine Stunde gültiges Ticket zum Anfordern des festen Befehls „öffne Haussteuerung“. Beim Antippen prüft Symcon erneut die Freigabe und das zugeordnete Einzelgerät. Kein Versand an eine Gruppe oder das Standardgerät. Echo Remote muss TextCommand unterstützen. Ob Alexa den Skill tatsächlich öffnet, hängt von der Geräte- und Skillkonfiguration ab. Der direkte Weg über das Widget bleibt verfügbar.
