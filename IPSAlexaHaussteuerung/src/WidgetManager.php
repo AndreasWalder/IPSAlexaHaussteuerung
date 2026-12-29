@@ -181,9 +181,10 @@ final class IAHWidgetManager
         $office=$controllerSelected&&$controllerId>0&&$catalogHash!==''&&($report['mode']??'')==='analysis_only'
             &&!empty($cfg['Active'])&&!empty($cfg['OfficeOnly'])&&!empty($cfg['OfficeManualWidget'])
             &&empty($cfg['ControlEnabled'])&&empty($cfg['OwnershipConfirmed'])&&empty($cfg['WindOutput']);
-        $actions=static function(string $floor,string $group,array $refs)use($office,$ready,$mappings,$items,$live,$controllerId,$rawConfig,$catalogHash,$extended,&$commands):array{
+        $actions=static function(string $floor,string $group,array $refs,array $definition=[])use($office,$ready,$mappings,$items,$live,$controllerId,$rawConfig,$catalogHash,$extended,&$commands):array{
             $result=[];$named=str_starts_with($group,'NAMED:');
-            foreach(self::BLIND_SCENES as $i=>$scene){
+            $program=isset($definition['targets']);
+            foreach($program?[0=>'run',5=>'stop']:self::BLIND_SCENES as $i=>$scene){
                 $ok=$ready&&$refs!==[]&&($i<3||$extended);$count=0;
                 // ROOM uses exact catalog room key. Guard mixed floors / stale mappings explicitly.
                 foreach([$live,$mappings,$items] as $source)foreach($source as $ref=>$entry)
@@ -196,7 +197,7 @@ final class IAHWidgetManager
                         ||($item['floor']??null)!==$expected||empty($item['imported'])||($item['activationBlockers']??null)!==[]){$ok=false;continue;}
                     // Match controller scene semantics: non-shading rollers are skipped for room shade.
                     if($scene==='shade'&&($m['shadePolicy']??'none')==='none')continue;
-                    $target=IAHJalousieCore::target($m,$named?'DEVICE:'.$ref:$group,$scene);
+                    $target=$named?IJSNamedScenes::target($m,$definition,$scene):IAHJalousieCore::target($m,$group,$scene);
                     if($target===null||($scene==='stop'&&empty($m['stop']))||($target['tilt']??null)!==null&&empty($m['tiltSet'])){$ok=false;continue;}
                     ++$count;
                 }
@@ -211,7 +212,8 @@ final class IAHWidgetManager
                         $key=true;
                     }
                 }
-                $result['action'.$i]=$hash!=='';$result['hash'.$i]=$hash;
+                $suffix=$scene==='run'?'Run':$i;
+                $result['action'.$suffix]=$hash!=='';$result['hash'.$suffix]=$hash;
                 if($hash!=='')$commands[$hash]=['instance'=>$controllerId,'floor'=>$floor,'index'=>$i,'group'=>$group,'scene'=>$scene]+($key?['officeKey'=>true]:[]);
             }
             return $result;
@@ -259,11 +261,13 @@ final class IAHWidgetManager
         }
         $scenes=[];$hint='Keine Szenen konfiguriert';
         try{
-            foreach(IJSNamedScenes::read((string)($cfg['NamedScenes']??'[]'),$mappings) as $group=>$def){
-                $buttons=$actions('ALL',$group,$def['refs']);
+            foreach(IJSNamedScenes::read((string)($cfg['NamedScenes']??'[]'),$mappings,
+                (string)($cfg['ScenePrograms']??'[]'),(string)($cfg['SceneProfiles']??'[]')) as $group=>$def){
+                $buttons=$actions('ALL',$group,$def['refs'],$def);
                 $active=false;
                 foreach(self::BLIND_SCENES as $i=>$unused)if($buttons['action'.$i])$active=true;
-                $scenes[]=['title'=>$def['title'],'status'=>count($def['refs']).' zugeordnet'.($active?'':' · gesperrt'),
+                if(isset($def['targets']))$active=!empty($buttons['actionRun']);
+                $scenes[]=['program'=>isset($def['targets']),'title'=>$def['title'],'status'=>count($def['refs']).' zugeordnet'.($active?'':' · gesperrt'),
                     'floor'=>'ALL','next'=>'','scope'=>'scene']+$buttons;
             }
         }catch(InvalidArgumentException $e){$hint='Szenenliste prüfen';}

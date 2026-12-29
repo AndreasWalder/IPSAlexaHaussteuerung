@@ -221,6 +221,18 @@ $centralInstances=[];$module->Tick();
 runtimeCheck(json_decode($module->GetReport(),true)['houseMode']==='day','explicit readonly legacy pair only without central module');
 runtimeCheck(count($calls)===1,'all central mode observation is free of writes');
 runtimeCheck(is_array(json_decode($module->GetConfigurationForm(),true)),'form JSON');
+$form=json_decode($module->GetConfigurationForm(),true);
+$nested=0;
+$visit=function($node)use(&$visit,&$nested){
+    if(!is_array($node))return;
+    if(($node['type']??'')==='List'&&!empty($node['add'])){
+        foreach($node['columns'] as $col)runtimeCheck(array_key_exists('add',$col),'missing add value '.$col['name']);
+        ++$nested;
+    }
+    foreach($node as $child)if(is_array($child))$visit($child);
+};
+$visit($form['elements'][1]);
+runtimeCheck($nested===3,'profile, scene and device editor');
 $module->props['ControlEnabled']=true;$module->ApplyChanges();
 $module->RequestAction('SceneEG',5);$module->Dispatch();
 runtimeCheck(end($calls)===[201,50],'middle sends only position');
@@ -504,6 +516,53 @@ runtimeCheck($calls===$beforeCalls&&!json_decode($pilot->GetBuffer('Queue'),true
 runtimeCheck(!str_contains($pilot->ExecuteScene($group,'close'),'vorgemerkt'),'old Alexa selection rejected');
 $pilot->props['NamedScenes']=json_encode([$members[0],$members[0]]);
 runtimeCheck($pilot->NamedSceneRoutes(500)==='[]','no partial duplicate scene');
+$mixed=clone $module;
+$programs=[
+    ['name'=>'Abend','members'=>[
+        ['member'=>$doorRef.':20090','mode'=>'custom','position'=>32,'tilt'=>0],
+        ['member'=>IJSNamedScenes::option($upper),'mode'=>'close']]],
+    ['name'=>'Morgen','members'=>[['member'=>$doorRef.':20090','mode'=>'open']]],
+    ['name'=>'Entwurf','members'=>[]]
+];
+$mixed->props['ScenePrograms']=json_encode($programs);
+(new ReflectionMethod($mixed,'syncNamedControls'))->invoke($mixed);
+$routes=json_decode($mixed->NamedSceneRoutes(500),true);
+runtimeCheck(count($routes)===2&&$routes[0]['program'],'draft has no controls');
+$evening=$routes[0]['group'];$morning=$routes[1]['group'];
+$programTargets=static fn($g)=>array_column(json_decode($mixed->PlanScene($g,'run'),true)['plan'],'target','ref');
+runtimeCheck($programTargets($evening)[$doorRef]===['position'=>32,'tilt'=>0]&&$programTargets($evening)[$upper['ref']]['position']===100,'different targets in one scene');
+runtimeCheck($programTargets($morning)[$doorRef]===['position'=>0,'tilt'=>null],'same device morning independent');
+runtimeCheck(!str_contains($mixed->ExecuteScene($evening,'close'),'vorgemerkt'),'no uniform fallback');
+$vals[12464]=true;
+runtimeCheck(str_starts_with($mixed->ExecuteScene($evening,'run'),'Kein Auftrag'),'mixed scene respects door guard');
+$vals[12464]=false;
+$mixed->RequestAction(array_key_first(json_decode($mixed->attrs['SceneControls'],true)),1);
+$queued=json_decode($mixed->GetBuffer('Queue'),true);
+runtimeCheck(count($queued)===2&&$queued[$doorRef]['target']['tilt']===0,'run from WebFront');
+$oldCalls=$calls;$oldPosition=$vals[16071];$oldUpdated=$updated[16071];
+$mixed->SetBuffer('Queue',json_encode([$doorRef=>$queued[$doorRef]]));
+$mixed->Dispatch();
+runtimeCheck(end($calls)===[20659,32],'position sent before tilt');
+$sent=json_decode($mixed->GetBuffer('Queue'),true)[$doorRef]['sentAt'];
+$vals[16071]=32;$updated[16071]=$sent+1;
+$mixed->Dispatch();$mixed->Dispatch();
+runtimeCheck(end($calls)===[40778,0],'zero slat angle sent after fresh feedback');
+$calls=$oldCalls;$vals[16071]=$oldPosition;$updated[16071]=$oldUpdated;
+$map=array_column($all,null,'ref');
+$map[$doorRef]['shadePolicy']='shade';$map[$doorRef]['shadePosition']=95;$map[$doorRef]['shadeTilt']=45;
+$programs[0]['members'][0]['mode']='shade';
+$defs=array_values(IJSNamedScenes::read('[]',$map,json_encode($programs)));
+runtimeCheck($defs[0]['targets'][$doorRef]===['position'=>95,'tilt'=>45],'shade uses individual preset');
+$programs[0]['members'][0]['mode']='profile:'.hash('sha256','Sichtschutz');
+$profiles=[['name'=>'Sichtschutz','position'=>32,'tilt'=>0]];
+$defs=IJSNamedScenes::read('[]',$map,json_encode($programs),json_encode($profiles));
+runtimeCheck(reset($defs)['targets'][$doorRef]===['position'=>32,'tilt'=>0],'profile supplies both values');
+$profiles[0]['position']=42;
+runtimeCheck(!isset(IJSNamedScenes::read('[]',$map,json_encode($programs),json_encode($profiles))[array_key_first($defs)]),'old program revoked');
+foreach(['[]','[{"name":"Sichtschutz","position":101,"tilt":0}]'] as $bad){
+    try{IJSNamedScenes::read('[]',$map,json_encode($programs),$bad);runtimeCheck(false,'invalid profile rejected');}
+    catch(InvalidArgumentException $expected){}
+}
 $vals[22582]=true;
 runtimeCheck(!$module->HouseInput(12353,100),'second living room door blocks transfer input');
 $vals[22582]=false;

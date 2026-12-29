@@ -322,7 +322,7 @@ if (isset($GJ['scenes']) && is_array($GJ['scenes'])) {
 }
 
 // Opaque IDs bind the controller and exact saved membership. No arbitrary variable targets.
-$namedRoutes=[];
+$namedRoutes=[];$programRoutes=[];
 if(function_exists('IJS_NamedSceneRoutes')&&function_exists('IJS_ExecuteScene')&&function_exists('IPS_GetInstanceListByModuleID')){
     foreach(IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}') as $controller){
         try{
@@ -332,6 +332,7 @@ if(function_exists('IJS_NamedSceneRoutes')&&function_exists('IJS_ExecuteScene')&
                 $key='ijs_'.hash('sha256',$controller.'|'.$def['group']);
                 $id='szene.'.$key;
                 $namedRoutes[$id]=[$controller,$def['group']];
+                if(!empty($def['program']))$programRoutes[$id]=true;
                 $sceneTitles[$key]=$def['title'];
                 $sceneOrderKs[]=$key;
             }
@@ -608,6 +609,12 @@ function applySceneAction(array $scene2Var, string $sceneId, string $action, boo
    Einzel-Jalousie oder Szene (mit Sprachsatz)
    ========================= */
 $validAct = ['öffnen','oeffnen','schließen','schliessen','auf','zu','stop','mitte','lueften','beschatten'];
+$programMenu=false;
+if(isset($programRoutes[$targetEntityId])){
+    $actionNorm=match($rawA1){'jalousie.run'=>'run','jalousie.stop'=>'stop',default=>'preview'};
+    $validAct[]='run';$validAct[]='preview';
+    $percent=null;
+}
 if ($percent !== null || in_array($actionNorm, $validAct, true)) {
     if (!$CAN_JAL) {
         echo json_encode([
@@ -655,9 +662,13 @@ if ($percent !== null || in_array($actionNorm, $validAct, true)) {
         [$instance,$group]=$namedRoutes[$targetEntityId];
         $command=match($actionNorm){
             'öffnen','oeffnen'=>'open','schließen','schliessen'=>'close',
-            'mitte'=>'middle','lueften'=>'vent','beschatten'=>'shade','stop'=>'stop',default=>''
+            'mitte'=>'middle','lueften'=>'vent','beschatten'=>'shade','stop'=>'stop','run'=>'run',default=>''
         };
         $speech='Szene gesperrt oder nicht verfügbar.';
+        if(isset($programRoutes[$targetEntityId])){
+            $programMenu=true;
+            if($command==='')$speech='Bitte wähle Ausführen oder Stopp.';
+        }
         if($command!==''&&$percent===null){
             try{
                 $answer=IJS_ExecuteScene($instance,$group,$command);
@@ -810,6 +821,22 @@ $ds = [
         'scenes'    => $scenesForDs
     ]
 ];
+
+// The external legacy scene tab offers open/close only. For a program either
+// tap opens this menu without moving anything. Only its explicit buttons submit.
+if($programMenu&&$aplSupported){
+    $menu=[['type'=>'Text','text'=>htmlspecialchars($sceneTitles[substr($targetEntityId,6)],ENT_QUOTES,'UTF-8'),
+        'fontSize'=>'6vh','height'=>'18vh','textAlignVertical'=>'center','color'=>'#FFFFFF']];
+    foreach([['Ausführen','jalousie.run','#15645D'],['Stopp','jalousie.stop','#963F40'],['Zurück','jalousie','#354C60']] as [$caption,$event,$color]){
+        $menu[]=['type'=>'TouchWrapper','width'=>'85vw','height'=>'18vh','spacing'=>'3vh',
+            'onPress'=>['type'=>'SendEvent','arguments'=>$event==='jalousie'?['GetHaus','jalousie']:['GetHaus',$event,$targetEntityId]],
+            'item'=>['type'=>'Frame','width'=>'100%','height'=>'100%','backgroundColor'=>$color,'borderRadius'=>'12dp',
+                'item'=>['type'=>'Text','text'=>$caption,'width'=>'100%','height'=>'100%','fontSize'=>'5vh',
+                    'color'=>'#FFFFFF','textAlign'=>'center','textAlignVertical'=>'center']]];
+    }
+    $doc=['type'=>'APL','version'=>'1.7','theme'=>'dark','mainTemplate'=>['parameters'=>[],'items'=>[
+        ['type'=>'Container','width'=>'100vw','height'=>'100vh','alignItems'=>'center','justifyContent'=>'center','items'=>$menu]]]];
+}
 
 /* =========================
    Payload-Limiter

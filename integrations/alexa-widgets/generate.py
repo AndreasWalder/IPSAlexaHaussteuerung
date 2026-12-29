@@ -100,7 +100,15 @@ def blinds_doc():
         top={'type':'Container','direction':'row','width':'100%','height':'17%','alignItems':'center','justifyContent':'spaceBetween','items':[label,next_btn]}
         status=t(dp(exists+" ? "+path+".status : ''"),subfont,muted,width='100%',height='16%',textAlignVertical='center',maxLines=1)
         height=dp(h+' * 0.70 / '+count+' - '+h+' * 0.012')
-        frame=styled_card(height,[top,status,action_line(path,exists,[0,1,2]),action_line(path,exists,[3,4,5])],direction='column',alignItems='stretch',justifyContent='spaceBetween')
+        program=exists+' && '+path+'.program'
+        lines=[action_line(path,exists,indices) for indices in ([0,1,2],[3,4,5])]
+        for line in lines:line['display']=dp(program+" ? 'none' : 'normal'")
+        for label,suffix,index,color in [('Ausführen','Run',0,'#18695E'),('Stopp','5',5,'#944951')]:
+            btn=button2(label,['iahWidgetV1','blinds','rule','ALL',index,dp(path+'.hash'+suffix)],
+                        program+' && state.actions && '+path+'.action'+suffix,color,'100%','30%')
+            btn['display']=dp(program+" ? 'normal' : 'none'")
+            lines.append(btn)
+        frame=styled_card(height,[top,status,*lines],direction='column',alignItems='stretch',justifyContent='spaceBetween')
         frame['display']=dp(exists+' && '+str(slot)+' < '+count+" ? 'normal' : 'none'")
         if slot>0:frame['spacing']=dp(h+' * 0.012')
         return frame
@@ -205,6 +213,6 @@ def main():
                 'name':title,'description':'IP-Symcon Haussteuerung – '+title,'keywords':['Haussteuerung',title],
                 'iconUri':'https://d3ozx4qyxcxwzd.cloudfront.net/default_icon.png',
                 'previews':['https://d3ozx4qyxcxwzd.cloudfront.net/default_preview.png']}}]}},
-            'manifest':{'id':package,'version':'1.8.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
+            'manifest':{'id':package,'version':'1.9.0' if kind=='blinds' else '1.1.0','installStateChanges':'INFORM','updateStateChanges':'INFORM',
                 'presentationDefinitions':[{'url':'presentations/default.tpl'}],'appliesTo':"${viewport.mode == 'HUB'}"}})
 if __name__=='__main__':main()
