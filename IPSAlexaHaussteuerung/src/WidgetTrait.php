@@ -19,6 +19,8 @@ trait IAHWidgetTrait
         $this->RegisterPropertyInteger('GeneralBrowserWebId',0);
         $this->RegisterPropertyInteger('GeneralBrowserTileId',0);
         $this->RegisterPropertyBoolean('GeneralBrowserFullscreen',false);
+        $this->RegisterPropertyBoolean('GeneralHideAlexa',true);
+        $this->RegisterPropertyBoolean('GeneralFastStart',true);
         $this->RegisterPropertyInteger('WidgetModeStatusId',0);
         $this->RegisterPropertyInteger('WidgetBlindControllerID',0);
         $this->RegisterPropertyString('WidgetBlindLayout','auto');
@@ -167,6 +169,64 @@ trait IAHWidgetTrait
         }catch(Throwable $e){$reason='controller_read_exception';return null;}
     }
 
+    // Called while the widget registry lock is held. Only a digest is persisted.
+    private function widgetLocalUrl(string $base,string $url,string $target,int $id,array &$device): string
+    {
+        unset($device['screenTicket']);
+        if(!$this->ReadPropertyBoolean('GeneralBrowserFullscreen'))return $url;
+        $ticket=bin2hex(random_bytes(24));
+        $device['screenTicket']=['hash'=>hash('sha256',$ticket),'target'=>$target,'id'=>$id,'until'=>time()+60];
+        return rtrim($base,'/').'/hook/iah-visu-'.$this->InstanceID.'?v=77#'.$ticket;
+    }
+
+    private function widgetRedeemScreen(string $ticket): ?array
+    {
+        if(!preg_match('/^[a-f0-9]{48}$/D',$ticket)||!$this->widgetEnabled('general')
+            ||!$this->ReadPropertyBoolean('WidgetAllowActions')||!$this->ReadPropertyBoolean('GeneralBrowserFullscreen')
+            ||!in_array($this->ReadPropertyString('GeneralBrowserMode'),['auto','local'],true))return null;
+        $lock='IAH.Widget.Registry.'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,1000))return null;
+        try{
+            $devices=$this->widgetRead('WidgetDevices');
+            foreach($devices as $key=>$device){
+                $row=$device['screenTicket']??null;
+                if(!is_array($row)||!hash_equals((string)($row['hash']??''),hash('sha256',$ticket)))continue;
+                unset($devices[$key]['screenTicket']);
+                $this->widgetWrite('WidgetDevices',$devices);
+                $target=$row['target'];$tile=$target==='tile';
+                $id=$this->ReadPropertyInteger($tile?'GeneralBrowserTileId':'GeneralBrowserWebId')
+                    ?: $this->ReadPropertyInteger($tile?'TileTestVisualizationId':'WfcId');
+                if(($row['until']??0)<time()||empty($device['approved'])||!in_array('general',$device['packages']??[],true)
+                    ||($device['skill']??'')!==trim($this->ReadPropertyString('WidgetSkillId'))
+                    ||($tile&&!$this->ReadPropertyBoolean('TileTestEnabled'))||$id!==$row['id']
+                    ||IAHWidgetBrowser::url($this->ReadPropertyString('GeneralBrowserBase'),$target,$id)===null)return null;
+                return ['target'=>$target,'id'=>$id];
+            }
+            return null;
+        }finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    protected function ProcessHookData(): void
+    {
+        header('Referrer-Policy: no-referrer');
+        header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: DENY');
+        $method=$_SERVER['REQUEST_METHOD']??'';
+        if($method==='GET'&&$this->widgetEnabled('general')&&$this->ReadPropertyBoolean('GeneralBrowserFullscreen')){
+            // This cacheable shell contains no URL, ticket, identity or live home data.
+            header('Content-Type: text/html; charset=utf-8');
+            header('Cache-Control: private, max-age=86400');
+            header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+            readfile(__DIR__.'/../resources/html/IAHVisu.html');
+            return;
+        }
+        header('Cache-Control: no-store');
+        header('Content-Type: application/json; charset=utf-8');
+        $data=$method==='POST'?$this->widgetRedeemScreen((string)file_get_contents('php://input',false,null,0,49)):null;
+        if($data===null){http_response_code(403);echo '{}';return;}
+        echo json_encode($data,JSON_THROW_ON_ERROR);
+    }
+
     private function widgetEnabled(string $kind): bool
     {
         return $this->ReadPropertyBoolean('WidgetEnabled')&&match($kind){
@@ -215,13 +275,16 @@ trait IAHWidgetTrait
             ['type'=>'Label','caption'=>'Lokale Visualisierung für WebFront und Kachelvisu'],
             ['type'=>'Select','name'=>'GeneralBrowserMode','caption'=>'Öffnungsmodus','options'=>[
                 ['caption'=>'Automatisch (lokal bevorzugen, sonst Alexa)','value'=>'auto'],
-                ['caption'=>'Lokaler Browser (manueller Wechsel zu Alexa)','value'=>'local'],
+                ['caption'=>'Lokaler Browser (kein automatischer Wechsel)','value'=>'local'],
                 ['caption'=>'Alexa Web API wie bisher','value'=>'alexa']]],
             ['type'=>'ValidationTextBox','name'=>'GeneralBrowserBase','caption'=>'Lokale Basisadresse mit http:// oder https:// und Port'],
             ['type'=>'Label','caption'=>'Nur private IPv4-Adresse, kein Pfad oder Passwort. Leer verwendet die bisherige Alexa-Ansicht.'],
             ['type'=>'NumberSpinner','name'=>'GeneralBrowserWebId','caption'=>'WebFront-ID (0 übernimmt WfcId)','minimum'=>0,'maximum'=>99999],
             ['type'=>'NumberSpinner','name'=>'GeneralBrowserTileId','caption'=>'Kachelvisu-ID (0 übernimmt TileTestVisualizationId)','minimum'=>0,'maximum'=>99999],
-            ['type'=>'CheckBox','name'=>'GeneralBrowserFullscreen','caption'=>'Vollbildtaste verwenden (vorher /user/IAHVisu.html installieren)'],
+            ['type'=>'CheckBox','name'=>'GeneralHideAlexa','caption'=>'„In Alexa öffnen“ ausblenden'],
+            ['type'=>'CheckBox','name'=>'GeneralFastStart','caption'=>'Schnellstart (Browserfreigabe je Echo 24 Stunden merken)'],
+            ['type'=>'CheckBox','name'=>'GeneralBrowserFullscreen','caption'=>'Vollbildtaste über lokalen WebHook verwenden'],
+            ['type'=>'Label','caption'=>'Für ausschließlich lokale Aufrufe „Lokaler Browser“ wählen. Automatisch wechselt bei Startfehlern weiterhin zu Alexa.'],
             ['type'=>'Label','caption'=>'Patami ab Build 8 erforderlich. Die Browserfreigabe bestätigt keinen Seitenaufbau.']
         ]];
         foreach(['blinds'=>'Jalousien','lights'=>'Licht'] as $kind=>$label) {
@@ -373,7 +436,7 @@ trait IAHWidgetTrait
             $label=trim($label);
             if($approved&&($label===''||strlen($label)>80))throw new RuntimeException('Bitte einen eindeutigen Gerätenamen eingeben.');
             $devices[$key]['approved']=$approved;
-            if(!$approved)unset($devices[$key]['localPending']);
+            if(!$approved)unset($devices[$key]['localPending'],$devices[$key]['screenTicket'],$devices[$key]['openUntil']);
             if($approved)$devices[$key]['label']=$label;
             $this->widgetWrite('WidgetDevices',$devices);
             $this->SetBuffer('WidgetForce','1');
@@ -642,7 +705,7 @@ trait IAHWidgetTrait
             $browserFeedback=$kind==='general'&&count($args)===4;
             if($browserFeedback){
                 $pending=$d['localPending']??[];
-                if(!$session||!in_array($args[2],['tile','webfront'],true)||!in_array($args[3],['allowed','blocked','failed','manual'],true)
+                if(!$session||($args[3]==='manual'&&$this->ReadPropertyBoolean('GeneralHideAlexa'))||!in_array($args[2],['tile','webfront'],true)||!in_array($args[3],['allowed','blocked','failed','manual'],true)
                     ||($pending['target']??null)!==$args[2]||($pending['until']??0)<time()
                     ||!is_string($e['token']??null)||($pending['token']??null)!==$e['token']
                     ||($args[3]==='failed'&&empty($pending['attempted']))||($pending['events']??0)>=12){
@@ -654,7 +717,7 @@ trait IAHWidgetTrait
             if($stopTap)$d['lastStopAction']=time();
             $recent[$rid]=time();$this->widgetWrite('WidgetRequests',array_slice($recent,-200,null,true));
             $d['lastAction']=time();$d['seen']=time();$devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
-            $this->SetBuffer('WidgetForce','1');$this->SetTimerInterval('WidgetRefresh',3*1000);
+            if($kind!=='general'){$this->SetBuffer('WidgetForce','1');$this->SetTimerInterval('WidgetRefresh',3*1000);}
             if($kind==='general'){
                 if(!$session||(!$browserFeedback&&count($args)!==3)||!in_array($args[2],['home','webfront','tile'],true)
                     ||($args[2]==='tile'&&!$this->ReadPropertyBoolean('TileTestEnabled'))){
@@ -667,20 +730,29 @@ trait IAHWidgetTrait
                     $tile=$target==='tile';
                     $viewId=$this->ReadPropertyInteger($tile?'GeneralBrowserTileId':'GeneralBrowserWebId')
                         ?: $this->ReadPropertyInteger($tile?'TileTestVisualizationId':'WfcId');
-                    $url=IAHWidgetBrowser::url($base,$target,$viewId,$this->ReadPropertyBoolean('GeneralBrowserFullscreen'));
+                    $url=IAHWidgetBrowser::url($base,$target,$viewId);
                     if($url===null){
                         $log('browser_config_invalid');
                     }elseif(!$browserFeedback){
                         $token='iah-local-'.bin2hex(random_bytes(16));
                         $d['localPending']=['target'=>$target,'token'=>$token,'until'=>time()+120];
-                        $d['browserStatus']='Prüfung läuft';
+                        unset($d['screenTicket']);
+                        $fast=$this->ReadPropertyBoolean('GeneralFastStart')&&($d['openUntil']??0)>time();
+                        $d['localPending']['attempted']=$fast;
+                        $fastUrl=$fast?$this->widgetLocalUrl($base,$url,$target,$viewId,$d):null;
+                        $d['browserStatus']=$fast?'Schnellstart':'Prüfung läuft';
                         $devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
-                        $log('browser_probe_'.$target);
-                        return $reply(IAHWidgetBrowser::launch($target,$token));
+                        $log(($fast?'browser_fast_':'browser_probe_').$target);
+                        return $reply(IAHWidgetBrowser::launch($target,$token,!$this->ReadPropertyBoolean('GeneralHideAlexa'),$fastUrl));
                     }else{
                         $state=$args[3];
                         $d['browserStatus']=match($state){'allowed'=>'erlaubt','blocked'=>'nicht verfügbar','failed'=>'Start fehlgeschlagen','manual'=>'Alexa gewählt'};
                         $d['localPending']['attempted']=$state==='allowed';
+                        unset($d['screenTicket']);
+                        if($state==='allowed'){
+                            $d['openUntil']=time()+86400;
+                            $url=$this->widgetLocalUrl($base,$url,$target,$viewId,$d);
+                        }else unset($d['openUntil']);
                         $devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
                         $log('browser_'.$state.'_'.$target);
                         if($state==='allowed')return $reply(IAHWidgetBrowser::execute($e['token'],$target,$url,'Falls der Browser nicht startet, hier erneut wählen.'));
@@ -688,7 +760,7 @@ trait IAHWidgetTrait
                             $state==='blocked'?'Browser auf diesem Gerät gesperrt.':'Browserstart fehlgeschlagen.'));
                     }
                 }
-                unset($d['localPending']);$devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
+                unset($d['localPending'],$d['screenTicket']);$devices[$key]=$d;$this->widgetWrite('WidgetDevices',$devices);
                 $log('general_open_'.$args[2]);
                 return $reply(['navigation'=>$args[2]]);
             }
