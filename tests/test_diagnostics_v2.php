@@ -51,7 +51,10 @@ $changed=IAHLightingCatalog::rows($catalog);
 ensure($changed[$a]['ids']['status']===12&&$changed[$a]['ids']['legacyStatus']===1&&$changed[$a]['ids']['command']===2,'feedback override does not change command');
 $dir=sys_get_temp_dir().'/iah-test-'.bin2hex(random_bytes(6));
 function IPS_InstanceExists(int $id):bool{return $id===29042;}
-function IPS_GetInstance(int $id):array{return ['ModuleInfo'=>['ModuleID'=>'mock-utils']];}
+function IPS_GetInstance(int $id):array{return $GLOBALS['healthMocks'][$id]??['ModuleInfo'=>['ModuleID'=>'mock-utils']];}
+function IPS_GetInstanceList():array{return array_keys($GLOBALS['healthMocks']??[]);}
+function IPS_GetProperty(int $id,string $key):mixed{return $key==='Poller'?5000:true;}
+function IPS_GetChildrenIDs(int $id):array{return $id===33?[11]:[];}
 function IPS_GetModule(string $id):array{return ['ModuleName'=>'Utils','LibraryID'=>'mock-library'];}
 function IPS_GetLibraryList():array{return ['mock-library'];}
 function IPS_GetLibrary(string $id):array{return ['Name'=>'Test library'];}
@@ -373,6 +376,23 @@ try {
     ensure(count($logs['messages'])===2&&count($logs['queueWarnings'])===2&&isset($logs['queueWarnings'][0]['origin']),'distinct queue times and origin');
     $origin=$logs['queueWarnings'][0]['origin'];
     ensure($origin['resolved']&&$origin['moduleName']==='Utils'&&$origin['libraryName']==='Test library','resolve module and library from metadata');
+    ensure(IAHHouseHealth::freshness(800,5000,1000)['state']==='stale','old cached Modbus reading');
+    ensure(IAHHouseHealth::freshness(999,0,1000)['state']==='not_polled','manual address');
+    ensure(IAHHouseHealth::classification(104,true)==='expected_off'&&IAHHouseHealth::classification(218,true)==='error','expected off never masks fault');
+    $overview=IAHHouseHealth::overview('<style>hidden</style><tr><td>Fehler</td><td>1</td></tr><span>Modul 123 fehlt</span><br>token=private');
+    ensure(in_array('Modul 123 fehlt',$overview,true)&&!str_contains(implode(' ',$overview),'private'),'integrity plain text details');
+    file_put_contents($dir.'/overlap/c.log',"29.12.2026 21:12:06 | 00000 | MESSAGE | DataServer | Registriere Funktion... Patami_IsErrorHandlerEnabled\n29.12.2026 21:12:24 | 29042 | WARNING | InstanceManager | 10000 Nachrichten in Warteschlange\n29.12.2026 21:12:25 | 16021 | ERROR | TimerPool | RefreshSelectedProgram1\nWarning: Request cannot be performed in the current operation state\n");
+    $events=IAHUnifiedHouseDiagnostics::systemWarnings($dir.'/overlap')['incidents'];
+    ensure($events[0]['registrationSecondsAgo']===18&&$events[0]['origin']['moduleName']==='Utils'&&$events[1]['stateRejected'],'registration correlation and multiline errors');
+    $healthMocks=[];
+    foreach([[31,'{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}',0,202],[32,'{A5F663AB-C400-4FE5-B207-4D67CC030564}',31,102],
+        [33,'{CB197E50-273D-4535-8C91-BB35273E3CA5}',32,102],[34,'{538F6461-5410-4F4C-91D3-B39122152D56}',0,104]] as [$instance,$guid,$parent,$status])
+        $healthMocks[$instance]=['InstanceStatus'=>$status,'ConnectionID'=>$parent,'ModuleInfo'=>['ModuleID'=>$guid,'ModuleName'=>'Mock']];
+    $scan=IAHHouseHealth::scan(['houseTransfer'=>'manual','legacyControllers'=>['items'=>[['instance'=>34,'matches'=>true,'enabled'=>false]]]],time()+300);
+    ensure($scan['counts']['expected_off']===1&&$scan['counts']['error']===1&&!$scan['unreadable'],'controller expected off, socket error');
+    ensure($scan['modbus'][32]['io']['id']===31&&$scan['modbus'][32]['connectionState']==='check_connection'
+        &&$scan['modbus'][32]['addresses'][33]['values'][11]['state']==='stale','route stale meters to exact socket');
+    unset($healthMocks);
     $detached=new class extends IPSHomeDiagnostics {
         public function ReadPropertyInteger(string $name):int{
             if($name==='Interval')throw new RuntimeException('InstanceInterface is not available');

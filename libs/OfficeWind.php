@@ -50,6 +50,23 @@ final class IAHOfficeWind
         return implode(', ',array_map(static fn($r)=>$labels[$r]??$r,$state['reason']??['Messung fehlt']));
     }
 
+    /** Preserve only an uninterrupted calm period with the exact same station samples. */
+    public static function resume(array $last,int $boot,string $config,array $wind,array $gust,int $now):array
+    {
+        $gap=$now-($last['at']??0);
+        if($boot<=0||($last['boot']??0)!==$boot||($last['config']??null)!==$config||$gap<0||$gap>25
+            ||($last['output']??'')!=='Vorschau'||($last['reason']??null)!==['calm_wait']
+            ||($last['since']??0)<=0||$last['since']>$last['at']||empty($last['alarm']))return [];
+        foreach(['wind'=>$wind,'gust'=>$gust] as $key=>$sample){
+            if(empty($sample['available'])||empty($last[$key]['available'])||empty($sample['updated'])
+                ||$sample['updated']>$last['at']||$now-$sample['updated']>min(180,$last['maxAge']??0)
+                ||$sample['updated']!==($last[$key]['updated']??null)
+                ||!is_numeric($sample['value']??null)||(float)$sample['value']!==(float)($last[$key]['value']??-1)
+                ||$sample['value']<0||$sample['value']>=($last[$key.'Max']??0))return [];
+        }
+        return $last;
+    }
+
     public static function evaluate(array $before,array $wind,array $gust,float $w,float $g,int $age,int $now):array
     {
         $reason=[];
