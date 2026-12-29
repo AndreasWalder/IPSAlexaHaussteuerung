@@ -87,6 +87,8 @@ SCRIPT
             if($operation!=='apply')return IAHLightingCatalog::json(['events'=>$events,'plan'=>$plan,'deviceActions'=>0]);
             if(!$this->ReadPropertyBoolean('Active')||count($plan)!==1||!empty($plan[0]['blockers'])||!isset($plan[0]['target'])
                 ||!isset($this->visualBindings()[$ref]))return 'Zuerst Einzelfreigabe, Schutz und Verknüpfungen prüfen.';
+            $binding=$this->visualBindings()[$ref];
+            if($binding['input']!==self::KINPUT||!IPS_LinkExists($binding['link'])||IPS_GetLink($binding['link'])['TargetID']!==$binding['control'])return 'Verknüpfung prüfen.';
             $bridge=(int)$this->ReadAttributeString('KitchenBridge');
             if(!$bridge||!IPS_ScriptExists($bridge)){
                 $bridge=IPS_CreateScript(0);

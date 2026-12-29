@@ -60,16 +60,16 @@ function IPS_SetVariableProfileValues(...$args){}
 function IPS_SetVariableProfileAssociation(...$args){}
 function IPS_GetKernelStartTime(){return $GLOBALS['boot'];}
 function IPS_GetInstanceListByModuleID($id){return $id===IAHJalousieCore::MODULE?[800]:($id===IAHHouseMode::MODULE?($GLOBALS['centralInstances']??[]):[]);}
-function IPS_ScriptExists($id){return in_array($id,[500,501,502,44513,53510,28628],true)||isset($GLOBALS["bridgeScripts"][$id]);}
+function IPS_ScriptExists($id){return in_array($id,[500,501,502,17062,49140,26758,44513,53510,28628],true)||isset($GLOBALS["bridgeScripts"][$id]);}
 function IPS_GetScriptContent($id){if(isset($GLOBALS['bridgeScripts'][$id]))return $GLOBALS['bridgeScripts'][$id];return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],502=>$GLOBALS['shade']};}
 function IPS_VariableExists($id){return array_key_exists($id,$GLOBALS['vals']);}
 function IPS_GetVariableList(){return array_keys($GLOBALS['vals']);}
-function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>match($id){101=>501,102=>502,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
+function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>match($id){101=>501,102=>502,46924,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
 function IPS_HasChanges($id){return false;}
 function IPS_GetParent($id){if(isset($GLOBALS['officeParents'][$id]))return $GLOBALS['officeParents'][$id];return $id<1000?$id+1000:0;}
 function IPS_InstanceExists($id){return $id>=1000;}
-function IPS_GetInstance($id){return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
-function IPS_GetConfiguration($id){if(isset($GLOBALS['officeGa'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['officeGa'][$id],'Address3'=>0,'Dimension'=>$id===15153?3:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
+function IPS_GetInstance($id){return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
+function IPS_GetConfiguration($id){if(isset($GLOBALS['kga'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['kga'][$id],'Address3'=>19,'Dimension'=>$id===25297?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if(isset($GLOBALS['officeGa'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['officeGa'][$id],'Address3'=>0,'Dimension'=>$id===15153?3:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
 function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
 function GetValue($id){return $GLOBALS['vals'][$id];}
 function IPS_GetObjectIDByIdent($ident,$id){return $id===900&&$ident==='Report'?910:false;}
@@ -187,11 +187,11 @@ runtimeCheck($module->props['ControlEnabled']&&$calls===$beforeCalls&&array_keys
 class TestOfficeTransfer extends IPSJalousieSteuerung
 {
     protected function officeHash(int $id):string{
-        return match($id){44513=>'71XnD3bNiNfO3g8jWmz/k+DM1v73SwimWlIdJqbbl34=',28628=>'RK6XEoIMkdWYCyw66lV+bX7rarRFGYDzT4EhlmyUn6k=',53510=>'SlfNxIqiztenrDJlBGE9kerpUCoXmQ8FC6Mg6IpsoaI='};
+        return match($id){17062=>'Ry8vKjcXgLcvJa5XtA1EWBpB6mZxSEH7Yc0k/KUYQnA=',49140=>'WDHxLHbIgIPePChC5oElR35Zyh8ZrMlSE6WCadWeKVE=',26758=>'p39Od/GuV7UIDnYH5CFKgiA73AV2569MaIm668+m9OM=',44513=>'71XnD3bNiNfO3g8jWmz/k+DM1v73SwimWlIdJqbbl34=',28628=>'RK6XEoIMkdWYCyw66lV+bX7rarRFGYDzT4EhlmyUn6k=',53510=>'SlfNxIqiztenrDJlBGE9kerpUCoXmQ8FC6Mg6IpsoaI='};
     }
 }
 function IPS_EventExists($id){return isset($GLOBALS['eventStates'][$id]);}
-function IPS_GetEvent($id){return ['EventType'=>0,'EventActive'=>$GLOBALS['eventStates'][$id],'TriggerVariableID'=>$id===21235?10698:35491];}
+function IPS_GetEvent($id){return ['EventType'=>0,'EventActive'=>$GLOBALS['eventStates'][$id],'TriggerVariableID'=>match($id){42536=>13326,50547=>28776,21235=>10698,default=>35491}];}
 function IPS_SetEventActive($id,$flag){$GLOBALS['eventStates'][$id]=$flag;}
 function IPS_CreateScript($type){return 9001;}
 function IPS_SetParent($id,$parent){$GLOBALS['officeParents'][$id]=$parent;}
@@ -261,6 +261,21 @@ runtimeCheck(IAHJalousieCore::slatPlan('2/5/19','2/7/19',[$src])['source']===601
 runtimeCheck(!IAHJalousieCore::slatPlan('2/5/19','2/7/19',[$src,$src])['source'],'ambiguous feedback');
 runtimeCheck(!IAHJalousieCore::slatPlan('2/5/19','2/7/20',[$src]),'different channel');
 runtimeCheck(!$test->KitchenInput(100)&&!$test->KitchenInput(999),'kitchen without takeover blocked');
+$catalog=str_replace(['buero','28160','38429'],['kueche','46924','19738'],$catalog);
+$kref=hash('sha256',json_encode(['kueche','domains','jalousie','fenster']));
+$kga=[48998=>4,22980=>5,57654=>7,25297=>2];
+$officeParents+=[46924=>20255,15343=>20255,19738=>48998,15201=>22980,14262=>57654,28776=>25297,42536=>49140,50547=>26758];
+$vals+=[46924=>100,15343=>false,19738=>100,15201=>100,14262=>45,28776=>false];
+$updated+=array_fill_keys(array_keys($vals),time());
+$eventStates=[42536=>true,50547=>false];$inputAction=17062;$linkTarget=46924;$prev=$calls;
+$test->props=array_replace($test->props,['OfficeOnly'=>false,'OfficeManualWidget'=>false,'OwnershipConfirmed'=>true,'ControlEnabled'=>true,
+'Mappings'=>json_encode([array_replace($one,['ref'=>$kref,'room'=>'kueche','legacyAction'=>46924,'positionSet'=>15201,'positionFeedback'=>19738,
+    'tiltSet'=>14262,'stop'=>28776,'catalogPosition'=>19738,'legacyRetired'=>true,'exterior'=>false,'safetyVerified'=>true])])]);
+$test->ReviewMappings();$test->Tick();
+$result=$test->KitchenTransfer('apply');
+runtimeCheck($inputAction===9001&&!$eventStates[42536]&&$calls===$prev,'kitchen transfer '.$result.' '.$test->KitchenTransfer('check'));
+$test->KitchenTransfer('restore');
+runtimeCheck($inputAction===17062&&$eventStates===[42536=>true,50547=>false]&&$linkTarget===46924&&$calls===$prev,'kitchen restore');
 $noticeSample=static function($t,$g,$last=[]){
     $w=['available'=>true,'value'=>0,'updated'=>$t];
     return IAHOfficeWind::notice($last,['at'=>$t,'wind'=>$w,'gust'=>['value'=>$g]+$w,'maxAge'=>180],20,25);
