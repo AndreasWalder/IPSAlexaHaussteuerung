@@ -233,10 +233,33 @@ final class IAHUnifiedHouseDiagnostics
         return ['baselineAt'=>$baseline?:null,'groups'=>array_values($rows),'note'=>'Zeilen aus begrenztem Logausschnitt; undatierte Meldungen nicht sicher neu, Dopplungen möglich.'];
     }
 
+    public static function blindInventory(array $snapshot,array $expected):?array
+    {
+        $r=$snapshot['report']??[];
+        if(($snapshot['state']??'')!=='current'||($r['houseTransfer']??'')!=='manual'||!$expected)return null;
+        foreach(['items','variables','counts','findings'] as $field)if(!is_array($r[$field]??null))return null;
+        $refs=array_column($r['items'],'ref');
+        if(count($refs)!==count($expected)||array_diff(array_keys($expected),$refs))return null;
+        foreach($r['items'] as $row){
+            if(($row['ids']['legacyAction']??null)!==($expected[$row['ref']]['legacyAction']??0))return null;
+        }
+        return array_intersect_key($r,array_flip(['items','variables','counts','findings','at','handoverAudit']))
+            +['mode'=>'passive','deviceActions'=>0,'source'=>'jalousieController'];
+    }
+
+    public static function queueWarning(string $line):?array
+    {
+        if(!preg_match('/(?:Instanz|Instance)\s*#\s*(\d+)\b/iu',$line,$id))return null;
+        if(!preg_match('/Warteschlange|MessageSink|message queue|verarbeitet ihre Nachrichten nicht/iu',$line))return null;
+        preg_match('/(\d+)\s+(?:Nachrichten|messages)/iu',$line,$count);
+        preg_match('/\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}/',$line,$at);
+        return ['instance'=>(int)$id[1],'loggedAt'=>$at[0]??null,'queuedAtWarning'=>isset($count[1])?(int)$count[1]:null];
+    }
+
     public static function systemWarnings(string $dir): array
     {
         $files=array_merge(glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.log')?:[],glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*.txt')?:[]);
-        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];$alexaRender=[];
+        usort($files,static fn($a,$b)=>(int)@filemtime($b)<=>(int)@filemtime($a));$result=[];$alexaRender=[];$queues=[];
         foreach(array_reverse(array_slice($files,0,3)) as $path){
             if(!is_file($path)||!is_readable($path))continue;
             $h=@fopen($path,'rb');if(!$h)continue;
@@ -245,6 +268,10 @@ final class IAHUnifiedHouseDiagnostics
                 if(fseek($h,$offset)!==0)continue;
                 if($offset)fgets($h);
                 while(($line=fgets($h))!==false){
+                    if(($queue=self::queueWarning($line))!==null){
+                        $queues[]=$queue;
+                        if(count($queues)>50)array_shift($queues);
+                    }
                     // Retain a separate bounded render trace even when other warnings fill the list.
                     // Only known diagnostics (not arbitrary request or renderer output).
                     if(preg_match('/\\b(?:Render\\.error |HueDim\\.(?:ready|error) |ROUTE_ALL\\[[a-f0-9]+\\] (?:unknown route:|external\\.error)|ExternalHTML\\.(?:prepare|directive|probeDispatchError) )/i',$line))
@@ -254,6 +281,6 @@ final class IAHUnifiedHouseDiagnostics
                 }
             }finally{fclose($h);}
         }
-        return ['state'=>$files?'bounded_local_log':'not_available','messages'=>$result,'alexaRenderMessages'=>array_values(array_unique($alexaRender)),'note'=>'Bis zu 100 relevante lokale Warnungen und separat bis zu 50 Alexa-Renderzeilen, zuletzt gelesene Dateien; keine vollständige Meldungshistorie.'];
+        return ['queueWarnings'=>$queues,'queueSource'=>'Protokollmeldungen, kein Live-Warteschlangenstand','state'=>$files?'bounded_local_log':'not_available','messages'=>$result,'alexaRenderMessages'=>array_values(array_unique($alexaRender)),'note'=>'Bis zu 100 relevante lokale Warnungen und separat bis zu 50 Alexa-Renderzeilen, zuletzt gelesene Dateien; keine vollständige Meldungshistorie.'];
     }
 }
