@@ -71,6 +71,9 @@ $renderSummary=static function (string $source): Closure {
     $applyApl=(require __DIR__.'/../IPSAlexaHaussteuerung/resources/helpers/CoreHelpers.php')['applyApl'];
     $baseUrl='https://example.org';
     $token='test';
+    // The installed action provides these variables to the summary closure.
+    $S=$V=$ROOMS=$CFG=[];
+    $ACTIONS_ENABLED=false;
     eval($source);
     return $kiAlexaKeepOpen;
 };

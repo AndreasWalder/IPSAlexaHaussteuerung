@@ -38,4 +38,26 @@ try {
     ensure(str_contains(implode("\n",$logs['messages']),'Fatal error: Allowed memory size exhausted'),'latest fatal error retained despite old warnings');
     ensure(str_contains(implode("\n",$logs['messages']),'TimerPool | Adaptive Heizungsanalyse'),'timer context retained');
 } finally {unlink($dir.'/older.log');unlink($dir.'/latest.log');rmdir($dir);}
+$dir=sys_get_temp_dir().DIRECTORY_SEPARATOR.'iah-cases-'.bin2hex(random_bytes(6));
+mkdir($dir);
+try{
+    $now=time();
+    $when=static fn(int $ago)=>date('d.m.Y H:i:s',$now-$ago);
+    file_put_contents($dir.'/events.log',$when(120)." | 00041 | WARNING | ScriptEngine | Frühere Warnung\n".
+        $when(15)." | 00042 | ERROR | TimerPool | WidgetRefresh\nWarning: action0 in C:\\Symcon\\scripts\\42.ips.php\nStack trace:\n#0 Modul\nAuthorization: Bearer invisible\n".
+        $when(8)." | 00042 | MESSAGE | TimerPool | harmless\n");
+    $cases=IAHUnifiedHouseDiagnostics::classify(IAHUnifiedHouseDiagnostics::systemWarnings($dir),['lib'=>['firstObservedAt'=>$now-60]],$now-30,$now,'lib');
+    $last=$cases['incidents'][1];
+    ensure($last['id']===42&&$last['scriptId']===42&&str_contains($last['message'],'#0 Modul')&&!str_contains($last['message'],'harmless'),'full stack with ID and event boundaries');
+    ensure(!str_contains(json_encode($cases),'invisible'),'redact continuation');
+    ensure($cases['timeline']['sinceHouseBuildIncidentIndexes']===[1]&&$cases['incidents'][0]['period']==='earlier'&&$last['period']==='since_export','separate historical incidents and update window');
+}finally{unlink($dir.'/events.log');rmdir($dir);}
+$lamp=['items'=>[['ref'=>'light','title'=>'Hobbyraum Tür Deckenlicht','kind'=>'light']],
+    'findings'=>[['kind'=>'review','code'=>'knx_emulated_status','refs'=>['light'],'id'=>31,'ga'=>['1/1/7']]],
+    'discovery'=>['ets'=>['names'=>['1/1/7'=>'Keller Hobbyraum Tür Deckenlicht schalten','1/4/7'=>'Keller Hobbyraum Tür Deckenlicht Status']],
+        'candidates'=>[['module'=>'KNX DPT 1','ga'=>['1/4/7'],'unmappedVariables'=>[['id'=>32]]]]]];
+$review=IAHUnifiedHouseDiagnostics::lightReview($lamp);
+ensure($review['checked']===1&&$review['items'][0]['state']==='check_feedback'&&$review['items'][0]['knx'][0]['sources'][0]['variable']===32,'separate KNX feedback candidate');
+$lamp['discovery']['candidates'][0]['module']='KNX DPT 2';
+ensure(IAHUnifiedHouseDiagnostics::lightReview($lamp)['items'][0]['state']==='check_dpt','DPT 2 is not a switch confirmation');
 echo "Unified diagnostic snapshot, review history, DPT conflict and redaction tests passed.\n";
