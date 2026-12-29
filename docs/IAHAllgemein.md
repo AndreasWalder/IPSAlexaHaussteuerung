@@ -18,4 +18,15 @@ Unter Alexa Widgets → Allgemein → Lokale Visualisierung die interne Basisadr
 - Lokaler Browser zeigt bei Ablehnung eine Meldung und ermöglicht den manuellen Wechsel. Eine leere Basisadresse oder ungültige Zuordnung verwendet die bisherige Ansicht.
 - Alexa Web API behält den bisherigen Aufruf bei. Hausvisu bleibt unverändert.
 - Pro Echo steht das letzte Ergebnis in der Geräteliste. „erlaubt“ ist keine Bestätigung, dass der Browser die Website laden konnte. Bei leerer Seite zur APL-Ansicht zurückkehren und „In Alexa öffnen“ wählen. Nach 120 Sekunden erneut vom Widget starten.
-- Optional integrations/alexa-widgets/IAHVisu.html nach C:\ProgramData\Symcon\webfront\user\ kopieren. Erst wenn /user/IAHVisu.html#tile/12345 mit der eigenen ID erreichbar ist, die Vollbildtaste aktivieren. Vollbild erfordert einen Tipp und Browserunterstützung. Bei blockierter Einbettung „Direkt öffnen“ wählen. Kein erzwungener Dauerbetrieb. Im lokalen Browser gilt die normale Symcon-Anmeldung.
+
+## Schnellstart und Vollbild ab Build 77
+
+Einmal in der Instanz übernehmen. Patami Build 8 und das Widget bleiben unverändert. „In Alexa öffnen“ ist standardmäßig ausgeblendet. Für rein lokale Aufrufe „Lokaler Browser“ auswählen. Automatisch behält den Rückfall auf die Alexa-Ansicht bei gemeldeten Fehlern.
+
+Beim ersten Aufruf prüft das Modul die Browserfreigabe. Danach kann das Echo 24 Stunden lang per OpenURL direkt beim Anzeigen des APL-Dokuments starten. Die APL-Umgebung wird weiterhin lokal geprüft. Eine erneute Freigabeprüfung in Symcon findet bei jedem Start statt. browser_fast_webfront und browser_fast_tile markieren den Schnellstart. Bei Startfehler oder Sperre wird die gespeicherte Freigabe verworfen.
+
+Die Vollbildtaste nutzt jetzt /hook/iah-visu-<Instanz-ID>. Die Seite kommt aus dem Modul. Keine Datei unter /user/ erforderlich. Der Browser darf die statische Oberfläche einen Tag zwischenspeichern. Ein einmaliges Ticket im URL-Fragment ist 60 Sekunden gültig. Nur das Ziel und die ID werden per POST zurückgegeben. Das Ticket ersetzt weder eine Visualisierungsanmeldung noch den Schutz eigener /user/-Inhalte. Nur im vertrauenswürdigen Netz betreiben, möglichst HTTPS verwenden. Die Taste fordert Vollbild per Berührung an. Falls die eingebettete Ansicht leer bleibt, „Direkt öffnen“ wählen. Silk kann Vollbild ablehnen oder beenden.
+
+### Eigene Seiten und Bilder
+
+„Lokale Inhalte“ prüft bei Bedarf über /user/iah-visu-check.txt die normale Browseranmeldung auf derselben Adresse und demselben Port. Das Modul legt die harmlose Textdatei beim Übernehmen im Symcon-Ordner user an. Nach erfolgreicher Prüfung öffnet die Vollbildseite die gewählte Startansicht erneut. Silk kann den Dialog in einem eingebetteten Fenster unterdrücken. Dann die Prüfdatei direkt in Silk über HTTPS öffnen und im selben Browser das Widget erneut starten. Die Meldung IAH-USER-OK bestätigt den Ordnerzugriff, nicht die Erreichbarkeit jedes Bildes. Gleiche Adresse, gleiches Protokoll und gleicher Port sind wichtig. Keine Kennwörter über HTTP eingeben. Bei anderen Hosts, Ports oder abweichenden Berechtigungen ist eine gesonderte Prüfung erforderlich.
