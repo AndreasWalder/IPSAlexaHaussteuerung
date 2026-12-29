@@ -61,7 +61,7 @@ function IPS_SetVariableProfileAssociation(...$args){}
 function IPS_GetKernelStartTime(){return $GLOBALS['boot'];}
 function IPS_GetInstanceListByModuleID($id){return $id===IAHJalousieCore::MODULE?[800]:($id===IAHHouseMode::MODULE?($GLOBALS['centralInstances']??[]):[]);}
 function IPS_ScriptExists($id){return in_array($id,[500,501,502,17062,49140,26758,44513,53510,28628],true)||isset($GLOBALS["bridgeScripts"][$id]);}
-function IPS_GetScriptContent($id){if(isset($GLOBALS['bridgeScripts'][$id]))return $GLOBALS['bridgeScripts'][$id];return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],502=>$GLOBALS['shade']};}
+function IPS_GetScriptContent($id){if(isset($GLOBALS['bridgeScripts'][$id]))return $GLOBALS['bridgeScripts'][$id];return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],17062=>'<?php $Position_lesen=19738; $Position_schreiben=15201; $SchrittStop=28776; $Lamelle_schreiben=14262;',502=>$GLOBALS['shade']};}
 function IPS_VariableExists($id){return array_key_exists($id,$GLOBALS['vals']);}
 function IPS_GetVariableList(){return array_keys($GLOBALS['vals']);}
 function IPS_GetVariable($id){return ['VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>match($id){101=>501,102=>502,46924,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
