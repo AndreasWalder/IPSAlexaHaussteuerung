@@ -71,6 +71,11 @@ final class IAHBlindPreparation
     public static function inspect(array $m):array
     {
         $notes=[];
+        if(IAHJalousieCore::officeChannel($m,[IAHJalousieRuntime::class,'metadata'])){
+            $notes[]='ETS Büro: Stop 1.001, Kanal A, Objekt 25';
+            $window=24*1000+765;
+            if((IAHJalousieRuntime::metadata($window)['parent']??0)===57*1000+542)$notes[]='Fensterkontakt #'.$window.' (Polarität offen)';
+        }
         $script=(int)($m['legacyScript']??0);
         if($script&&IPS_ScriptExists($script)){
             $notes[]='Alt-Skript #'.$script;

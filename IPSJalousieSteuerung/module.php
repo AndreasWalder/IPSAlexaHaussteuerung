@@ -15,7 +15,7 @@ class IPSJalousieSteuerung extends IPSModule
     public function Create()
     {
         parent::Create();
-        foreach(['Active','ControlEnabled','OwnershipConfirmed','SolarAnalysis'] as $name)$this->RegisterPropertyBoolean($name,false);
+        foreach(['OfficeOnly','Active','ControlEnabled','OwnershipConfirmed','SolarAnalysis'] as $name)$this->RegisterPropertyBoolean($name,false);
         foreach(['CatalogScriptID'=>0,'LegacyShadeVariableID'=>0,'DayStatusID'=>0,'NightStatusID'=>0,'WindID'=>0,'GustID'=>0,'SolarID'=>0,'SunAzimuthID'=>0,'SunElevationID'=>0,'Interval'=>10,'WeatherAge'=>180,'SolarAge'=>600,'TravelTimeout'=>90] as $name=>$value)$this->RegisterPropertyInteger($name,$value);
         foreach(['WindMax'=>0.0,'GustMax'=>0.0,'SolarOn'=>0.0,'SolarOff'=>0.0,'TemperatureOn'=>23.0,'SunAngle'=>70.0,'MinElevation'=>5.0] as $name=>$value)$this->RegisterPropertyFloat($name,$value);
         $this->RegisterPropertyString('Mappings','[]');
@@ -195,7 +195,7 @@ class IPSJalousieSteuerung extends IPSModule
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             $c=$this->migrationContext();if(!hash_equals($c['token'],$token))throw new RuntimeException('Vorschau veraltet. Formular neu laden.');
-            if(!$c['plan']['changes'])return 'Keine geschlossenen Zuordnungstausche verfügbar.';
+            if(!$c['plan']['changes'])return 'Keine vollständigen Zuordnungen verfügbar.';
             $edit=$c['edit'];$prod=$c['prod'];$old=(string)IPS_GetScriptContent($edit);
             if(hash('sha256',$old)!==$c['editHash']||hash('sha256',(string)IPS_GetScriptContent($prod))!==$c['prodHash'])throw new RuntimeException('Katalog seit Vorschau geändert.');
             $next=IAHJalousieMigration::apply($c['draft'],$c['plan']['changes']);
@@ -258,6 +258,7 @@ class IPSJalousieSteuerung extends IPSModule
     {
         $metadata=[IAHJalousieRuntime::class,'metadata'];$ref=$m['ref'];
         $issues=IAHJalousieCore::mappingIssues($m,$metadata);
+        if($this->ReadPropertyBoolean('OfficeOnly')&&!IAHJalousieCore::officeChannel($m,$metadata))$issues[]='office_test_only';
         if(isset($live[$ref])){
             $current=array_replace($m,array_intersect_key($live[$ref],array_flip(['catalogPosition','catalogTilt','catalogStatus'])));
             if(IAHJalousieCore::channelAudit($current,$metadata)['state']==='channel_mismatch')$issues[]='catalog_channel_mismatch';
@@ -421,6 +422,19 @@ class IPSJalousieSteuerung extends IPSModule
                 $ref=$m['ref'];$issues=$this->blockers($m,$live,$duplicates,$approved,$c,false);
                 foreach($report['items'] as &$item)if($item['ref']===$ref){
                     $item['activationBlockers']=$issues;
+                    if(($m['room']??'')==='buero'){
+                        $item['officeTest']=['channelMatched'=>IAHJalousieCore::officeChannel($m,$meta),
+                            'officeOnly'=>$this->ReadPropertyBoolean('OfficeOnly'),'ready'=>!$issues&&$this->ReadPropertyBoolean('OfficeOnly'),
+                            'doorPolicy'=>$m['doorPolicy']??'unknown','lockPolicy'=>$m['lockPolicy']??'unknown',
+                            'ownership'=>$c['ownership'],'control'=>$c['control'],'safetyVerified'=>!empty($m['safetyVerified']),
+                            'weather'=>[]];
+                        foreach(['window'=>[24*1000+765,57*1000+542],'lockCommand'=>[52*1000+839,15*1000+153]] as $key=>[$candidate,$parent]){
+                            if(($meta($candidate)['parent']??0)===$parent)
+                                $item['officeTest'][$key]=['id'=>$candidate,'state'=>$read($candidate),'verified'=>false];
+                        }
+                        foreach(['wind','gust'] as $name)$item['officeTest']['weather'][$name]=[
+                            'id'=>$c[$name.'Id'],'max'=>$c[$name.'Max'],'state'=>$read($c[$name.'Id'])];
+                    }
                     $item['solarProposal']=IAHJalousieCore::solar($m,$c,$read,time());
                     $item['imported']=isset($rows[$ref]);
                 }
@@ -482,6 +496,7 @@ class IPSJalousieSteuerung extends IPSModule
                 [['type'=>'CheckBox','name'=>'SolarAnalysis','caption'=>'Solarvorschläge analysieren (keine automatische Fahrt)']])],
             ['type'=>'List','name'=>'Mappings','caption'=>'Jalousien und Zuordnungen','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$cols,'values'=>$rows],
             ['type'=>'ExpansionPanel','caption'=>'Aktive manuelle Steuerung – erst nach Übergabe','items'=>[
+                ['type'=>'CheckBox','name'=>'OfficeOnly','caption'=>'Test auf Büro beschränken (alle anderen Kanäle sperren, Schutzprüfungen bleiben aktiv)'],
                 ['type'=>'CheckBox','name'=>'OwnershipConfirmed','caption'=>'Alte Skripte und überlappende Symcon-Automatik bewusst abgelöst; KNX-Sicherheit bleibt aktiv'],
                 ['type'=>'CheckBox','name'=>'ControlEnabled','caption'=>'Manuelle Steuerung freigeben'],
                 ['type'=>'NumberSpinner','name'=>'TravelTimeout','caption'=>'Rückmelde-Wartezeit (Sekunden)','minimum'=>15,'maximum'=>300]]],
@@ -505,7 +520,7 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'Button','caption'=>'Gespeicherte geprüfte Zuordnungen bestätigen','onClick'=>'echo IJS_ReviewMappings($id);'],
             ['type'=>'Label','caption'=>'KNX-Kanalabgleich (EDIT): '.($migration['error']??(count($migration['changes']??[]).' eindeutige Tauschvorschläge; physische Zuordnung vorher bestätigen.'))],
             ['type'=>'List','caption'=>'Zuordnungsvorschläge – Position / Lamelle / Status','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>$mcols,'values'=>$migrationRows],
-            ['type'=>'Button','caption'=>'Geprüfte geschlossene Tausche gemeinsam nach EDIT übernehmen','enabled'=>!empty($migration['changes'])&&!$this->ReadPropertyBoolean('ControlEnabled'),'onClick'=>'echo IJS_ApplyCatalogMigration($id, '.var_export($migration['token']??'',true).');'],
+            ['type'=>'Button','caption'=>'Geprüfte Kanalzuordnungen gemeinsam nach EDIT übernehmen','enabled'=>!empty($migration['changes'])&&!$this->ReadPropertyBoolean('ControlEnabled'),'onClick'=>'echo IJS_ApplyCatalogMigration($id, '.var_export($migration['token']??'',true).');'],
             ['type'=>'Button','caption'=>'Letzte Mappingsicherung wiederherstellen (Steuerung deaktivieren)','onClick'=>'echo IJS_RestoreLastMappingBackup($id);'],
             ['type'=>'Button','caption'=>'Analyse aktualisieren','onClick'=>'IJS_Tick($id); echo "Aktualisiert. Formular erneut laden.";'],
             ['type'=>'Button','caption'=>'Vorschau Ganzes Haus – Beschatten','onClick'=>'echo IJS_PlanScene($id, "ALL", "shade");'],

@@ -153,4 +153,25 @@ $rows[0]['temperature']=28944;
 check($plan['added']===1&&$plan['rows']===$rows,'only fill unreviewed valid room without changing protections');
 $again=IAHBlindPreparation::plan(['WindID'=>17],$rows,$live,$probe,$inspect);
 check(!$again['changes']&&!$again['added'],'preserve overrides and repeated preparation');
+$office=['room'=>'buero','legacyAction'=>28160,'positionFeedback'=>38429,'positionSet'=>21163,'stop'=>10698];
+$hardware=[];
+foreach([[38429,27789,'2/4/0'],[21163,35707,'2/5/0'],[10698,14588,'2/2/0']] as [$id,$parent,$ga])
+    $hardware[$id]=['parent'=>$parent,'ga'=>$ga,'type'=>$id===10698?0:1,'module'=>$id===10698?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5,'dimension'=>1,'action'=>$parent,'receive'=>true,'write'=>true];
+$probe=static function(int $id)use(&$hardware):array{return $hardware[$id]??[];};
+check(!in_array('stop_unverified',IAHJalousieCore::mappingIssues($office,$probe),true),'ETS dedicated stop');
+$hardware[10698]['ga']='2/2/1';
+check(in_array('stop_unverified',IAHJalousieCore::mappingIssues($office,$probe),true),'no generic switch stop');
+$garden=[];$draft=[];
+foreach([13=>[45231,16],14=>[51640,15],15=>[35759,18],16=>[58722,14]] as $n=>[$action,$old]){
+    $hardware[$n]=['ga'=>'2/5/'.$n];$hardware[100+$n]=['ga'=>'2/4/'.$n];
+    $garden['g'.$n]=['title'=>'West','room'=>'wintergarten','path'=>[$n],'legacyAction'=>$action,'positionSet'=>$n,'positionFeedback'=>100+$n,
+        'catalogPosition'=>200+$old,'catalogTilt'=>300+$old,'catalogStatus'=>400+$old];
+    $draft[$n]['ai']['variables']=['position'=>200+$old,'tilt'=>300+$old,'status'=>400+$old];
+    foreach($draft[$n]['ai']['variables'] as $id)$hardware[$id]=['parent'=>$old,'addresses'=>["2/1/$old","2/2/$old","2/5/$old","2/7/$old"]];
+}
+foreach([41121,24280,37722] as $id)$hardware[$id]=['parent'=>56330,'addresses'=>['2/1/13','2/2/13','2/5/13','2/7/13']];
+$change=IAHJalousieMigration::preview($draft,$garden,$probe)['changes'];
+check(count($change)===4&&$change['g13']['new']['position']===41121,'complete garden replacement');
+unset($hardware[37722]);
+check(!IAHJalousieMigration::preview($draft,$garden,$probe)['changes'],'missing garden status blocks replacement');
 echo "Jalousiesteuerung: $count Prüfungen erfolgreich.\n";
