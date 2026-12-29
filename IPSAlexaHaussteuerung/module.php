@@ -2166,6 +2166,18 @@ PHP;
             }
         }
 
+        // A fixed, harmless resource in the protected root lets Silk perform
+        // its own HTTP authentication. Never store or relay any credentials.
+        $marker = IPS_GetKernelDir() . 'user' . DIRECTORY_SEPARATOR . 'iah-visu-check.txt';
+        if (!file_exists($marker) && is_dir(dirname($marker))) {
+            $handle = @fopen($marker, 'xb');
+            if ($handle !== false) {
+                fwrite($handle, 'IAH-USER-OK');
+                fclose($handle);
+            } else {
+                IPS_LogMessage('Alexa', 'ExternalHTML.setup user_marker_unavailable');
+            }
+        }
         $dir = IPS_GetKernelDir() . 'user' . DIRECTORY_SEPARATOR . 'icons';
         if (is_dir($dir) || @mkdir($dir, 0755, true)) {
             // Two locally hosted HTML files. Do not overwrite arbitrary

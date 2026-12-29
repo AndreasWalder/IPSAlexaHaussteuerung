@@ -14,7 +14,7 @@ a{background:#254569}span{padding:0 10px}nav.min>*:not(#toggle){display:none}
 @media(max-width:600px){nav{font-size:14px;max-width:95vw;flex-wrap:wrap}span{font-size:13px}}
 </style>
 <iframe title="Symcon" id="view"></iframe>
-<nav id="bar"><span id="label">Ungültiges Ziel</span><button hidden id="full">Vollbild</button><a hidden id="direct">Direkt öffnen</a><button id="toggle" aria-label="Leiste umschalten">−</button></nav>
+<nav id="bar"><span id="label">Ungültiges Ziel</span><button hidden id="full">Vollbild</button><a hidden id="direct">Direkt öffnen</a><button hidden id="login">Lokale Inhalte</button><button id="toggle" aria-label="Leiste umschalten">−</button></nav>
 <script>
 'use strict';
 const byId=id=>document.getElementById(id);
@@ -38,6 +38,28 @@ async function start(){
  byId('view').src=path;
  byId('label').textContent=tile?'Kachelvisu':'WebFront';
  byId('direct').href=path;byId('direct').hidden=false;
+ const login=byId('login');
+ login.hidden=false;
+ login.onclick=()=>{
+  if(location.protocol!=='https:'&&!window.confirm('HTTP ist unverschlüsselt. Keine Zugangsdaten über HTTP eingeben. Nur vorhandene Anmeldung prüfen?'))return;
+  const probe=document.createElement('iframe');
+  probe.style.cssText='width:1px;height:1px;visibility:hidden';
+  probe.title='Geschützte Inhalte prüfen';
+  login.disabled=true;
+  const done=ok=>{
+   clearTimeout(timeout);probe.remove();login.disabled=false;
+   byId('label').textContent=ok?'Zugriff bestätigt':'Zugriff fehlt – /user/ prüfen';
+   if(ok)byId('view').src=path;
+  };
+  const timeout=setTimeout(()=>done(false),60000);
+  probe.onload=()=>{
+   let ok=false;
+   try{ok=probe.contentDocument.body.textContent.trim()==='IAH-USER-OK'}catch(e){}
+   done(ok);
+  };
+  probe.src='/user/iah-visu-check.txt?check='+Date.now();
+  document.body.appendChild(probe);
+ };
  const root=document.documentElement;
  const enter=root.requestFullscreen||root.webkitRequestFullscreen;
  const leave=document.exitFullscreen||document.webkitExitFullscreen;

@@ -117,18 +117,19 @@ $registrationEnd = strpos($module, "\n    }\n\n    /**", $registrationStart);
 hd($setupStart !== false && $registrationStart !== false && $registrationEnd !== false,
     'Actual module WebHook registration found');
 $registration = substr($module, $registrationStart, $registrationEnd - $registrationStart);
-$runRegistration = static function (array $hooks, array $live) use ($registration): array {
+$runRegistration = function (array $hooks, array $live) use ($registration): array {
     $control = 1;
     $icons = 38595;
     $receiver = 21437;
     $tileCredential = 43370;
     $musicArtwork = 43371;
-    $GLOBALS['htmlHookLiveObjects'] = array_merge([$icons, $receiver, $tileCredential, $musicArtwork], $live);
+    $GLOBALS['htmlHookLiveObjects'] = array_merge([$icons, $receiver, $tileCredential, $musicArtwork, $this->InstanceID], $live);
     $GLOBALS['htmlHookWrite'] = null;
     $GLOBALS['htmlHookApplyCount'] = 0;
     eval($registration);
     return [$hooks, $GLOBALS['htmlHookApplyCount']];
 };
+$runRegistration = $runRegistration->bindTo((object)['InstanceID'=>45678]);
 $broken = [
     ['Hook'=>'/hook/iah-alexa-icons', 'TargetID'=>18471],
     ['Hook'=>'/hook/iah-alexa-shell', 'TargetID'=>18471],
@@ -136,6 +137,7 @@ $broken = [
     ['Hook'=>'/hook/iah-alexa-tile-credential', 'TargetID'=>43370],
     ['Hook'=>'/hook/icons', 'TargetID'=>18471],
     ['Hook'=>'/hook/iah-hausmusik-art.jpg', 'TargetID'=>43371],
+    ['Hook'=>'/hook/iah-visu-45678', 'TargetID'=>45678],
 ];
 [$fixed, $applied] = $runRegistration($broken, []);
 $targets = array_column($fixed, 'TargetID', 'Hook');
@@ -147,8 +149,8 @@ hd($again === $fixed && $applied === 0, 'Repeated module apply does not duplicat
 [$foreign, $applied] = $runRegistration($broken, [18471]);
 hd($foreign === $broken && $applied === 0, 'Existing targets owned by another handler are preserved');
 [$new, $applied] = $runRegistration([], []);
-hd(count($new) === 5 && $applied === 1 && array_column($new,'TargetID','Hook')['/hook/iah-hausmusik-art.jpg'] === 43371,
-    'Fresh setup registers all five dedicated hooks including Hausmusik artwork');
+hd(count($new) === 6 && array_column($new,'TargetID','Hook')['/hook/iah-visu-45678'] === 45678 && $applied === 1 && array_column($new,'TargetID','Hook')['/hook/iah-hausmusik-art.jpg'] === 43371,
+    'Fresh setup registers all six dedicated hooks including Hausmusik artwork');
 $invalid = $fixed;
 $invalid[2]['TargetID'] = 0;
 $invalid[3]['TargetID'] = 12345;
