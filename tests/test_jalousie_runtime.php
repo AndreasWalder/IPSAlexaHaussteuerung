@@ -148,5 +148,9 @@ $module->RequestAction('SceneEG',6);$module->Dispatch();
 runtimeCheck(end($calls)===[201,20],'vent sends only position');
 $module->RequestAction('SceneEG',4);$module->Dispatch();
 runtimeCheck(end($calls)===[202,true],'stop replaces pending travel with verified stop telegram');
+$beforeCalls=$calls;
+runtimeCheck(str_contains($module->OfficeWidgetTest(false),'Büro beschränken'),'office preview requires restricted scope');
+$module->props['OfficeOnly']=true;
+runtimeCheck(str_contains($module->OfficeWidgetTest(false),'nicht eindeutig')&&$calls===$beforeCalls,'unrelated channel cannot qualify');
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
 
