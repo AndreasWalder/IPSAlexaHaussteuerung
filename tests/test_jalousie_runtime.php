@@ -256,7 +256,15 @@ $winterMeta=static fn($id)=>match($id){
 runtimeCheck(!IAHJalousieCore::channelAudit($winter,$winterMeta)['stop']['reasons'],'confirmed winter stop');
 $winter['tiltSet']=0;
 runtimeCheck(!empty(IAHJalousieCore::channelAudit($winter,$winterMeta)['stop']['reasons']),'reject other DPT8 channels');
-$src=['id'=>601,'ga'=>'2/7/119'];
+foreach([5,6,7,8,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26] as $channel){
+    $ga='2/4/'.($channel+27);
+    $bind=IAHJalousieCore::slatPlan("2/5/$channel","2/7/$channel",[['id'=>601,'ga'=>$ga]]);
+    runtimeCheck($bind['plannedFeedback']===$ga&&$bind['source']===601,'MDT feedback '.$ga);
+}
+foreach([0,1,2,3,4,18] as $channel)runtimeCheck(!IAHJalousieCore::slatPlan("2/5/$channel","2/7/$channel",[]),'exclude roller or group');
+foreach(['2/7/119','2/4/45','2/7/19'] as $bad)runtimeCheck(!IAHJalousieCore::slatPlan('2/5/19','2/7/19',[['id'=>602,'ga'=>$bad]])['source'],'ignore unrelated address');
+$src=['id'=>601,'ga'=>'2/4/46'];
+runtimeCheck(!IAHJalousieCore::slatPlan('2/5/19','2/7/19',[$src+['eligible'=>false]])['source'],'ignore invalid instance');
 runtimeCheck(IAHJalousieCore::slatPlan('2/5/19','2/7/19',[$src])['source']===601,'separate feedback');
 runtimeCheck(!IAHJalousieCore::slatPlan('2/5/19','2/7/19',[$src,$src])['source'],'ambiguous feedback');
 runtimeCheck(!IAHJalousieCore::slatPlan('2/5/19','2/7/20',[$src]),'different channel');

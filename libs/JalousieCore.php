@@ -232,16 +232,16 @@ final class IAHJalousieCore
 
     public static function slatPlan(string $command,string $tilt,array $sources):array
     {
-        // MDT channels in current ETS export. A dedicated return GA is reserved by convention only.
+        // MDT individual feedback 2/4/32..53. Group 45 and rollers are excluded.
         $map=[5=>[11,236],6=>[11,33],7=>[11,149],8=>[11,178],9=>[11,207],10=>[11,91],11=>[11,62],12=>[12,149],
             13=>[8,62],14=>[8,91],15=>[8,120],16=>[8,149],17=>[8,178],19=>[19,33],20=>[19,62],21=>[19,91],
             22=>[19,120],23=>[19,149],24=>[19,178],25=>[8,207],26=>[8,236]];
         $n=(int)substr($command,4);
         if(!isset($map[$n])||$command!=="2/5/$n"||$tilt!=="2/7/$n")return [];
-        [$device,$object]=$map[$n];$ga='2/7/'.(100+$n);
+        [$device,$object]=$map[$n];$ga='2/4/'.(27+$n);
         $matches=array_values(array_filter($sources,static fn($s)=>$s['ga']===$ga));
         return ['actor'=>'1.1.'.$device,'object'=>$object,'command'=>$tilt,'plannedFeedback'=>$ga,
-            'source'=>count($matches)===1?$matches[0]['id']:0,'matches'=>count($matches)];
+            'source'=>count($matches)===1&&($matches[0]['eligible']??true)?$matches[0]['id']:0,'matches'=>count($matches)];
     }
 
     private static function stopType(array $m,array $stop,callable $meta):bool
@@ -321,6 +321,7 @@ final class IAHJalousieCore
             if($pos!==null&&$other!==null&&abs($pos-$other)>2)$issues[]='position_value_mismatch';
             if($pos===null)$issues[]='position_unknown';
             if(!empty($ids['tiltSet'])&&empty($ids['tiltFeedback']))$issues[]='tilt_feedback_missing';
+            elseif(!empty($ids['tiltFeedback'])&&self::percent($states['tiltFeedback']['value']??null)===null)$issues[]='tilt_feedback_pending';
             foreach(array_unique($issues) as $code)$findings[]=['kind'=>'review','code'=>'jalousie_'.$code,'ref'=>$ref,'room'=>$room,'title'=>$title,
                 'id'=>$ids['positionFeedback']??$ids['legacyAction']??0,'note'=>self::issueLabel($code)];
             $items[]=['ref'=>$ref,'room'=>$room,'roomLabel'=>$m['roomLabel']??$room,'floor'=>$m['floor']??'','title'=>$title,'ids'=>$ids,'states'=>$states,
@@ -345,6 +346,7 @@ final class IAHJalousieCore
             'catalog_position_reference_differs'=>'RoomsCatalog nutzt eine andere Positionsvariable als das alte Aktionsskript.',
             'position_value_mismatch'=>'Gespeicherte Positionswerte weichen ab. Keine automatische Invertierung.',
             'position_unknown'=>'Keine verfügbare Positionsrückmeldung.',
+            'tilt_feedback_pending'=>'Lamellenquelle vorhanden, noch kein gültiger Prozentwert.',
             'tilt_feedback_missing'=>'Keine separate Lamellenrückmeldung; Sollwert ist kein bestätigter Istwert.',
             'catalog_mapping_changed'=>'RoomsCatalog-Zuordnung geändert oder entfernt.',
             'shared_actuator_binding'=>'Aktorkanal oder Gruppenadresse mehrfach gebunden; keine Gruppenfahrt freigeben.',
