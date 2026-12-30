@@ -333,6 +333,23 @@ final class IAHUnifiedHouseDiagnostics
         return $log;
     }
 
+    /** Preserve every incident, adding migration context only for exact retired instances. */
+    public static function blindCleanupContext(array $log,array $controller):array
+    {
+        $ids=($controller['cleanup']['state']??'')==='done'?($controller['cleanup']['removedControllerIds']??[]):[];
+        $matches=0;
+        foreach($log['incidents']??[] as $i=>$event){
+            $id=(int)($event['id']??0);$message=(string)($event['message']??'');
+            if(in_array($id,$ids,true)&&($event['source']??'')==='Blind Controller'
+                &&str_contains($message,'Objekt #'.$id.' existiert nicht')&&str_contains($message,'BlindController')){
+                $log['incidents'][$i]['migrationContext']='Callback eines entfernten Altcontrollers; erneute Meldungen weiterhin prüfen.';
+                ++$matches;
+            }
+        }
+        $log['blindCleanupCallbacks']=$matches;
+        return $log;
+    }
+
     /** Compare actual ETS names and unused Symcon objects without guessing an address offset. */
     public static function lightReview(array $report):array
     {

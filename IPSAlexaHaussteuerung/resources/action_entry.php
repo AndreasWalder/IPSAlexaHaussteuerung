@@ -3533,6 +3533,41 @@ function Execute($request = null)
                     $iahVoiceDeviceId,$iahVoiceSpoken,(int)($S['ROOMS_CATALOG']??0));
             } catch (Throwable $ignored) {}
         }
+        // IAH_CENTRAL_BLIND_VOICE_BEGIN
+        // Explicit blind speech is resolved by the same controller as the widget.
+        // Never translate a free-text request to a raw KNX or legacy script ID.
+        if (!$iahPendingHouseLocation && !$iahVoiceIsAplEvent && empty($APL['args'])
+            && !$IS_LAUNCH && !$IS_BACK && !$wantsExit && $iahVoiceSpoken !== ''
+            && (strcasecmp((string)$intentName,'GetHaus')===0 || $iahDedicatedSearchIntent)
+            && preg_match('/\b(?:jalousien?|jalousien?szenen?|raffstores?|rollladen|rolladen|rollläden|rolläden|rollos?|lamellen?|beschattung|szenen?|aktiviere|starte)\b/ui',$iahVoiceSpoken)) {
+            $iahBlindResponse=null;$iahBlindControllers=[];
+            try {
+                if (function_exists('IJS_VoiceCommand') && function_exists('IPS_GetInstanceListByModuleID')) {
+                    $iahBlindControllers=IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}');
+                    $iahBlindControllers=array_values(array_filter($iahBlindControllers,static fn($id)=>IPS_GetProperty($id,'Active')===true));
+                    if(count($iahBlindControllers)===1) {
+                        $iahBlindResponse=json_decode(IJS_VoiceCommand((int)$iahBlindControllers[0],(int)($S['ROOMS_CATALOG']??0),
+                            $iahVoiceSpoken,(bool)($ACTIONS_ENABLED['jalousie']['steuern']??false),$iahQuestionPrefix!==''),true);
+                    }
+                }
+            } catch(Throwable $e) { $log('warn','JalousieVoice.unavailable',['type'=>get_class($e)]); }
+            // Do not fall back to older write rules for an explicit blind command when
+            // the central instance is present but cannot validate the request.
+            if (!$iahBlindResponse && $iahBlindControllers
+                && preg_match('/\b(?:jalousien?|jalousien?szenen?|raffstores?|rollladen|rolladen|rollläden|rolläden|rollos?|lamellen?|beschattung)\b/ui',$iahVoiceSpoken)
+                && preg_match('/\b(?:öffne|öffnen|schließe|schließen|fahre|fahren|stelle|stell|setze|stoppe|stopp|aktiviere|starte|auf|zu|prozent)\b/ui',$iahVoiceSpoken)
+                && !preg_match('/^(?:öffne|zeige|zeig) (?:die )?(?:kachel|ansicht|menü)\b/ui',$iahVoiceSpoken)) {
+                $iahBlindResponse=['handled'=>true,'status'=>'Fehler','answer'=>'Zentrale Jalousiesteuerung nicht verfügbar. Kein Auftrag ausgeführt.','title'=>'Jalousien','rows'=>[]];
+            }
+            if(is_array($iahBlindResponse)&&!empty($iahBlindResponse['handled'])) {
+                $iahLastOutcome('Jalousie', (string)$iahBlindResponse['answer'],(string)$iahBlindResponse['status']);
+                $log('info','JalousieVoice.result',['status'=>$iahBlindResponse['status'],'rows'=>count($iahBlindResponse['rows']??[])]);
+                return $kiAlexaKeepOpen((string)$iahBlindResponse['answer'],(string)$iahBlindResponse['status'],
+                    $iahVoiceSpoken,$iahVoiceHasScreen,'house_status',(array)($iahBlindResponse['rows']??[]),
+                    (string)($iahBlindResponse['title']??'Jalousien'),'blind');
+            }
+        }
+        // IAH_CENTRAL_BLIND_VOICE_END
         // Build safe, exact-match candidates from the spoken transcript
         // and Alexa GetHaus slots. The previous bridge only checked a single
         // reconstructed string; e.g. Action=öffnen Device=Jalousien was

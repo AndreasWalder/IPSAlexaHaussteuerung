@@ -411,10 +411,23 @@ final class IAHJalousieCore
         };
     }
 
+    public static function customScene(string $scene):bool
+    {
+        return preg_match('/^(?:position:(?:0|[1-9][0-9]?|100)(?::(?:0|[1-9][0-9]?|100))?|tilt:(?:0|[1-9][0-9]?|100):(?:0|[1-9][0-9]?|100))$/D',$scene)===1;
+    }
+
     /** Returns target only; cannot issue anything. Legacy subset is never widened. */
     public static function target(array $m,string $group,string $scene): ?array
     {
-        if(!isset(self::SCENES[$scene])||!self::selected($m,$group))return null;
+        if(!self::selected($m,$group))return null;
+        if(self::customScene($scene)&&$group!=='LEGACY_SHADE'){
+            if(str_starts_with($scene,'tilt:')&&!str_starts_with($group,'DEVICE:'))return null;
+            $parts=explode(':',$scene);$position=(int)$parts[1];$tilt=isset($parts[2])?(int)$parts[2]:null;
+            $lo=self::percent($m['openPosition']??null);$hi=self::percent($m['closedPosition']??null);
+            if($lo===null||$hi===null||$lo===$hi||$position<min($lo,$hi)||$position>max($lo,$hi)||($tilt!==null&&!self::id($m['tiltSet']??0)))return null;
+            return ['position'=>$position,'tilt'=>$tilt];
+        }
+        if(!isset(self::SCENES[$scene]))return null;
         if($group==='LEGACY_SHADE'&&!in_array($scene,['shade','close','stop'],true))return null;
         if($scene==='stop')return ['stop'=>true];
         if(in_array($scene,['middle','vent'],true)){

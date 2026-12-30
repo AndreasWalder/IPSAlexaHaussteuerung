@@ -16,10 +16,12 @@ require_once __DIR__.'/../libs/BlindCleanup.php';
 
 require_once __DIR__.'/../libs/BlindViews.php';
 require_once __DIR__.'/../libs/BlindScenes.php';
+require_once __DIR__.'/../libs/BlindVoice.php';
+require_once __DIR__.'/../libs/BlindFinalCatalog.php';
 
 class IPSJalousieSteuerung extends IPSModule
 {
-    use IJSBlindCleanup, IAHOfficeTransfer, IAHBlindViews, IAHKitchenTransfer, IAHHouseTransfer;
+    use IJSBlindVoice, IJSBlindFinalCatalog, IJSBlindCleanup, IAHOfficeTransfer, IAHBlindViews, IAHKitchenTransfer, IAHHouseTransfer;
     private const VIEW_PARENTS=['EG'=>59*1000+828,'OG'=>54*1000+819];
     private const VIEW_COMMANDS=[0=>'open',100=>'close',50=>'middle',70=>'vent',888=>'shade',999=>'stop'];
 
@@ -669,6 +671,10 @@ class IPSJalousieSteuerung extends IPSModule
             if($target===null){$skip=$scene==='shade'&&($group==='LEGACY_SHADE'?($m['legacyShadePolicy']??'none'):($m['shadePolicy']??'none'))==='none';$plan[]=['ref'=>$ref,'title'=>$m['title']??$ref,'target'=>null,'blockers'=>[$skip?'shade_not_applicable':'scene_not_configured']];continue;}
             $issues=$this->blockers($m,$live,$duplicates,$approved,$c,$scene==='stop');
             if(isset($target['tilt'])&&!$m['tiltSet'])$issues[]='tilt_command_missing';
+            if(str_starts_with($scene,'tilt:')){
+                $existing=json_decode($this->GetBuffer('Queue'),true)?:[];
+                if(isset($existing[$ref])||!$this->currentTarget(IAHJalousieRuntime::read($m['positionFeedback']),$m['positionSet'],$target['position'],time()))$issues[]='position_not_confirmed';
+            }
             $plan[]=['ref'=>$ref,'title'=>$m['title']??$ref,'target'=>$target,'blockers'=>$issues,'seal'=>$approved[$ref]??''];
         }
         return $plan;
@@ -705,7 +711,7 @@ class IPSJalousieSteuerung extends IPSModule
     /** Explicit manual action only. All configured targets must pass preflight; no automatic sun movement. */
     public function ExecuteScene(string $group,string $scene): string
     {
-        if(!isset(IAHJalousieCore::SCENES[$scene])&&!($scene==='run'&&str_starts_with($group,'NAMED:')))return 'Unbekannter Auftrag.';
+        if(!isset(IAHJalousieCore::SCENES[$scene])&&!IAHJalousieCore::customScene($scene)&&!($scene==='run'&&str_starts_with($group,'NAMED:')))return 'Unbekannter Auftrag.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             $plan=$this->plan($group,$scene);$ready=[];$blocked=[];
@@ -1035,7 +1041,9 @@ class IPSJalousieSteuerung extends IPSModule
                             $movement=IAHJalousieRuntime::read(self::UP_CHANNELS[$channel][1]);
                             if(($movement['updated']??0)>($initial['updated']??0))$canReuse=false;
                         }
-                        if($canReuse&&(!$fullUp||$from===0)&&(!$fullDown||$from===100)&&$this->currentTarget($initial,$m['positionSet'],$target['position'],$now)){
+                        $tiltOnly=str_starts_with($mode,'tilt:');
+                        if($tiltOnly&&(!$canReuse||!$this->currentTarget($initial,$m['positionSet'],$target['position'],$now)))$reason='position_not_confirmed';
+                        elseif($canReuse&&(!$fullUp||$from===0)&&(!$fullDown||$from===100)&&$this->currentTarget($initial,$m['positionSet'],$target['position'],$now)){
                             $p['positionOK']=true;
                             $p['positionReused']=true;
                             $p['positionConfirmedAt']=$initial['updated'];
@@ -1071,6 +1079,10 @@ class IPSJalousieSteuerung extends IPSModule
                         $valid=!empty($p['positionReused'])
                             ?$this->currentTarget($state,$m['positionSet'],$target['position'],$now)
                             :($position!==null&&abs($position-$target['position'])<=2&&($state['updated']??0)>$p['sentAt']);
+                        if(str_starts_with($p['scene'],'tilt:')){
+                            $channel=self::HOUSE_CHANNELS[$m['legacyAction']??0][0]??null;
+                            if(isset(self::UP_CHANNELS[$channel])&&(IAHJalousieRuntime::read(self::UP_CHANNELS[$channel][1])['updated']??0)>($state['updated']??0))$valid=false;
+                        }
                         if(!$valid){$p['positionOK']=false;$reason='position_not_confirmed';}
                         else{
                             $angle=[];
@@ -1173,7 +1185,10 @@ class IPSJalousieSteuerung extends IPSModule
             }
             unset($row);
             $report=IAHJalousieCore::report($analysis,$meta,$read);
-            $report['cleanup']=['state'=>$this->ReadAttributeString('CleanupState'),'archive'=>$this->ReadAttributeString('CleanupArchive')];
+            $this->syncFinalTilt($analysis);
+            $report['finalCatalog']=$this->finalCatalogReport();
+            $report['cleanup']=['state'=>$this->ReadAttributeString('CleanupState'),'archive'=>$this->ReadAttributeString('CleanupArchive'),
+                'removedControllerIds'=>$this->cleanupDone()?array_values(array_map(static fn($spec)=>$spec[1],self::HOUSE_CHANNELS)):[]];
             $report['houseTransfer']=$this->houseModeState()?:'legacy';
             $audit=$this->auditHandover();
             $report['handoverAudit']=$audit;
@@ -1521,6 +1536,7 @@ class IPSJalousieSteuerung extends IPSModule
             $actions=array_values(array_filter($actions,static fn($a)=>!preg_match('/^(Hausübernahme|Küche Fenster – Altaktion|Einzelübernahme|Büro –|Büro-Widget|Nur Büro|Vorhandene Jalousien|Gespeicherte geprüfte|Letzte Mappingsicherung|Geprüfte Kanalzuordnungen|KNX-Kanalabgleich|Zuordnungsvorschläge)/u',$a['caption']??'')));
         }
         if($this->houseModeState()==='manual')array_unshift($actions,$this->cleanupForm());
+        if($this->cleanupDone())array_unshift($actions,$this->finalCatalogForm());
         return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>$actions]);
     }
 }

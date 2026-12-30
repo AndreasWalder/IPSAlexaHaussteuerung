@@ -71,3 +71,11 @@ ensure($review['checked']===1&&$review['items'][0]['state']==='check_feedback'&&
 $lamp['discovery']['candidates'][0]['module']='KNX DPT 2';
 ensure(IAHUnifiedHouseDiagnostics::lightReview($lamp)['items'][0]['state']==='check_dpt','DPT 2 is not a switch confirmation');
 echo "Unified diagnostic snapshot, review history, DPT conflict and redaction tests passed.\n";
+
+$cleanupFixture=['incidents'=>[
+    ['id'=>17521,'source'=>'Blind Controller','message'=>'Objekt #17521 existiert nicht in BlindController'],
+    ['id'=>17522,'source'=>'Blind Controller','message'=>'Objekt #17522 existiert nicht in BlindController'],
+    ['id'=>17521,'source'=>'TimerPool','message'=>'Objekt #17521 existiert nicht in BlindController']
+]];
+$cleanupResult=IAHUnifiedHouseDiagnostics::blindCleanupContext($cleanupFixture,['cleanup'=>['state'=>'done','removedControllerIds'=>[17521]]]);
+if($cleanupResult['blindCleanupCallbacks']!==1||count($cleanupResult['incidents'])!==3||!isset($cleanupResult['incidents'][0]['migrationContext']))throw new RuntimeException('Cleanup callbacks classification');

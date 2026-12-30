@@ -444,6 +444,7 @@ class IPSHomeDiagnostics extends IPSModule
             $lib=json_decode((string)file_get_contents(__DIR__.'/../library.json'),true);
             $warnings=IAHUnifiedHouseDiagnostics::classify(IAHUnifiedHouseDiagnostics::systemWarnings(IPS_GetLogDir()),
                 $builds,(int)($state['baselineAt']??0),time(),$lib['id']);
+            $warnings=IAHUnifiedHouseDiagnostics::blindCleanupContext($warnings,$report['jalousieController']??[]);
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
             $houseMode=IAHHouseMode::current();
             $report['houseMode']=$houseMode;

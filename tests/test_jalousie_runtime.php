@@ -492,6 +492,15 @@ runtimeCheck(str_contains($module->HouseTransfer('retireOld'),'26/26')&&count(js
 $module->HouseTransfer('restoreOld');
 runtimeCheck($beforeOld===$cfgs,'standalone restore');
 $module->HouseTransfer('retireOld');
+$voiceCalls=$calls;$voiceQueue=$module->GetBuffer('Queue');
+$voice=json_decode($module->VoiceCommand(500,'Jalousien schließen',false,false),true);
+runtimeCheck(!empty($voice['handled'])&&str_contains($voice['answer'],'nicht freigegeben')&&$voiceCalls===$calls&&$voiceQueue===$module->GetBuffer('Queue'),'voice permission enforced');
+$voice=json_decode($module->VoiceCommand(500,'Welche Jalousien sind geschlossen',true,true),true);
+runtimeCheck(!empty($voice['handled'])&&$voice['status']==='Rückmeldung'&&count($voice['rows'])===26&&$voiceCalls===$calls&&$voiceQueue===$module->GetBuffer('Queue'),'voice status read only including door');
+$voiceModule=clone $module;
+$voice=json_decode($voiceModule->VoiceCommand(500,'Jalousien auf 30 Prozent',true,false),true);
+$voicePending=json_decode($voiceModule->GetBuffer('Queue'),true)?:[];
+runtimeCheck(!empty($voice['handled'])&&count($voicePending)===25&&$voiceCalls===$calls,'voice central percent queue, direct-only door excluded '.json_encode($voice));
 $groupPlan=json_decode($module->PlanScene('ALL','open'),true)['plan'];
 $savedBus=[$officeParents,$types,$vals,$updated,$cfgs];
 foreach($constants['UP_CHANNELS'] as $n=>[$instance,$var]){
@@ -757,3 +766,5 @@ $progress=IJSBlindProgress::summary([$late],[],['x'=>'a']);
 runtimeCheck($progress['scenes']['NAMED:one']['members']['x']['tiltOK']&&str_contains($progress['scenes']['NAMED:one']['label'],'1/1'),'scene status in report');
 echo "Jalousiesteuerung Runtime-Mock: $count Prüfungen erfolgreich.\n";
 
+
+require __DIR__.'/test_blind_voice.php';
