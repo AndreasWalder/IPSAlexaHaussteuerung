@@ -417,3 +417,15 @@ try {
     }
 }
 echo "Build 17 saved room export and scoped supplemental KNX evidence passed.\n";
+
+require_once __DIR__.'/../libs/BlindTelegramWindow.php';
+$rows=[];
+foreach([[90,'2/1/16'],[99,'2/1/16'],[104,'2/4/16'],[105,'2/4/43'],[107,'2/7/16'],[110,'2/1/17'],[111,'1/1/3'],[135,'2/5/16']] as [$at,$ga])
+    $rows[]=['ga'=>$ga,'time'=>$at,'pa'=>'1.1.8','payload'=>'80'];
+$cache=IJSBlindTelegramWindow::collect([],$rows,150,false);
+$commands=[['channel'=>16,'title'=>'Test','at'=>100,'result'=>'command_sent','batch'=>'x','drive'=>'knx_up'],
+    ['batch'=>'x','title'=>'Test','at'=>105,'positionSent'=>100,'result'=>'feedback_target_observed']];
+$evidence=IJSBlindTelegramWindow::evidence($cache,$commands,150);
+ensure(array_column($evidence['events'],'time')===[99,104,105,107],'capture up, position, tilt feedback and follow-up only on matching channel and window');
+ensure(IJSBlindTelegramWindow::collect($cache,[],4000,true)['rows']===[],'expire old bus evidence');
+echo "Build 95 blind telegram windows passed.\n";
