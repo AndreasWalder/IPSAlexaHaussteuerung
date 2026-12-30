@@ -84,10 +84,38 @@ final class IAHWidgetManager
     }
 
     /** Use the new controller's KNX position feedback, never its position command or old catalog reference. */
+    private static function closeLabel(array $item,int $position,int $now):string
+    {
+        if(!is_int($item['closedPosition']??null)||abs($position-$item['closedPosition'])>2)return '';
+        $age=$now-($item['states']['positionFeedback']['updated']??0);
+        $tiltAge=$now-($item['states']['tiltFeedback']['updated']??0);
+        $angle=IAHJalousieCore::percent($item['tilt']??null);
+        $hasSlats=!empty($item['ids']['tiltSet']);
+        if($age<0||$age>300)return 'Stand alt · '.$position.' %'.($hasSlats&&$angle!==null?' / '.$angle.' %':'');
+        if(!$hasSlats)return 'Position erreicht';
+        if(!is_int($item['closedTilt']??null)||$angle===null||$tiltAge<0||$tiltAge>300)return 'Position erreicht · Lamellen prüfen';
+        return abs($angle-$item['closedTilt'])>2?'Lamellen offen · '.$angle.' %':'Vollständig geschlossen';
+    }
+
+    private static function closeSummary(array $labels):string
+    {
+        if(!$labels)return '';
+        $open=$full=$old=0;
+        foreach($labels as $label){
+            if(str_starts_with($label,'Lamellen offen'))++$open;
+            if(str_starts_with($label,'Stand alt'))++$old;
+            if(in_array($label,['Vollständig geschlossen','Position erreicht'],true))++$full;
+        }
+        if($open)return 'Lamellen offen · '.$open.($old?' · '.$old.' alt':'');
+        if($old)return 'Stand alt · '.$old;
+        if(in_array('',$labels,true))return '';
+        return $full===count($labels)?'Vollständig geschlossen':'Position erreicht · Lamellen prüfen';
+    }
+
     public static function controllerSummary(array $report,string $floor): string
     {
         if(!$report)return 'Status nicht aktuell';
-        $values=[];$unknown=0;$candidate=false;
+        $values=[];$unknown=0;$candidate=false;$labels=[];
         foreach($report['items'] as $item){
             if(!is_array($item)||($floor!=='ALL'&&self::floor((string)($item['floor']??''))!==$floor))continue;
             if(IAHJalousieCore::directOnly($item))continue;
@@ -97,9 +125,11 @@ final class IAHWidgetManager
                 ||in_array('feedback_command_same',$item['issues']??[],true)){++$unknown;continue;}
             if(isset($values[$id]))continue;
             $values[$id]=$value;
+            $labels[]=self::closeLabel($item,(int)round($value),time());
             if(empty($item['reviewed'])||in_array('mapping_not_confirmed_or_changed',$item['activationBlockers']??[],true))$candidate=true;
         }
         if(!$values)return $unknown?'Status unbekannt':'Keine Rückmeldung';
+        if(!$unknown&&!$candidate&&($summary=self::closeSummary($labels))!=='')return $summary;
         return round(array_sum($values)/count($values)).' % Ø Position'.($candidate?' (ungeprüft)':'').($unknown?' · '.$unknown.' unbekannt':'');
     }
 
@@ -224,7 +254,7 @@ final class IAHWidgetManager
             foreach($rooms as $room=>$entries){
                 $room=(string)$room;$title=(string)reset($entries)['roomLabel'];$page='R'.hash('sha256',$floor.'|'.$room);
                 uasort($entries,static fn($a,$b)=>strnatcasecmp($a['title'],$b['title']));
-                $devices=[];$positions=[];$groupRefs=[];
+                $devices=[];$positions=[];$groupRefs=[];$roomLabels=[];
                 foreach($entries as $ref=>$entry){
                     $item=$items[$ref]??[];$value=null;$status='Keine Rückmeldung';
                     if($controllerSelected){
@@ -250,19 +280,12 @@ final class IAHWidgetManager
                     if($controllerSelected&&$progress&&($progress['at']??0)>=($report['at']??time())-15*60){
                         $status=$progress['label'].($value!==null?' · '.$value.' %':'');
                     }
-                    if($controllerSelected&&$value!==null&&is_int($item['closedPosition']??null)&&abs($value-$item['closedPosition'])<=2){
-                        $now=time();
-                        $age=$now-($item['states']['positionFeedback']['updated']??0);
-                        $tiltAge=$now-($item['states']['tiltFeedback']['updated']??0);
-                        $angle=IAHJalousieCore::percent($item['tilt']??null);
+                    $now=time();
+                    $closed=$controllerSelected&&$value!==null?self::closeLabel($item,$value,$now):'';
+                    if(!$single)$roomLabels[]=$closed;
+                    if($closed!==''){
+                        $status=$closed;
                         $moving=($progress['state']??'')==='pending';
-                        $atTarget=!empty($item['ids']['tiltSet'])&&is_int($item['closedTilt']??null);
-                        $open=$atTarget&&$angle!==null&&abs($angle-$item['closedTilt'])>2;
-                        if($age<0||$age>300)$status='Stand alt · '.$value.' %'.($atTarget&&$angle!==null?' / '.$angle.' %':'');
-                        elseif(!$atTarget)$status='Position erreicht';
-                        elseif($angle===null||$tiltAge<0||$tiltAge>300)$status='Position erreicht · Lamellen prüfen';
-                        elseif($open)$status='Lamellen offen · '.$angle.' %';
-                        else $status='Vollständig geschlossen';
                         if($moving)$status=$progress['label'].' · '.$status;
                         elseif(($progress['state']??'')==='feedback_timeout'&&($progress['at']??0)>=$now-900)$status.=' · Timeout';
                     }
@@ -272,6 +295,7 @@ final class IAHWidgetManager
                 }
                 $summary=count($groupRefs).(count($groupRefs)<count($devices)?' in Gruppe':' Jalousien').($positions?' · '.round(array_sum($positions)/count($positions)).' % Ø':'');
                 if(count($positions)<count($groupRefs))$summary.=' · '.(count($groupRefs)-count($positions)).' ohne Status';
+                if(count($positions)===count($groupRefs)&&($closed=self::closeSummary($roomLabels))!=='')$summary=$closed;
                 if(count($groupRefs)<count($devices))$summary.=' · Tür separat';
                 $floorRows[]=['title'=>$title,'status'=>$summary,'next'=>$page,'floor'=>$floor]
                     +$actions($floor,'ROOM:'.$room,$groupRefs);

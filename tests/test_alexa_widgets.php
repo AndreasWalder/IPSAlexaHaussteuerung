@@ -166,8 +166,14 @@ foreach([[0,'Lamellen offen'],[100,'Vollständig geschlossen'],[null,'Position e
     }
     unset($item);
     $view=IAHWidgetManager::blindDetails($detailsCatalog,$closed,true,$detailRead,800,json_encode($detailCfg),'catalog',true);
+    widgetCheck(str_contains(IAHWidgetManager::controllerSummary($closed,'ALL'),$expected),'house status distinguishes height and tilt '.$expected);
     widgetCheck(str_contains($view['pages'][$roomPage]['rows'][0]['status'],$expected),'differentiate height and tilt '.$expected);
 }
+foreach($closed['items'] as &$item){
+    $item['tilt']=100;$item['states']['positionFeedback']['updated']=time()-3600;
+}
+unset($item);
+widgetCheck(str_starts_with(IAHWidgetManager::controllerSummary($closed,'ALL'),'Stand alt'),'stale height is not fully closed');
 $blocked=$detailReport;$blocked['items'][0]['activationBlockers']=['door_open_or_unknown'];
 $blockedTree=IAHWidgetManager::blindDetails($detailsCatalog,$blocked,true,$detailRead,800,json_encode($detailCfg),'catalog');
 widgetCheck(!$blockedTree['pages']['EG']['rows'][0]['action1']&&!$blockedTree['pages'][$roomPage]['rows'][0]['action1']&&$blockedTree['pages'][$roomPage]['rows'][1]['action1'],'block room and unsafe individual but not other confirmed individual');

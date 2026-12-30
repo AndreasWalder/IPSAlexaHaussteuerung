@@ -19,4 +19,4 @@ Wiederholte gleiche Fahrziele für Haus, Etage, Raum und Einzelgerät teilen den
 
 ## Nachvollziehen
 
-In „Widget-Diagnose“ und im gemeinsamen Export unter `alexaHaussteuerung[].widgetDiagnostics.events` stehen Taste, Ausführungsweg, Ziel und Befehl. Ein angenommener Auftrag bestätigt den Eingang. Die Rückmeldungen stehen unter `houseDiagnostics.jalousieController`. Die Gerätekachel unterscheidet erreichte Höhe, offene Lamellen, vollständigen Schluss und veraltete Werte.
+In „Widget-Diagnose“ und im gemeinsamen Export unter `alexaHaussteuerung[].widgetDiagnostics.events` stehen Taste, Ausführungsweg, Ziel und Befehl. Ein angenommener Auftrag bestätigt den Eingang. Die Rückmeldungen stehen unter `houseDiagnostics.jalousieController`. Die Anzeige für Gerät, Raum und Gruppe unterscheidet erreichte Höhe, offene Lamellen, vollständigen Schluss und veraltete Werte.
