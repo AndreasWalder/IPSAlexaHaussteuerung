@@ -420,7 +420,7 @@ foreach($constants['HOUSE_CHANNELS'] as $input=>[$n,$parent,$auto,$action,$diges
     $cat[$room]=['floor'=>$floor,'domains'=>['jalousie'=>['single'=>['title'=>$room,'wert'=>$input,'lesen'=>$feedback]]]];
     $ref=hash('sha256',json_encode([$room,'domains','jalousie','single']));
     $all[]=array_replace($one,['ref'=>$ref,'room'=>$room,'title'=>$room,'floor'=>$floor,'legacyAction'=>$input,'legacyScript'=>$action,
-        'positionFeedback'=>$feedback,'catalogPosition'=>$feedback,'positionSet'=>$set,'tiltSet'=>$tilt,'stop'=>$stop,
+        'closedTilt'=>$tilt?100:-1,'positionFeedback'=>$feedback,'catalogPosition'=>$feedback,'positionSet'=>$set,'tiltSet'=>$tilt,'stop'=>$stop,
         'doorPolicy'=>'unknown','lockPolicy'=>'unknown','reviewed'=>false,'safetyVerified'=>false]);
     $actions[$input]=$action;$digests[$action]=$digest;$vals[$input]=100;$vals[$auto]=false;
     $officeParents[$input]=$officeParents[$auto]=$parent;$officeParents[$link]=$folder;$children[$folder][]=$link;$targets[$link]=$input;
@@ -532,6 +532,52 @@ $singleUp->Dispatch();
 $obs=json_decode($singleUp->GetBuffer('EndHistory'),true);
 runtimeCheck(array_column($obs,'delay')===[5,15]&&array_column($obs,'status')===['deviation','deviation']&&$beforeObserve===$calls,'drift recorded without correction');
 [$vals[42100],$updated[42100]]=$oldPos;$calls=$beforeUp;
+$downCheck=clone $module;
+foreach($all as $row)$vals[$row['positionFeedback']]=0;
+$downCheck->ExecuteScene('ALL','close');
+for($i=0;$i<25;$i++)$downCheck->Dispatch();
+$sentDown=array_slice($calls,count($beforeUp));
+$expectedDown=array_map(static fn($v)=>[$v[0],true],$expectedUp);
+sort($sentDown);sort($expectedDown);
+runtimeCheck($sentDown===$expectedDown,'25 verified down writes, door and group excluded');
+$downCalls=$calls;
+$moving=json_decode($downCheck->GetBuffer('Queue'),true);
+$angles=0;
+foreach($moving as &$move){
+    $move['positionSent']=$move['sentAt']=time()-105;
+    $vals[$move['positionSource']]=100;$updated[$move['positionSource']]=time()-6;
+    if($move['tiltSource']){
+        $angles++;
+        $vals[$move['tiltSource']]=100;$updated[$move['tiltSource']]=time()-6;
+    }
+}
+unset($move);
+runtimeCheck($angles===20,'twenty slat feedback sources');
+$downCheck->SetBuffer('Queue',json_encode($moving));
+$downCheck->Dispatch();
+$vals[120016]=0;$updated[120016]=time()-4;
+$downCheck->ExecuteScene('ROOM:room16','close');
+$downCheck->Dispatch();
+$watchDown=json_decode($downCheck->GetBuffer('EndChecks'),true);
+runtimeCheck(count($watchDown)===25&&$watchDown[$ref16]['delay']===15,'duplicate close preserves pending checks');
+foreach($watchDown as &$checkDown)$checkDown['at']=time()-16;
+unset($checkDown);
+$downCheck->SetBuffer('EndChecks',json_encode($watchDown));
+$updated[120013]=time()-150;
+$downCheck->Dispatch();
+$downObs=json_decode($downCheck->GetBuffer('EndHistory'),true);
+$downResults=json_decode($downCheck->GetBuffer('Results'),true);
+$ownResults=array_filter($downResults,fn($e)=>($e['batch']??'')===$moving[$ref16]['batch']&&$e['result']!=='command_sent');
+$endCounts=array_count_values(array_column($ownResults,'result'));
+runtimeCheck(count($downObs)===50&&count(array_column($downObs,'tiltStatus'))===40,'two height and slat observations per applicable device');
+runtimeCheck(($endCounts['feedback_target_observed']??0)===23&&($endCounts['end_deviation']??0)===1&&($endCounts['end_unconfirmed']??0)===1,'separate stale, deviating and matching slats '.json_encode($endCounts));
+runtimeCheck($calls===$downCalls&&!json_decode($downCheck->GetBuffer('Queue'),true),'no correction after down');
+$downCheck->ExecuteScene('ROOM:room16','close');$downCheck->Dispatch();
+runtimeCheck($calls===$downCalls,'no slat write for cached height');
+$vals[42100]=0;$cfgs[32890]['Dimension']=7;
+$downCheck->ExecuteScene('ROOM:room16','close');$downCheck->Dispatch();
+runtimeCheck($calls===$downCalls&&str_contains($downCheck->GetBuffer('Results'),'down_channel_unverified'),'invalid down channel blocked');
+$calls=$beforeUp;
 [$officeParents,$types,$vals,$updated,$cfgs]=$savedBus;
 $bad=array_filter(array_column($groupPlan,'blockers'));
 $doorRef=hash('sha256',json_encode(['room17','domains','jalousie','single']));
