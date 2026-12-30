@@ -18,6 +18,7 @@ trait IAHLastAlexaInteractionTrait
         foreach(self::LAST_ALEXA_FIELDS as [$ident,$name])
             $this->ensureVar($diag,$name,$ident,VARIABLETYPE_STRING,'',null);
         $this->ensureVar($diag,'Letzte Alexa-Aktion (JSON)','iahLastAlexaInteraction',VARIABLETYPE_STRING,'~TextBox',null);
+        $this->ensureVar($diag,'Letzter Sprachbefehl (JSON)','iahLastVoiceInteraction',VARIABLETYPE_STRING,'~TextBox',null);
         $this->ensureVar($diag,'Letzte Variablenaktion (JSON)','iahLastVariableAction',VARIABLETYPE_STRING,'~TextBox',null);
     }
 
@@ -94,8 +95,10 @@ trait IAHLastAlexaInteractionTrait
             $save('alexa',$snapshot['alexa']);
             foreach ($snapshot['slots'] as $slot=>$value) $save($slot,$value);
             foreach (self::LAST_ALEXA_FIELDS as $key=>[$ident,$label]) $save($ident,$snapshot[$key]);
-            $save('iahLastAlexaInteraction',json_encode($snapshot,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE
-                |JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR));
+            $json=json_encode($snapshot,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE
+                |JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+            $save('iahLastAlexaInteraction',$json);
+            if($entry['requestType']==='IntentRequest')$save('iahLastVoiceInteraction',$json);
         }finally{
             if($useLock)IPS_SemaphoreLeave($lock);
         }

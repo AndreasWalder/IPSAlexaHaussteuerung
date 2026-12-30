@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
 
@@ -7,6 +8,7 @@ final class ILSInterfaceUnavailable extends RuntimeException {}
 
 class IPSLightingStatus extends IPSModule
 {
+    use IAHFormRefresh;
     public function Create()
     {
         parent::Create();
@@ -223,17 +225,17 @@ class IPSLightingStatus extends IPSModule
         $columns=[];
         foreach(['room'=>'Raum','title'=>'Licht','value'=>'Berechneter Status','ga'=>'Status-GA','knx'=>'Übertragung','result'=>'Ergebnis'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false];
-        return IAHLightingCatalog::json(['elements'=>[
+        return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine Schaltadressen, keine adaptive Steuerung.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus berechnen / lokale Ausgaben aktualisieren'],
             ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Explizit konfigurierte KNX-Status-GA senden (ETS-Zuordnung vorher prüfen)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30]
         ],'actions'=>[
-            ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); echo "Status aktualisiert. Neu laden.";'],
+            ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'List','name'=>'Outputs','caption'=>'Statusausgaben aus PROD','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$columns,'values'=>$values]
-        ]]);
+        ]],'ILS',true));
     }
 }
 

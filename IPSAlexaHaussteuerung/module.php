@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../libs/FormRefresh.php';
+require_once __DIR__.'/src/BlindActionPatch.php';
 
 require_once __DIR__ . '/src/Helpers.php';
 require_once __DIR__ . '/src/SymconScriptSource.php';
@@ -51,6 +53,7 @@ require_once __DIR__ . '/src/Renderers/RenderExternal.php';
 
 class IPSAlexaHaussteuerung extends IPSModule
 {
+    use IAHFormRefresh;
     use IAHCookingInteractionTrait;
     use \IPSAlexaHaussteuerung\LogTrait;
     use \IAHKICost\KICostTrait;
@@ -603,7 +606,7 @@ class IPSAlexaHaussteuerung extends IPSModule
             . ' · Build ' . (is_numeric($build) ? (string) $build : 'unbekannt');
         array_unshift($form['elements'], ['type' => 'Label', 'caption' => $caption]);
 
-        return json_encode($form, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return json_encode($this->withFormRefresh($form,'IAH'), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
     // Legacy script entry points: runtime settings now come from the uniquely linked Hausmusik instance.
@@ -1486,6 +1489,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->patchActionScriptCooking((int)$id);
         $this->patchActionScriptOwnAudio((int)$id);
         $this->patchActionScriptWidgets((int)$id);
+        $this->patchActionScriptCentralBlindVoice((int)$id);
 
         $current = $this->getScriptContent((int)$id);
         if (is_string($current)) {
@@ -1516,6 +1520,26 @@ class IPSAlexaHaussteuerung extends IPSModule
      * Der bestehende Action-Skriptinhalt wird nicht ersetzt; ein lesbares
      * Backup muss vor jedem Upgrade erfolgreich erstellt werden.
      */
+    /** The generated action may predate Build 100 or have been modified.
+     * Upgrade only the identified blind routing section after other patches. */
+    private function patchActionScriptCentralBlindVoice(int $scriptId):void
+    {
+        $current=$this->getScriptContent($scriptId);
+        $template=@file_get_contents(__DIR__.'/resources/action_entry.php');
+        if(!is_string($current)||!is_string($template))return;
+        try{
+            $next=IAHBlindActionPatch::apply($current,$template);
+            if($next===$current)return;
+            $this->createNavigationCatalogBackup($scriptId,'BeforeCentralBlindVoice',$current);
+            if($this->getScriptContent($scriptId)!==$current)throw new RuntimeException('Action geändert.');
+            IPS_SetScriptContent($scriptId,$next);
+            if($this->getScriptContent($scriptId)!==$next){
+                IPS_SetScriptContent($scriptId,$current);
+                throw new RuntimeException('Schreibprüfung fehlgeschlagen.');
+            }
+        }catch(Throwable $e){IPS_LogMessage('Alexa','Jalousie-Sprachpfad nicht aktualisiert: '.$e->getMessage());}
+    }
+
     private function patchActionScriptCooking(int $scriptId): void
     {
         $current = $this->getScriptContent($scriptId);

@@ -19,13 +19,13 @@
           "name": "MusicImportButton",
           "caption": "Bisherige Einstellungen übernehmen",
           "confirm": "Die bisherigen Musik-Einstellungen inklusive Zugangsdaten in diese Hausmusik-Instanz kopieren und sie als einzige aktive Musik-Konfiguration verwenden? Der bisherige Stand bleibt als Rückfall erhalten.",
-          "onClick": "if (IAHMUSIC_ImportLegacyMusicSettings($id)) { IPS_ApplyChanges($id); IAHMUSIC_RefreshMusicDiagnostics($id); }"
+          "onClick": "if (IAHMUSIC_ImportLegacyMusicSettings($id)) { IPS_ApplyChanges($id); IAHMUSIC_RefreshConfigurationForm($id); }"
         },
         {
           "type": "Button",
           "caption": "Eigene gespeicherte Einstellungen aktivieren",
           "confirm": "Die in dieser Hausmusik-Instanz gespeicherten Werte als Musik-Konfiguration verwenden?",
-          "onClick": "if (IAHMUSIC_ActivateLocalSettings($id)) { IPS_ApplyChanges($id); IAHMUSIC_RefreshMusicDiagnostics($id); }"
+          "onClick": "if (IAHMUSIC_ActivateLocalSettings($id)) { IPS_ApplyChanges($id); IAHMUSIC_RefreshConfigurationForm($id); }"
         }
       ]
     },

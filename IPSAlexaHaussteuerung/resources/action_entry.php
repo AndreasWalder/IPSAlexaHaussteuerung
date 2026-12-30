@@ -3534,37 +3534,77 @@ function Execute($request = null)
             } catch (Throwable $ignored) {}
         }
         // IAH_CENTRAL_BLIND_VOICE_BEGIN
-        // Explicit blind speech is resolved by the same controller as the widget.
-        // Never translate a free-text request to a raw KNX or legacy script ID.
-        if (!$iahPendingHouseLocation && !$iahVoiceIsAplEvent && empty($APL['args'])
-            && !$IS_LAUNCH && !$IS_BACK && !$wantsExit && $iahVoiceSpoken !== ''
-            && (strcasecmp((string)$intentName,'GetHaus')===0 || $iahDedicatedSearchIntent)
-            && preg_match('/\b(?:jalousien?|jalousien?szenen?|raffstores?|rollladen|rolladen|rollläden|rolläden|rollos?|lamellen?|beschattung|szenen?|aktiviere|starte)\b/ui',$iahVoiceSpoken)) {
-            $iahBlindResponse=null;$iahBlindControllers=[];
+        // IAH_CENTRAL_BLIND_VOICE_V101
+        // Actual request envelope wins over SDK defaults. Never use session
+        // state, the KI parser or IDs as substitute for missing spoken intent.
+        $iahBlindEnvelopeIntent=(array)($iahCurrentRequest['intent']??[]);
+        $iahBlindIntent=(string)($iahBlindEnvelopeIntent['name']??$intentName);
+        $iahBlindGetHaus=strcasecmp($iahBlindIntent,'GetHaus')===0;
+        $iahBlindIsVoice=($iahCurrentRequest['type']??$iahVoiceRequestType)==='IntentRequest'&&!$iahVoiceIsAplEvent;
+        $iahBlindText=$iahVoiceSpoken;
+        $iahBlindQuestionPrefix=$iahQuestionPrefixes[strtolower($iahBlindIntent)]??$iahQuestionPrefix;
+        $iahBlindSearchCarrier=in_array(strtolower($iahBlindIntent),['hausbefehlintent','homeagentfrageintent'],true)
+            || $iahBlindQuestionPrefix!=='';
+        if($iahBlindIsVoice&&$iahBlindSearchCarrier&&isset($iahRequestSlots)){
+            $iahBlindText=trim((string)($iahRequestSlots['frage']??''));
+            if($iahBlindQuestionPrefix!==''&&$iahBlindText!==''&&!preg_match('/^'.preg_quote($iahBlindQuestionPrefix,'/').'\b/ui',$iahBlindText))
+                $iahBlindText=$iahBlindQuestionPrefix.' '.$iahBlindText;
+        }
+        $iahBlindPattern='/\b(?:jalousien?|jalousien?szenen?|raffstores?|rollladen|rolladen|rollläden|rolläden|rollos?|lamellen?|beschattung)\b/ui';
+        $iahBlindVerb='/\b(?:öffne|öffnen|oeffne|oeffnen|schließe|schließen|schliesse|schliessen|fahre|fahren|fahr|stelle|stell|setze|stoppe|stopp|aktiviere|starte|auf|zu|rauf|runter|prozent)\b/ui';
+        if($iahBlindGetHaus&&$iahBlindIsVoice){
+            // Alexa GetHaus can place the verb, device and room in separate
+            // slots while the SDK exposes just one word as raw speech.
+            $iahBlindParts=[];
+            foreach(['a','s','d','r','o','al'] as $key){
+                $value=trim((string)($rawSlotValues[$key]??''));
+                if($value===''||$value==='?')continue;
+                $iahBlindParts[]=$value;
+            }
+            if(isset($rawSlotValues['p'])&&is_numeric($rawSlotValues['p']))$iahBlindParts[]=$rawSlotValues['p'].' Prozent';
+            elseif(isset($rawSlotValues['n'])&&is_numeric($rawSlotValues['n']))$iahBlindParts[]=(string)$rawSlotValues['n'];
+            $iahBlindSlotText=implode(' ',$iahBlindParts);
+            $iahBlindBare=trim(mb_strtolower($iahBlindText,'UTF-8'));
+            $iahBlindSingleSlot=$iahBlindBare===''||in_array($iahBlindBare,array_map(static fn($v)=>mb_strtolower($v,'UTF-8'),$iahBlindParts),true);
+            if($iahBlindSingleSlot&&preg_match($iahBlindPattern,$iahBlindSlotText)&&preg_match($iahBlindVerb,$iahBlindSlotText)){
+                $iahBlindText=$iahBlindSlotText;
+            }
+        }
+        $iahBlindExplicit=preg_match($iahBlindPattern,$iahBlindText)===1;
+        $iahBlindMotion=$iahBlindExplicit&&preg_match($iahBlindVerb,$iahBlindText)===1
+            &&!preg_match('/^(?:öffne|oeffne|zeige|zeig) (?:die )?(?:kachel|ansicht|menü|menue)\b/ui',$iahBlindText);
+        $iahBlindFreeIntent=$iahBlindSearchCarrier;
+        if ((!$iahPendingHouseLocation||$iahBlindMotion) && $iahBlindIsVoice
+            && !$IS_LAUNCH && !$IS_BACK && !$wantsExit && $iahBlindText !== ''
+            && ($iahBlindGetHaus||$iahBlindFreeIntent)
+            && ($iahBlindExplicit||preg_match('/\b(?:szenen?|aktiviere|starte)\b/ui',$iahBlindText))) {
+            $iahBlindResponse=null;$iahBlindControllers=[];$iahBlindBridge=function_exists('IJS_VoiceCommand');
             try {
-                if (function_exists('IJS_VoiceCommand') && function_exists('IPS_GetInstanceListByModuleID')) {
+                if (function_exists('IPS_GetInstanceListByModuleID')) {
                     $iahBlindControllers=IPS_GetInstanceListByModuleID('{441A16EE-8215-43C5-B11A-6BAE0FCB1635}');
-                    $iahBlindControllers=array_values(array_filter($iahBlindControllers,static fn($id)=>IPS_GetProperty($id,'Active')===true));
-                    if(count($iahBlindControllers)===1) {
+                    $iahBlindControllers=array_values(array_filter($iahBlindControllers,static fn($id)=>(bool)IPS_GetProperty($id,'Active')));
+                    if(count($iahBlindControllers)===1&&$iahBlindBridge) {
                         $iahBlindResponse=json_decode(IJS_VoiceCommand((int)$iahBlindControllers[0],(int)($S['ROOMS_CATALOG']??0),
-                            $iahVoiceSpoken,(bool)($ACTIONS_ENABLED['jalousie']['steuern']??false),$iahQuestionPrefix!==''),true);
+                            $iahBlindText,(bool)($ACTIONS_ENABLED['jalousie']['steuern']??false),$iahBlindQuestionPrefix!==''),true);
                     }
                 }
             } catch(Throwable $e) { $log('warn','JalousieVoice.unavailable',['type'=>get_class($e)]); }
-            // Do not fall back to older write rules for an explicit blind command when
-            // the central instance is present but cannot validate the request.
-            if (!$iahBlindResponse && $iahBlindControllers
-                && preg_match('/\b(?:jalousien?|jalousien?szenen?|raffstores?|rollladen|rolladen|rollläden|rolläden|rollos?|lamellen?|beschattung)\b/ui',$iahVoiceSpoken)
-                && preg_match('/\b(?:öffne|öffnen|schließe|schließen|fahre|fahren|stelle|stell|setze|stoppe|stopp|aktiviere|starte|auf|zu|prozent)\b/ui',$iahVoiceSpoken)
-                && !preg_match('/^(?:öffne|zeige|zeig) (?:die )?(?:kachel|ansicht|menü)\b/ui',$iahVoiceSpoken)) {
-                $iahBlindResponse=['handled'=>true,'status'=>'Fehler','answer'=>'Zentrale Jalousiesteuerung nicht verfügbar. Kein Auftrag ausgeführt.','title'=>'Jalousien','rows'=>[]];
+            $log('info','JalousieVoice.routing',['intent'=>$iahBlindIntent,'explicit'=>$iahBlindExplicit,
+                'motion'=>$iahBlindMotion,'bridge'=>$iahBlindBridge,'controllers'=>count($iahBlindControllers),
+                'handled'=>!empty($iahBlindResponse['handled'])]);
+            // A clear blind drive request must never silently become navigation,
+            // even if the bridge is not loaded or a target is missing.
+            if (empty($iahBlindResponse['handled'])&&$iahBlindMotion) {
+                $iahBlindResponse=['handled'=>true,'status'=>'Fehler','answer'=>'Zentrale Jalousiesteuerung konnte den Auftrag nicht eindeutig verarbeiten. Keine Fahrt ausgelöst.','title'=>'Jalousien','rows'=>[]];
             }
             if(is_array($iahBlindResponse)&&!empty($iahBlindResponse['handled'])) {
-                $iahLastOutcome('Jalousie', (string)$iahBlindResponse['answer'],(string)$iahBlindResponse['status']);
                 $log('info','JalousieVoice.result',['status'=>$iahBlindResponse['status'],'rows'=>count($iahBlindResponse['rows']??[])]);
-                return $kiAlexaKeepOpen((string)$iahBlindResponse['answer'],(string)$iahBlindResponse['status'],
-                    $iahVoiceSpoken,$iahVoiceHasScreen,'house_status',(array)($iahBlindResponse['rows']??[]),
+                $iahBlindReply=$kiAlexaKeepOpen((string)$iahBlindResponse['answer'],(string)$iahBlindResponse['status'],
+                    $iahBlindText,$iahVoiceHasScreen,'house_status',(array)($iahBlindResponse['rows']??[]),
                     (string)($iahBlindResponse['title']??'Jalousien'),'blind');
+                if(is_array($iahLastInteraction??null))$iahLastInteraction['spoken']=$iahBlindText;
+                $iahLastOutcome('Jalousie zentral', (string)$iahBlindResponse['answer'],(string)$iahBlindResponse['status']);
+                return $iahBlindReply;
             }
         }
         // IAH_CENTRAL_BLIND_VOICE_END

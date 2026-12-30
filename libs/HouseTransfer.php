@@ -485,7 +485,7 @@ SCRIPT
                 try{$this->restoreHouse($b);}catch(Throwable $rollback){throw new RuntimeException($e->getMessage().' Rücksicherung erforderlich: '.$rollback->getMessage());}
                 return 'Zurückgesetzt. '.$e->getMessage();
             }
-            return '26 Jalousien manuell übernommen. Keine Fahrt. Windberuhigung abwarten und Diagnose neu öffnen.';
+            return '26 Jalousien manuell übernommen. Keine Fahrt. Windberuhigung abwarten; Diagnose aktualisieren.';
         }catch(Throwable $e){return 'Hausübernahme: '.$e->getMessage();}
         finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
     }

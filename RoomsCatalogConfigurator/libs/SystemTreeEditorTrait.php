@@ -383,6 +383,25 @@ trait RCCSystemTreeEditorTrait
         $this->RefreshVisibleLists();
     }
 
+    /** Popup actions must not reload the parent Devices list: that would
+     * invalidate the active row and discard the user's dialog. Update the
+     * existing named group fields where the client exposes them. The normal
+     * OK callback then rebuilds the parent overview for structural changes. */
+    private function refreshSystemTreeDialog(string $key): void
+    {
+        $items=json_decode($this->GetSystemTreeEditForm($key),true);
+        if(!is_array($items))return;
+        foreach($items as $panel)foreach($panel['items']??[] as $field){
+            $name=(string)($field['name']??'');
+            try{
+                if(str_starts_with($name,'SystemPoint_')&&isset($field['values']))
+                    @$this->UpdateFormField($name,'values',json_encode($field['values'],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR));
+                elseif(in_array($name,['SystemRemoveVariable','SystemRestoreVariable'],true))
+                    @$this->UpdateFormField($name,'options',json_encode($field['options'],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR));
+            }catch(Throwable $ignored){}
+        }
+    }
+
     public function SaveSystemTreeOverview(string $key,string $title,bool $enabled): void
     {
         try {
@@ -433,7 +452,8 @@ trait RCCSystemTreeEditorTrait
             $source['points'][$pid]=$p;
             unset($source['excludedPoints'][$pid]);
             $this->saveSystemTreeEdit($id,$old,$catalog);
-            echo 'Variable in EDIT ergänzt. Bitte das Zahnrad erneut öffnen.';
+            $this->refreshSystemTreeDialog($key);
+            echo 'Variable in EDIT ergänzt. OK aktualisiert die Geräteübersicht.';
         } catch (Throwable $e) {echo $e->getMessage();}
     }
 
@@ -447,7 +467,8 @@ trait RCCSystemTreeEditorTrait
             $source['excludedPoints'][$pid]=$source['points'][$pid]['label'];
             self::removeSystemTreePoint($source,$pid);
             $this->saveSystemTreeEdit($id,$old,$catalog);
-            echo 'Variable aus EDIT entfernt. Bitte das Zahnrad erneut öffnen.';
+            $this->refreshSystemTreeDialog($key);
+            echo 'Variable aus EDIT entfernt. OK aktualisiert die Geräteübersicht.';
         } catch (Throwable $e) {echo $e->getMessage();}
     }
 
@@ -545,7 +566,8 @@ trait RCCSystemTreeEditorTrait
                 }
                 $this->saveSystemTreeEdit($id,$old,$catalog);
             }
-            echo $count.' Sensorzuordnungen in EDIT übernommen. Bitte das Zahnrad erneut öffnen.'
+            if($count>0)$this->refreshSystemTreeDialog($key);
+            echo $count.' Sensorzuordnungen in EDIT übernommen.'
                 .($missing===[]?'':' Bitte Objekt-ID, Name und Einheit prüfen: #'.implode(', #',$missing).'.');
         } catch (Throwable $e) {echo $e->getMessage();}
     }
@@ -584,7 +606,8 @@ trait RCCSystemTreeEditorTrait
                 $added[]=$pid;
             }
             if ($added!==[])$this->saveSystemTreeEdit($id,$old,$catalog);
-            echo count($added).' Heizungsmesswerte ergänzt. Zahnrad erneut öffnen und bei Bedarf die passende Leistungsquelle als Archivsignal auswählen.'
+            if($added!==[])$this->refreshSystemTreeDialog($key);
+            echo count($added).' Heizungsmesswerte ergänzt. Bei Bedarf die passende Leistungsquelle als Archivsignal auswählen.'
                 .($unavailable===[]?'':' Bitte Objekt-ID, Name und Einheit prüfen: #'.implode(', #',$unavailable).'.');
         } catch (Throwable $e) {echo $e->getMessage();}
     }

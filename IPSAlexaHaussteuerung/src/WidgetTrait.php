@@ -184,7 +184,7 @@ trait IAHWidgetTrait
             }
             IPS_SetProperty($this->InstanceID,'WidgetAllowActions',false);
             IPS_ApplyChanges($this->InstanceID);$this->widgetDiagnostic('bindings_prepared');
-            return $count.' freie Felder mit Modul-Zuordnungen vorbereitet. Bestehende Regeln unverändert. Kein Schreibzugriff auf Geräte oder PROD. Formular neu öffnen.';
+            return $count.' freie Felder mit Modul-Zuordnungen vorbereitet. Bestehende Regeln unverändert. Kein Schreibzugriff auf Geräte oder PROD. Anzeige wird aktualisiert.';
         }catch(Throwable $e){$this->widgetDiagnostic('binding_prepare_error');return 'Vorbereitung abgebrochen. Diagnose prüfen; Schaltfreigabe bleibt aus.';}
     }
 
@@ -468,7 +468,7 @@ trait IAHWidgetTrait
         }
         $items[]=['type'=>'ExpansionPanel','caption'=>'Zuordnungsprüfung (nur gespeicherte Einstellungen)','items'=>[['type'=>'List','caption'=>'Bereitschaft','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>[['name'=>'target','caption'=>'Schaltfläche','width'=>'auto','save'=>false],['name'=>'state','caption'=>'Bereitschaft / Sperrgrund','width'=>'auto','save'=>false]],'values'=>$bindingRows]]];
         $items[]=['type'=>'Label','caption'=>'Erst Einstellungen übernehmen. Vorbereitung füllt nur freie Jalousie-/Tag-Nacht-Felder, Schaltfreigabe bleibt aus.'];
-        $items[]=['type'=>'Button','caption'=>'Modul-Zuordnungen automatisch vorbereiten','onClick'=>'echo IAH_PrepareWidgetBindings($id);'];
+        $items[]=['type'=>'Button','caption'=>'Modul-Zuordnungen automatisch vorbereiten','onClick'=>'echo IAH_PrepareWidgetBindings($id); IAH_RefreshConfigurationForm($id);'];
         $items[]=['type'=>'CheckBox','name'=>'WidgetMusic','caption'=>'Hausmusik (Titel, Interpret, Steuerung des jeweiligen Echos)'];
         $devices=$this->widgetRead('WidgetDevices');
         $delivery=$this->widgetRead('WidgetDelivery');
@@ -481,7 +481,7 @@ trait IAHWidgetTrait
                 'seen'=>date('d.m. H:i:s',(int)($d['seen']??0)),
                 'remote'=>(string)($d['homeEcho']??0),'layout'=>$d['blindLayout']??'inherit','browser'=>$d['browserStatus']??'ungeprüft','delivery'=>(string)($delivery[$key]['code']??'noch nicht gesendet')];
         }
-        $items[]=['type'=>'Label','caption'=>'Geräte: Widget auf einem Echo installieren bzw. Aktualisieren antippen. Liste neu öffnen, Gerät anhand der letzten Anmeldung auswählen und eindeutig benennen. Erst danach erhält es Daten.'];
+        $items[]=['type'=>'Label','caption'=>'Geräte: Widget auf einem Echo installieren bzw. Aktualisieren antippen. Echo- und Diagnoseliste aktualisieren, Gerät anhand der letzten Anmeldung auswählen und eindeutig benennen. Erst danach erhält es Daten.'];
         $items[]=['type'=>'List','name'=>'WidgetDevicesView','caption'=>'Bekannte Echos','rowCount'=>5,'add'=>false,'delete'=>false,
             'columns'=>[['name'=>'label','caption'=>'Echo','width'=>'auto'],['name'=>'state','caption'=>'Freigabe','width'=>'120px'],
                 ['name'=>'can_blinds','caption'=>'Jalousien · Freigaben (– gesperrt)','width'=>'570px'],
@@ -770,7 +770,7 @@ trait IAHWidgetTrait
             $this->syncWidgetsOnce();
             if($manual&&$this->widgetRefreshReady()){
                 $this->RefreshWidgetPanel();
-                $this->UpdateFormField('WidgetNotice','caption','Synchronisierung angestoßen. Liste nach Abschluss neu öffnen.');
+                $this->UpdateFormField('WidgetNotice','caption','Synchronisierung angestoßen. Die Diagnoseliste wurde aktualisiert.');
             }
         }catch(Throwable $e){
             if(!self::widgetDetached($e))throw $e;

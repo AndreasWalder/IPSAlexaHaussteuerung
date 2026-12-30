@@ -94,7 +94,7 @@ final class IJSBlindSpeech
         elseif(count($devices)===1&&(!isset($rooms[$scope])||!$has('alle|jalousien|raffstores|rollos')))$group='DEVICE:'.array_key_first($devices);
         elseif(isset($rooms[$scope]))$group=$rooms[$scope];
         elseif(count($devices)>1)return $reject('Mehrere Jalousien passen. Bitte nenne den Raum und die genaue Jalousie.');
-        elseif($scope===''&&($query||$has('alle|jalousien|raffstores|rollos|haus')||preg_match('/^(?:jalousie (?:oeffnen|schliessen|auf|zu)|(?:oeffnen|schliessen) jalousie)$/D',$s)))$group='ALL';
+        elseif($scope===''&&($query||$has('alle|jalousien|raffstores|rollos|haus')))$group='ALL';
         else return $reject('Welche Jalousie oder welchen Raum meinst du?');
         $title=str_starts_with($group,'DEVICE:')?($devices[substr($group,7)]['title']??$scope):($group==='ALL'?'Ganzes Haus':($scope?:$group));
         if($query){

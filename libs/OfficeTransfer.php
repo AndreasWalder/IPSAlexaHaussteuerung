@@ -68,7 +68,7 @@ BRIDGE
 
     private function officePlan():array
     {
-        if(IPS_HasChanges($this->InstanceID))throw new RuntimeException('Zuerst Änderungen übernehmen und neu öffnen.');
+        if(IPS_HasChanges($this->InstanceID))throw new RuntimeException('Zuerst Änderungen übernehmen.');
         if($this->officeBackup())throw new RuntimeException('Sicherung vorhanden. Zuerst wiederherstellen.');
         $m=$this->officeRow();
         if(empty($m['reviewed'])||!$this->officeAutoOff())throw new RuntimeException('Zuordnung prüfen und Büro Auto ausschalten.');

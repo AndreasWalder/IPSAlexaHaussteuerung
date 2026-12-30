@@ -34,6 +34,8 @@ foreach([
  ['Öffne keine Jalousie','error',null,null],
  ['Schließe das Licht im Büro','none',null,null],
  ['Jalousien auf 110 Prozent','error',null,null],
+ ['Öffne die Jalousie im Büro','command','DEVICE:a','open'],
+ ['Öffnen Jalousie','error',null,null],
  ['Jalousien auf -10 Prozent','error',null,null],
  ['Jalousien auf 12,5 Prozent','error',null,null],
  ['Welche Jalousienszenen gibt es','scenes',null,null],

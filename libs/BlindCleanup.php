@@ -496,7 +496,7 @@ trait IJSBlindCleanup
                 }
                 $this->SetBuffer('CleanupPreview',IAHLightingCatalog::json(['rows'=>$list,'at'=>time(),'token'=>$seal,
                     'issues'=>$plan['problems'],'count'=>count($plan['objects']),'integrity'=>array_keys($plan['changes'])]));
-                return 'Vorschau gespeichert. Formular neu laden. '.count($plan['problems']).' Hindernisse.';
+                return 'Vorschau gespeichert. '.count($plan['problems']).' Hindernisse.';
             }
             $preview=json_decode($this->GetBuffer('CleanupPreview'),true)?:[];
             if($plan['problems']||!$token||$token!==($preview['token']??'')||!hash_equals($seal,$token)||time()-($preview['at']??0)>900)
@@ -542,7 +542,7 @@ trait IJSBlindCleanup
         $items=[['type'=>'Label','caption'=>'Die 26 Eingangs-IDs und aktiven Links bleiben erhalten. Keine Testfahrt.']];
         if($this->cleanupStarted())$items[]=['type'=>'Label','caption'=>($this->cleanupDone()?'Abgeschlossen':'Unterbrochen').' · Sicherung: '.$this->ReadAttributeString('CleanupArchive')];
         if(!$this->cleanupDone()){
-            $items[]=['type'=>'Button','caption'=>'Abhängigkeiten und Löschliste prüfen','onClick'=>'echo IJS_CleanLegacy($id, "preview", "");'];
+            $items[]=['type'=>'Button','caption'=>'Abhängigkeiten und Löschliste prüfen','onClick'=>'echo IJS_CleanLegacy($id, "preview", ""); IJS_RefreshConfigurationForm($id);'];
             if($p){
                 $items[]=['type'=>'Label','caption'=>$p['count'].' Altobjekte · '.count($p['issues']).' Hindernisse'.($p['integrity']?' · Ausnahmen der Altcontroller im Integrity-Check entfernen':'')];
                 foreach(array_slice($p['issues'],0,30) as $issue)$items[]=['type'=>'Label','caption'=>$issue];
@@ -551,7 +551,7 @@ trait IJSBlindCleanup
                     ['name'=>'name','caption'=>'Objekt','width'=>'auto'],['name'=>'action','caption'=>'Aktion','width'=>'140px']],'values'=>$p['rows']];
                 $items[]=['type'=>'Button','caption'=>'Sichern und endgültig bereinigen','enabled'=>!$p['issues'],
                     'confirm'=>'Stillstand und geprüfte Liste bestätigen. Eingänge verschieben und die aufgeführten Altobjekte dauerhaft löschen? Keine automatische Rückkehr.',
-                    'onClick'=>'echo IJS_CleanLegacy($id, "commit", "'.$p['token'].'");'];
+                    'onClick'=>'echo IJS_CleanLegacy($id, "commit", "'.$p['token'].'"); IJS_RefreshConfigurationForm($id);'];
             }
         }
         return ['type'=>'ExpansionPanel','expanded'=>true,'caption'=>'Alte Jalousiesteuerung bereinigen','items'=>$items];

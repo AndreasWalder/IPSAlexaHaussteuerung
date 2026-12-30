@@ -27,7 +27,8 @@ trait RCCLightingEditorTrait
             $this->UpdateFormField('LightingProposalNotice','caption','Ansicht aktualisiert; Vorschläge bei Bedarf neu suchen.');
             $this->UpdateFormField('LightingNotice','caption',$message);
         } catch(Throwable $e) {
-            return $message.' Anzeige nicht vollständig aktualisiert. Formular erneut öffnen. '.$e->getMessage();
+            $this->RefreshConfigurationForm();
+            return $message.' Anzeige über Formularaktualisierung neu aufgebaut. '.$e->getMessage();
         }
         return $message;
     }
