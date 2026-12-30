@@ -3,6 +3,8 @@ declare(strict_types=1);
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/AdaptiveLightingCore.php';
 require_once __DIR__.'/../libs/HouseMode.php';
+require_once __DIR__.'/../libs/LightingTransition.php';
+require_once __DIR__.'/../libs/LightingMigration103.php';
 
 class IPSAdaptiveLighting extends IPSModule
 {
@@ -14,6 +16,8 @@ class IPSAdaptiveLighting extends IPSModule
         $this->RegisterPropertyInteger('CatalogScriptID',0);
         $this->RegisterPropertyInteger('Interval',10);
         $this->RegisterPropertyString('ReportRoom','');
+        $this->RegisterPropertyInteger('HandoverGraceSeconds',90);
+        $this->RegisterPropertyString('SceneRecoveryRules','[]');
         $this->RegisterAttributeString('Memory','{}');
         $this->RegisterVariableString('Summary','Zusammenfassung','',0);
         $this->RegisterVariableString('Analysis','Lichtanalyse JSON','',1);
@@ -38,9 +42,15 @@ class IPSAdaptiveLighting extends IPSModule
             $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
             [$catalog,$hash]=IAHLightingCatalog::read($id);
             $stored=json_decode($this->ReadAttributeString('Memory'),true)?:[];
-            $result=IAHAdaptiveLightingCore::evaluate(IAHLightingCatalog::rows($catalog),
-                [IAHLightingCatalog::class,'value'],time(),($stored['hash']??'')===$hash?($stored['memory']??[]):[],IAHHouseMode::current());
-            $this->WriteAttributeString('Memory',IAHLightingCatalog::json(['hash'=>$hash,'memory'=>$result['memory']]));
+            $rows=IAHLightingCatalog::rows($catalog);
+            $houseMode=IAHHouseMode::current();
+            $result=IAHAdaptiveLightingCore::evaluate($rows,
+                [IAHLightingCatalog::class,'value'],time(),($stored['hash']??'')===$hash?($stored['memory']??[]):[],$houseMode);
+            $previous=($stored['hash']??'')===$hash?($stored['transition']??[]):[];
+            $diag=$this->transitionDiagnostics($rows,$houseMode??[],$previous);
+            $this->WriteAttributeString('Memory',IAHLightingCatalog::json(['hash'=>$hash,'memory'=>$result['memory'],'transition'=>$diag['memory']]));
+            unset($diag['memory']);
+            $result['transitions']=$diag;
             unset($result['memory']);
             $counts=array_count_values(array_column($result['items'],'proposal'));
             $result+=['schema'=>1,'mode'=>'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'counts'=>$counts];
@@ -51,6 +61,33 @@ class IPSAdaptiveLighting extends IPSModule
             $this->SetValue('Analysis','{}');
             $this->SetValue('Summary','Analyse nicht verfuegbar: '.$e->getMessage());
         }
+    }
+
+    private function transitionDiagnostics(array $rows,array $mode,array $previous): array
+    {
+        $now=time();$read=[IAHLightingCatalog::class,'value'];
+        $lights=[];
+        foreach(['OG Gang Deckenlicht'=>[55*1000+908,'1/4/10'],'Stiegenhaus Deckenlicht'=>[48*1000+275,'1/4/9']] as $name=>[$id,$ga])
+            $lights[$name]=IAHLightingMigration103::checkSource($id,$ga)?$read($id):['available'=>false];
+        $handover=IAHLightingTransition::handover($mode,$lights,$previous['handover']??[],$now,max(60,min(600,$this->ReadPropertyInteger('HandoverGraceSeconds'))));
+        $memory=['handover'=>$handover['memory'],'scenes'=>[]];unset($handover['memory']);
+        $rules=json_decode($this->ReadPropertyString('SceneRecoveryRules'),true);
+        if(!is_array($rules)||!array_is_list($rules))$rules=[];
+        // Default only for the existing verified OG Bad arrangement; other rooms can be configured freely.
+        if(!$rules&&IAHLightingMigration103::checkSource(36*1000+449,'6/1/15')&&IPS_VariableExists(44*1000+270)
+            &&IPS_GetName(44*1000+270)==='Bewegungsmelder sperren')
+            $rules=[['name'=>'OG Bad','lock'=>44*1000+270,'motion'=>36*1000+449,'idle'=>30]];
+        $scenes=[];
+        foreach(array_slice($rules,0,30) as $rule){
+            if(!is_array($rule))continue;
+            $name=trim((string)($rule['name']??''));$lock=(int)($rule['lock']??0);$motion=(int)($rule['motion']??0);
+            if($name===''||$lock<=0||$motion<=0||$lock===$motion)continue;
+            $key=hash('sha256',json_encode($rule));$idle=max(5,min(180,(int)($rule['idle']??30)))*60;
+            $result=IAHLightingTransition::scene($read($lock),$read($motion),$previous['scenes'][$key]??[],$now,$idle,max(15,3*$this->ReadPropertyInteger('Interval')));
+            $memory['scenes'][$key]=$result['memory'];unset($result['memory']);
+            $scenes[]=['name'=>$name,'lockId'=>$lock,'motionId'=>$motion]+$result;
+        }
+        return ['handover'=>$handover,'scenes'=>$scenes,'memory'=>$memory,'deviceActions'=>0];
     }
 
     public function GetReport(): string
@@ -84,6 +121,8 @@ class IPSAdaptiveLighting extends IPSModule
         asort($rooms,SORT_NATURAL|SORT_FLAG_CASE);
         $options=[['caption'=>'Alle Räume','value'=>'']];
         foreach($rooms as $key=>$name) $options[]=['caption'=>$name,'value'=>(string)$key];
+        $transitions=$report['transitions']??[];$transitionRows=[];
+        foreach($transitions['scenes']??[] as $scene)$transitionRows[]=$scene;
         $columns=[];
         foreach (['room'=>'Raum','title'=>'Lampe','period'=>'Profil','scenePhase'=>'Szenenphase','day'=>'Tag','night'=>'Nacht','rotation'=>'Szenenwechsel','proposal'=>'Vorschlag','reason'=>'Begruendung','huePower'=>'Hue / Versorgung','smartStatus'=>'Hue/WLED Lichtstatus','protect'=>'Ausschaltung','brightness'=>'%','color'=>'Farbe','scene'=>'Szene','temperature'=>'Mired','effect'=>'Preset / Effekt'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
@@ -93,11 +132,23 @@ class IPSAdaptiveLighting extends IPSModule
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>5,'maximum'=>60],
+            ['type'=>'NumberSpinner','name'=>'HandoverGraceSeconds','caption'=>'Tag/Nacht: Nachlauf bis Diagnose (Sekunden)','minimum'=>60,'maximum'=>600],
+            ['type'=>'List','name'=>'SceneRecoveryRules','caption'=>'Szenenrückkehr (nur Vorschau; leer = OG Bad automatisch)','rowCount'=>8,'add'=>true,'delete'=>true,'columns'=>[
+                ['name'=>'name','caption'=>'Raum / Szene','width'=>'auto','add'=>'','edit'=>['type'=>'ValidationTextBox']],
+                ['name'=>'lock','caption'=>'Sperrwunsch (Boolean)','width'=>'180px','add'=>0,'edit'=>['type'=>'SelectVariable']],
+                ['name'=>'motion','caption'=>'Bewegung (Boolean)','width'=>'180px','add'=>0,'edit'=>['type'=>'SelectVariable']],
+                ['name'=>'idle','caption'=>'Ruhezeit (Min.)','width'=>'120px','add'=>30,'edit'=>['type'=>'NumberSpinner','minimum'=>5,'maximum'=>180]]]],
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options],
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id); IAL_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'Hausbetriebsart: '.($report['houseMode']['mode']??'Zeitprofil (kein Zentralmodul)').' – '.($report['houseMode']['reason']??'')],
+            ['type'=>'Label','caption'=>'Tag/Nacht-Übergang: '.($transitions['handover']['reason']??'Noch keine Messung')],
+            ['type'=>'List','name'=>'SceneRecoveryResults','caption'=>'Szenenrückkehr (Analyse, keine Freigabe)','rowCount'=>8,'add'=>false,'delete'=>false,'values'=>$transitionRows,'columns'=>[
+                ['name'=>'name','caption'=>'Raum','width'=>'180px','save'=>false],
+                ['name'=>'state','caption'=>'Zustand','width'=>'150px','save'=>false],
+                ['name'=>'quietSeconds','caption'=>'Ruhe s','width'=>'90px','save'=>false],
+                ['name'=>'reason','caption'=>'Befund','width'=>'auto','save'=>false]]],
             ['type'=>'List','name'=>'LightingAnalysisRows','caption'=>'Lichtanalyse','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>$columns,'values'=>$values]
         ]],'IAL',true));
     }
