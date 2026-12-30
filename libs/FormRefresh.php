@@ -8,11 +8,17 @@ trait IAHFormRefresh
     private function withFormRefresh(array $form,string $prefix,bool $liveReports=false):array
     {
         $form['elements']??=[];
-        array_splice($form['elements'],1,0,[[
+        $button=[
             'type'=>'Button','name'=>'IAHRefreshForm','caption'=>'Formular aktualisieren',
             'confirm'=>'Gespeicherte Einstellungen anzeigen? Nicht gespeicherte Eingaben können verloren gehen. Erst Übernehmen, falls nötig.',
             'onClick'=>$prefix.'_RefreshConfigurationForm($id);'
-        ]]);
+        ];
+        // RoomsCatalog already reserves the first row for its guarded reset.
+        // Add the refresh next to it, retaining the existing control order.
+        if($prefix==='RCC'&&($form['elements'][1]['type']??'')==='RowLayout'
+            &&($form['elements'][1]['items'][0]['onClick']??'')==='RCC_ResetAllCheckCaches($id);')
+            $form['elements'][1]['items'][]=$button;
+        else array_splice($form['elements'],1,0,[$button]);
         if($liveReports&&isset($form['actions']))$this->nameLiveReports($form['actions'],'');
         return $form;
     }
