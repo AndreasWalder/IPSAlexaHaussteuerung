@@ -178,7 +178,9 @@ SCRIPT
     private function oldControllerReport():array
     {
         $summary=['inactive'=>0,'active'=>0,'error'=>0,'unknown'=>0,'items'=>[]];
+        $summary['removed']=0;
         foreach(self::HOUSE_CHANNELS as $spec){
+            if($this->cleanupDone()||($this->cleanupStarted()&&!IPS_InstanceExists($spec[1]))){++$summary['removed'];continue;}
             try{$row=$this->oldController($spec);}
             catch(Throwable $e){$row=['instance'=>$spec[1],'name'=>'Unbekannt','autoId'=>$spec[2],'automation'=>'?','status'=>null,
                 'state'=>'unknown','detail'=>'Instanz, Modul oder Automatikvariable prüfen'];}
@@ -273,6 +275,7 @@ SCRIPT
 
     private function auditHandover():array
     {
+        if($this->cleanupStarted())return $this->finalAudit();
         $stage=$this->houseModeState();
         if($stage!=='manual')return ['state'=>$stage?:'legacy'];
         $audit=['at'=>time(),'state'=>'ok','actions'=>0,'links'=>0,'paused'=>0,'issues'=>[]];
@@ -312,7 +315,11 @@ SCRIPT
         if(!isset(self::HOUSE_CHANNELS[$input]))return ['unknown_house_channel'];
         [$n,$parent,$auto]=self::HOUSE_CHANNELS[$input];
         $issues=[];
-        if(!IPS_VariableExists($auto)||IPS_GetParent($auto)!==$parent||GetValue($auto)!==false)$issues[]='legacy_auto_active_or_unknown';
+        if($this->cleanupStarted()){
+            if(!IPS_VariableExists($input)||IPS_GetParent($input)!==$this->InstanceID)$issues[]='input_not_migrated';
+            if(!$this->cleanupDone()&&IPS_InstanceExists($parent)&&(!IPS_VariableExists($auto)||GetValue($auto)!==false||
+                (IPS_GetInstance($parent)['InstanceStatus']??0)!==104))$issues[]='legacy_auto_active_or_unknown';
+        }elseif(!IPS_VariableExists($auto)||IPS_GetParent($auto)!==$parent||GetValue($auto)!==false)$issues[]='legacy_auto_active_or_unknown';
         $suffix=$n>=19?$n-1:$n;
         $lock=self::HOUSE_LOCKS[$suffix];
         // An asserted command is a veto. False is not proof of physical release.
@@ -418,6 +425,7 @@ SCRIPT
 
     public function HouseTransfer(string $operation):string
     {
+        if($this->cleanupStarted())return 'Endgültige Migration. Rücknahme gesperrt.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             if(IPS_HasChanges($this->InstanceID)||json_decode($this->GetBuffer('Queue'),true))return 'Erst Änderungen speichern und Stillstand abwarten.';
