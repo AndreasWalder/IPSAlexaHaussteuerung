@@ -78,6 +78,7 @@ final class IJSBlindProgress
         $after=$event['positionSent']??max(($event['positionConfirmedAt']??0)-1,$now-301);
         $pos=self::matches($position,$after,$now,$target['position']);
         if(($event['drive']??'')==='knx_up'&&IAHJalousieCore::percent($position['value']??null)!==0)$pos=false;
+        if(($event['drive']??'')==='knx_down'&&IAHJalousieCore::percent($position['value']??null)!==100)$pos=false;
         $angle=$target['tilt']??null;
         $slat=$angle!==null&&self::matches($tilt,$event['sentAt']??$after,$now,$angle);
         if($pos){
@@ -102,8 +103,11 @@ final class IJSBlindProgress
         $tilt=!empty($event['tiltOK']);
         $label=match($state){
             'pending'=>match($event['stage']){
-                'send'=>isset($event['readAt'])?'KNX-Abfrage':'Wartet','wait_position'=>'Fahrt angefordert',default=>'Position erreicht · Lamelle angefordert'
+                'wait_end'=>'Endlage wird geprüft','send'=>isset($event['readAt'])?'KNX-Abfrage':'Wartet','wait_position'=>'Fahrt angefordert',default=>'Position erreicht · Lamelle angefordert'
             },
+            'end_deviation'=>'Endlage oder Lamelle weicht ab',
+            'end_unconfirmed'=>'Endlage oder Lamelle unbestätigt',
+            'down_channel_unverified'=>'Ab-Kanal nicht bestätigt',
             'feedback_target_observed'=>'Ziel erreicht',
             'feedback_late'=>'Ziel verspätet',
             'feedback_timeout'=>$pos?'Lamelle · Zeit abgelaufen':'Position · Zeit abgelaufen',
