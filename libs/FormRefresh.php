@@ -19,8 +19,24 @@ trait IAHFormRefresh
             &&($form['elements'][1]['items'][0]['onClick']??'')==='RCC_ResetAllCheckCaches($id);')
             $form['elements'][1]['items'][]=$button;
         else array_splice($form['elements'],1,0,[$button]);
+        $this->expandLongEditorLists($form);
         if($liveReports&&isset($form['actions']))$this->nameLiveReports($form['actions'],'');
         return $form;
+    }
+
+    /** Native list dialogs are sized by their content. Enlarge nested editable
+     * lists without imposing unsupported viewport/modal dimensions. */
+    private function expandLongEditorLists(array &$node,bool $editor=false):void
+    {
+        if($editor&&($node['type']??'')==='List'&&($node['rowCount']??0)>0
+            &&(!empty($node['add'])||!empty($node['delete'])
+                ||array_filter($node['columns']??[],static fn($column)=>isset($column['edit'])))){
+            $count=isset($node['values'])&&is_array($node['values'])?count($node['values']):18;
+            $node['rowCount']=max((int)$node['rowCount'],min(26,max(15,$count)));
+        }
+        foreach($node as $key=>&$value)if(is_array($value)&&$key!=='values'&&$key!=='options')
+            $this->expandLongEditorLists($value,$editor||in_array($key,['edit','form','popup'],true));
+        unset($value);
     }
 
     private function nameLiveReports(array &$items,string $path):void

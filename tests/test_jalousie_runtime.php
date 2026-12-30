@@ -29,6 +29,7 @@ class IPSModule
     public function GetValue($n){return $this->values[$n];}
     public function SetBuffer($n,$v){$this->buffers[$n]=$v;}
     public function GetBuffer($n){return $this->buffers[$n]??'';}
+    public function ReloadForm(){return true;}
 }
 require_once __DIR__.'/../IPSJalousieSteuerung/module.php';
 
@@ -257,6 +258,12 @@ $visit=function($node)use(&$visit,&$nested){
 runtimeCheck(($form['elements'][1]['name']??'')==='IAHRefreshForm','refresh button is directly after version');
 foreach($form['elements'] as $element)if(($element['caption']??'')==='Zentrale Jalousien-Szenen')$visit($element);
 runtimeCheck($nested===3,'profile, scene and device editor');
+$scenePanel=array_values(array_filter($form['elements'],static fn($e)=>($e['caption']??'')==='Zentrale Jalousien-Szenen'))[0]['items'];
+$programForm=array_values(array_filter($scenePanel,static fn($e)=>($e['name']??'')==='ScenePrograms'))[0];
+$membersForm=$programForm['columns'][1]['edit'];
+runtimeCheck($programForm['changeOrder']&&$membersForm['changeOrder']&&$membersForm['rowCount']>=15,'both scene and member list support drag and drop, expanded');
+runtimeCheck(str_contains(json_encode($scenePanel),'IJS_CloneSceneProgram'),'scene clone action available');
+
 $module->props['ControlEnabled']=true;$module->ApplyChanges();
 $module->RequestAction('SceneEG',5);$module->Dispatch();
 runtimeCheck(end($calls)===[201,50],'middle sends only position');
@@ -659,6 +666,23 @@ $mixed->props['ScenePrograms']=json_encode($programs);
 $routes=json_decode($mixed->NamedSceneRoutes(500),true);
 runtimeCheck(count($routes)===2&&$routes[0]['program'],'draft has no controls');
 $evening=$routes[0]['group'];$morning=$routes[1]['group'];
+$orderedPlan=json_decode($mixed->PlanScene($evening,'run'),true)['plan'];
+runtimeCheck(array_column($orderedPlan,'ref')===[$doorRef,$upper['ref']],'visible member order is plan order');
+$reversed=clone $mixed;
+$reversedPrograms=$programs;$reversedPrograms[0]['members']=array_reverse($programs[0]['members']);
+$reversed->props['ScenePrograms']=json_encode($reversedPrograms);
+$reverseGroup=json_decode($reversed->NamedSceneRoutes(500),true)[0]['group'];
+runtimeCheck($reverseGroup!==$evening,'order change invalidates previous route');
+runtimeCheck(array_column(json_decode($reversed->PlanScene($reverseGroup,'run'),true)['plan'],'ref')===[$upper['ref'],$doorRef],'moving bottom member to top reverses plan');
+$clonePrograms=IJSNamedScenes::cloneProgram(json_encode($programs),'[]','Abend','Abend Gäste');
+runtimeCheck($clonePrograms[3]['members']===$programs[0]['members']&&$clonePrograms[3]['name']==='Abend Gäste','copy preserves exact order, targets, and all fields');
+try{IJSNamedScenes::cloneProgram(json_encode($programs),'[]','Abend','morgen');runtimeCheck(false,'duplicate name accepted');}catch(InvalidArgumentException $expected){}
+$beforeClone=$calls;$savedModule=$module;$module=clone $mixed;
+$module->SetBuffer('Queue','[]');$module->SetBuffer('EndChecks','[]');$module->SetBuffer('LateWatch','[]');
+$result=$module->CloneSceneProgram('Abend','Abend Gäste');
+runtimeCheck(str_contains($result,'geklont')&&json_decode($module->props['ScenePrograms'],true)[3]['members']===$programs[0]['members']&&$beforeClone===$calls,'clone persists with no drive');
+$module=$savedModule;
+
 $programTargets=static fn($g)=>array_column(json_decode($mixed->PlanScene($g,'run'),true)['plan'],'target','ref');
 runtimeCheck($programTargets($evening)[$doorRef]===['position'=>32,'tilt'=>0]&&$programTargets($evening)[$upper['ref']]['position']===100,'different targets in one scene');
 runtimeCheck($programTargets($morning)[$doorRef]===['position'=>0,'tilt'=>null],'same device morning independent');
@@ -669,6 +693,31 @@ $vals[12464]=false;
 $mixed->RequestAction(array_key_first(json_decode($mixed->attrs['SceneControls'],true)),1);
 $queued=json_decode($mixed->GetBuffer('Queue'),true);
 runtimeCheck(count($queued)===2&&$queued[$doorRef]['target']['tilt']===0,'run from WebFront');
+runtimeCheck(array_keys($queued)===[$doorRef,$upper['ref']],'queue retains scene ordering');
+$reverseRun=clone $reversed;$reverseRun->SetBuffer('Queue','[]');
+$reverseRun->ExecuteScene($reverseGroup,'run');
+$reverseQueue=json_decode($reverseRun->GetBuffer('Queue'),true);
+runtimeCheck(array_keys($reverseQueue)===[$upper['ref'],$doorRef],'reverse queue ordering');
+$waiting=clone $reverseRun;
+$waitingQueue=$reverseQueue;
+$waitingQueue[$upper['ref']]['readAt']=time();
+$waitingQueue[$upper['ref']]['positionRead']='requested';
+$waiting->SetBuffer('Queue',json_encode($waitingQueue));
+$previousUpperUpdate=$updated[$upper['positionFeedback']];$beforeWait=$calls;
+$updated[$upper['positionFeedback']]=time()-10;
+$previousUpperValue=$vals[$upper['positionFeedback']];$vals[$upper['positionFeedback']]=0;
+$waiting->Dispatch();
+runtimeCheck($calls===$beforeWait,'second member does not overtake first member waiting for position feedback');
+$updated[$upper['positionFeedback']]=$previousUpperUpdate;$vals[$upper['positionFeedback']]=$previousUpperValue;
+
+$savedCalls=$calls;$oldUpper=$vals[$upper['positionFeedback']];$oldDoor=$vals[16071];
+$vals[$upper['positionFeedback']]=0;$vals[16071]=100;
+$reverseRun->Dispatch();
+runtimeCheck(count($calls)===count($savedCalls)+1&&end($calls)===[29009,true],'top member receives first actual drive telegram');
+$reverseRun->Dispatch();
+runtimeCheck(count($calls)===count($savedCalls)+2&&end($calls)===[20659,32],'second member receives next drive telegram without awaiting first end position');
+$vals[$upper['positionFeedback']]=$oldUpper;$vals[16071]=$oldDoor;$calls=$savedCalls;
+
 $probeScene=clone $mixed;
 $vals[$upper['positionFeedback']]=0;
 $probeScene->SetBuffer('Queue',json_encode([$upper['ref']=>$queued[$upper['ref']]]));

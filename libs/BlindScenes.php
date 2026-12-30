@@ -100,12 +100,32 @@ final class IJSNamedScenes
                 if($target['tilt']!==null&&empty($m['tiltSet']))throw new InvalidArgumentException($label.' – keine Lamelle, bitte -1 wählen.');
                 $targets[$ref]=$target;$keys[$ref]=[$key,$mode];
             }
-            ksort($targets);ksort($keys);
+            // Program member list is execution order, included in the route hash.
             $group='NAMED:'.hash('sha256',serialize([$name,$keys,$targets]));
             $out[$group]=['title'=>$name,'ident'=>'Named'.substr(hash('sha256','program:'.$name),0,24),
                 'refs'=>array_keys($targets),'targets'=>$targets,'modes'=>array_map(static fn($v)=>$v[1],$keys)];
         }
         return $out;
+    }
+
+    /** Copy all members and specific targets in their original order. */
+    public static function cloneProgram(string $programs,string $legacy,string $source,string $newName):array
+    {
+        $rows=self::rows($programs);
+        $name=self::title(['name'=>$newName]);
+        $sourceRow=null;
+        foreach($rows as $row){
+            if(mb_strtolower(self::title($row),'UTF-8')===mb_strtolower($name,'UTF-8'))
+                throw new InvalidArgumentException('Szenenname bereits vorhanden: '.$name);
+            if(self::title($row)===$source)$sourceRow=$row;
+        }
+        foreach(self::rows($legacy) as $row)
+            if(mb_strtolower(self::title($row),'UTF-8')===mb_strtolower($name,'UTF-8'))
+                throw new InvalidArgumentException('Szenenname bereits vorhanden: '.$name);
+        if($sourceRow===null)throw new InvalidArgumentException('Gespeicherte Ursprungsszene auswählen.');
+        $sourceRow['name']=$name;
+        $rows[]=$sourceRow;
+        return $rows;
     }
 
     public static function target(array $m,array $def,string $scene):?array

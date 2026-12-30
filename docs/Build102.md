@@ -1,0 +1,6 @@
+# Build 102 – Jalousieszenen sortieren und klonen
+
+- Szenen und Szenenmitglieder lassen sich per Drag & Drop umordnen; die Reihenfolge wird durch die normale Übernahme gespeichert. Die gespeicherten Mitglieder bestimmen Plan, Warteschlange und Reihenfolge der Fahrstarts. Ein erster wartender Statuslesevorgang bzw. eine erste nötige Lamellenbewegung darf nicht überholt werden. Pro Timer-Tick weiterhin höchstens ein Busbefehl; Endpositionen und Rückmeldungen werden wie bisher überwacht. Keine unnötigen Fahrten bei bestätigtem Ziel, Stopp und KNX-Schutz bleiben vorrangig.
+- Bestehende Programmszenen werden in ihrer bereits gespeicherten sichtbaren Reihenfolge verwendet. Die Szenenvariablen behalten ihren Ident; der technische Routen-Hash ändert sich bei einer geänderten Reihenfolge. Veraltete Befehle werden abgelehnt.
+- Gespeicherte Szene klonen: Ursprungsszene und neuen eindeutigen Namen auswählen. Alle Ziele, Profile und die Reihenfolge bleiben erhalten. Nur bei gespeicherter, unveränderter Konfiguration und ohne ausstehende Fahr-/Rückmeldeaufträge. Die Aktion führt keine Fahrt aus.
+- Der verschachtelte Szeneneditor zeigt so viele Zeilen wie Jalousien verfügbar sind (mindestens 15). Andere verschachtelte editierbare Listen im gemeinsamen Formularhelfer werden ebenfalls großzügiger dimensioniert. Native Fenstergrenzen bleiben vom Symcon-Client abhängig.
