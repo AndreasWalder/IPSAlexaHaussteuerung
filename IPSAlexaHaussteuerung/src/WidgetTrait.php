@@ -23,6 +23,7 @@ trait IAHWidgetTrait
         $this->RegisterPropertyBoolean('GeneralFastStart',true);
         $this->RegisterPropertyInteger('WidgetModeStatusId',0);
         $this->RegisterPropertyInteger('WidgetBlindControllerID',0);
+        $this->RegisterPropertyBoolean('WidgetCentralBlinds',true);
         $this->RegisterPropertyInteger('WidgetBlindHomeSeconds',60);
         $this->RegisterPropertyString('WidgetBlindLayout','auto');
         $this->RegisterPropertyString('WidgetModeDayValue','true');
@@ -42,7 +43,7 @@ trait IAHWidgetTrait
         $this->WriteAttributeString($name,json_encode($value,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE));
     }
     /** Bounded, credential-free history. Only internal codes, known event types and short fingerprints. */
-    private function widgetDiagnostic(string $code,string $event='',string $kind='',string $key='',int $http=0,int $curl=0,?bool $session=null): void
+    private function widgetDiagnostic(string $code,string $event='',string $kind='',string $key='',int $http=0,int $curl=0,?bool $session=null,array $trace=[]): void
     {
         $lock='IAH.Widget.Diagnostics.'.$this->InstanceID;
         if(!IPS_SemaphoreEnter($lock,100)){IPS_LogMessage('AlexaWidgets','diagnostic_busy');return;}
@@ -51,8 +52,9 @@ trait IAHWidgetTrait
             $event=in_array($event,['Alexa.DataStore.PackageManager.UsagesInstalled','Alexa.DataStore.PackageManager.UpdateRequest','Alexa.DataStore.PackageManager.UsagesRemoved','Alexa.DataStore.PackageManager.InstallationError','Alexa.DataStore.DataStoreError','Alexa.Presentation.APL.UserEvent','Alexa.Presentation.APL.RuntimeError'],true)?$event:($event===''?'':'other');
             $row=['at'=>time(),'code'=>$code,'event'=>$event,'kind'=>in_array($kind,IAHWidgetManager::PACKAGES,true)?$kind:'','echo'=>preg_match('/^[a-f0-9]{64}$/D',$key)?substr($key,0,8):'',
                 'http'=>max(0,min(599,$http)),'curl'=>max(0,min(999,$curl)),'session'=>$session,'count'=>1];
+            $row+=array_intersect_key($trace,array_flip(['button','route','target','command','controller']));
             $history=$this->widgetRead('WidgetDiagnostics');$last=end($history);$repeated=false;
-            if(is_array($last)&&time()-($last['at']??0)<30&&array_diff_assoc(array_diff_key($row,['at'=>0,'count'=>0]),array_diff_key($last,['at'=>0,'count'=>0]))===[]){
+            if(is_array($last)&&time()-($last['at']??0)<30&&!$trace&&!isset($last['button'])&&array_diff_assoc(array_diff_key($row,['at'=>0,'count'=>0]),array_diff_key($last,['at'=>0,'count'=>0]))===[]){
                 $row['count']=(int)($last['count']??1)+1;array_pop($history);$repeated=true;
             }
             $history[]=$row;$this->widgetWrite('WidgetDiagnostics',array_slice($history,-200));
@@ -71,6 +73,7 @@ trait IAHWidgetTrait
             'skillIdConfigured'=>str_starts_with(trim($this->ReadPropertyString('WidgetSkillId')),'amzn1.ask.skill.'),'clientConfigured'=>trim($this->ReadPropertyString('WidgetClientId'))!=='','secretConfigured'=>$this->ReadPropertyString('WidgetClientSecret')!=='',
             'extendedBlindActionsAvailable'=>IAHWidgetManager::extendedBlindActionsAvailable(),'blindLayout'=>IAHWidgetManager::layout($this->ReadPropertyString('WidgetBlindLayout')),
             'patamiWidgetApiAvailable'=>function_exists('ACSWebHook_GetWidgetEventIntentId'),
+            'centralBlindGroups'=>$this->ReadPropertyBoolean('WidgetCentralBlinds'),
             'blindDetailsEnabled'=>$this->ReadPropertyBoolean('WidgetBlindDetailActions'),'blindControllerConfigured'=>$this->ReadPropertyInteger('WidgetBlindControllerID')>0,
             'registered'=>count($devices),'echoes'=>$echoes,'events'=>$recent,'diagnosticDeviceActions'=>0],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     }
@@ -158,7 +161,7 @@ trait IAHWidgetTrait
     }
     private function widgetDiagnosticRows(): array
     {
-        $rows=[];foreach(array_reverse($this->widgetRead('WidgetDiagnostics')) as $r)$rows[]=['time'=>date('d.m. H:i:s',(int)($r['at']??0)),'code'=>$r['code']??'','event'=>$r['event']??'','kind'=>$r['kind']??'','echo'=>$r['echo']??'','http'=>($r['http']??0)?:'','curl'=>($r['curl']??0)?:'','session'=>isset($r['session'])?($r['session']?'ja':'nein'):'—','count'=>(int)($r['count']??1)];return $rows;
+        $rows=[];foreach(array_reverse($this->widgetRead('WidgetDiagnostics')) as $r)$rows[]=['time'=>date('d.m. H:i:s',(int)($r['at']??0)),'code'=>$r['code']??'','button'=>$r['button']??'','route'=>$r['route']??'','target'=>$r['target']??'','command'=>$r['command']??'','event'=>$r['event']??'','kind'=>$r['kind']??'','echo'=>$r['echo']??'','http'=>($r['http']??0)?:'','curl'=>($r['curl']??0)?:'','session'=>isset($r['session'])?($r['session']?'ja':'nein'):'—','count'=>(int)($r['count']??1)];return $rows;
     }
 
     /** Configure only empty dedicated slots; no PROD rule/script creation and NO actuator action. */
@@ -185,11 +188,18 @@ trait IAHWidgetTrait
         }catch(Throwable $e){$this->widgetDiagnostic('binding_prepare_error');return 'Vorbereitung abgebrochen. Diagnose prüfen; Schaltfreigabe bleibt aus.';}
     }
 
+    private function widgetUsesController(string $name):bool
+    {
+        $central=$this->ReadPropertyBoolean('WidgetCentralBlinds')
+            &&preg_match('/^WidgetRule_blinds_(ALL|EG|OG)_[0-5]$/D',$name);
+        return $central||$this->ReadPropertyString($name)==='@controller';
+    }
+
     /** Native binding is slot-scoped, pinned to current real module configuration and actual report. */
     private function widgetNativeBinding(string $property,array $ctx,?string &$reason=null): ?array
     {
         $slot=IAHWidgetManager::slots()[$property]??null;
-        if(!$slot||$slot[0]!=='blinds'||!IAHWidgetManager::blindFloorVisible($slot[1])||$this->ReadPropertyString($property)!=='@controller'||!is_array($ctx['catalog']??null)){$reason='controller_binding_invalid';return null;}
+        if(!$slot||$slot[0]!=='blinds'||!IAHWidgetManager::blindFloorVisible($slot[1])||!$this->widgetUsesController($property)||!is_array($ctx['catalog']??null)){$reason='controller_binding_invalid';return null;}
         if(in_array($slot[3],['Mitte','Lüften','Stop'],true)&&!IAHWidgetManager::extendedBlindActionsAvailable()){$reason='widget_protocol_update_required';return null;}
         try{
             if(!IAHHouseMode::kernelReady()){$reason='kernel_not_ready';return null;}
@@ -414,13 +424,20 @@ trait IAHWidgetTrait
         foreach(['blinds'=>'Jalousien','lights'=>'Licht'] as $kind=>$label) {
             $panel=[['type'=>'CheckBox','name'=>$kind==='blinds'?'WidgetBlinds':'WidgetLights','caption'=>$label.' aktivieren'],
                 ['type'=>'Label','caption'=>'Status aus expliziten Rückmeldungen im PROD-RoomsCatalog. Aktionen nutzen bestätigte PROD-Sprachregeln oder explizit vorbereitete Modul-Zuordnungen. Ohne Zuordnung/Freigabe bleibt die Taste gesperrt.']];
+            if($kind==='blinds'){
+                $panel[]=['type'=>'CheckBox','name'=>'WidgetCentralBlinds','caption'=>'Ganzes Haus, EG und OG direkt über IPSJalousieSteuerung bedienen'];
+                $panel[]=['type'=>'Label','caption'=>'Bei aktiver Zentralsteuerung bleiben alte Gruppenregeln gespeichert und sind wirkungslos. Fehlt eine Freigabe, bleibt die Taste gesperrt. Hausmodus und Einzelszenen bleiben separat.'];
+            }
             $modeItems=[];
             foreach(IAHWidgetManager::slots() as $name=>$slot) {
                 if($slot[0]!==$kind||($kind==='blinds'&&!IAHWidgetManager::blindFloorVisible($slot[1])))continue;
                 $opts=$options;if($kind==='blinds')$opts[]=['caption'=>$slot[1]==='MODE'?'Automatisch: zentrale IPSHouseMode':'Automatisch: IPSJalousieSteuerung','value'=>'@controller'];$saved=$this->ReadPropertyString($name);
                 if($saved!==''&&!in_array($saved,array_column($opts,'value'),true))
                     $opts[]=['caption'=>'Nicht mehr freigegeben: '.$saved,'value'=>$saved];
-                $selector=['type'=>'Select','name'=>$name,'caption'=>$slot[2].' · '.$slot[3],'options'=>$opts];
+                $caption=$slot[2].' · '.$slot[3];
+                if($kind==='blinds'&&$slot[1]!=='MODE'&&$saved!==''&&$saved!=='@controller')
+                    $caption.=$this->widgetUsesController($name)?' · alte Sprachregel inaktiv':' · Sprachregel aktiv';
+                $selector=['type'=>'Select','name'=>$name,'caption'=>$caption,'options'=>$opts];
                 if($slot[1]==='MODE')$modeItems[]=$selector;else $panel[]=$selector;
             }
             if($kind==='blinds') {
@@ -443,7 +460,10 @@ trait IAHWidgetTrait
         }
         $bindingRows=[];foreach(IAHWidgetManager::slots() as $name=>$slot){
             if($slot[0]!=='blinds'||!IAHWidgetManager::blindFloorVisible($slot[1]))continue;$saved=$this->ReadPropertyString($name);$reason=null;
-            $status=$saved===''?'Nicht zugeordnet':($saved==='@controller'?($this->widgetNativeBinding($name,$ctx,$reason)!==null?'Modul bereit (zusätzliche Widget-Freigabe erforderlich)':($reason??'controller_not_ready')):'PROD-Sprachregel');
+            if($this->widgetUsesController($name)){
+                $status=$this->widgetNativeBinding($name,$ctx,$reason)!==null?'Modul bereit (Widget-Freigabe erforderlich)':($reason??'controller_not_ready');
+                if($saved!==''&&$saved!=='@controller')$status.=' · alte Regel inaktiv: '.$saved;
+            }else $status=$saved===''?'Nicht zugeordnet':'PROD-Sprachregel · '.$saved;
             $bindingRows[]=['target'=>$slot[2].' · '.$slot[3],'state'=>$status];
         }
         $items[]=['type'=>'ExpansionPanel','caption'=>'Zuordnungsprüfung (nur gespeicherte Einstellungen)','items'=>[['type'=>'List','caption'=>'Bereitschaft','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>[['name'=>'target','caption'=>'Schaltfläche','width'=>'auto','save'=>false],['name'=>'state','caption'=>'Bereitschaft / Sperrgrund','width'=>'auto','save'=>false]],'values'=>$bindingRows]]];
@@ -488,7 +508,7 @@ trait IAHWidgetTrait
         $items[]=['type'=>'Select','name'=>'WidgetDeviceLayout','caption'=>'Jalousien-Darstellung für gewählten Echo','options'=>$this->widgetLayoutOptions(true),'value'=>'inherit'];
         $items[]=['type'=>'Button','caption'=>'Darstellung für Echo speichern','onClick'=>'IAH_SetWidgetDeviceLayout($id, $WidgetSelectedDevice, $WidgetDeviceLayout);'];
         $items[]=['type'=>'Button','caption'=>'Echo- und Diagnoseliste neu laden','onClick'=>'IAH_RefreshWidgetPanel($id);'];
-        $diagCols=[];foreach(['time'=>'Zeit','code'=>'Ergebnis / Grund','event'=>'Ereignis','kind'=>'Widget','echo'=>'Echo','http'=>'HTTP','curl'=>'cURL','session'=>'Session','count'=>'Anzahl'] as $name=>$caption)$diagCols[]=['name'=>$name,'caption'=>$caption,'width'=>'auto','save'=>false];
+        $diagCols=[];foreach(['time'=>'Zeit','code'=>'Ergebnis / Grund','button'=>'Taste','route'=>'Ausführung','target'=>'Ziel','command'=>'Befehl','event'=>'Ereignis','kind'=>'Widget','echo'=>'Echo','http'=>'HTTP','curl'=>'cURL','session'=>'Session','count'=>'Anzahl'] as $name=>$caption)$diagCols[]=['name'=>$name,'caption'=>$caption,'width'=>'auto','save'=>false];
         $items[]=['type'=>'ExpansionPanel','caption'=>'Widget-Diagnose – letzte 200 Ereignisse','items'=>[
             ['type'=>'Label','caption'=>'Kein Eingang nach Antippen: Alexa/Gateway oder Installationsmodus prüfen. Standard-Anmeldung kann eine Skill-Session öffnen. Keine Zugangsdaten protokolliert.'],
             ['type'=>'List','name'=>'WidgetDiagnosticsView','caption'=>'Anmeldungen, Freigaben, Ablehnungen und Data Store','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$diagCols,'values'=>$this->widgetDiagnosticRows()],
@@ -696,7 +716,7 @@ trait IAHWidgetTrait
             $data['details']=$this->widgetBlindDetails($ctx,$read)['pages'];
             foreach($data['rows'] as &$row)foreach(array_keys(IAHWidgetManager::BLIND_SCENES) as $idx){
                 $property='WidgetRule_blinds_'.$row['id'].'_'.$idx;
-                if($this->ReadPropertyString($property)!=='@controller')continue;
+                if(!$this->widgetUsesController($property))continue;
                 $binding=$commandsAllowed?$this->widgetNativeBinding($property,$ctx):null;
                 $row['action'.$idx]=$binding!==null;$row['hash'.$idx]=$binding['hash']??'';
             }unset($row);
@@ -709,7 +729,7 @@ trait IAHWidgetTrait
                 if($key==='ALL')$data['details'][$key]=['title'=>'Ganzes Haus','parent'=>'home','rows'=>[]];
                 array_unshift($data['details'][$key]['rows'],$groupRow);
             }
-            foreach([0,1] as $idx){$property='WidgetRule_blinds_MODE_'.$idx;if($this->ReadPropertyString($property)!=='@controller')continue;
+            foreach([0,1] as $idx){$property='WidgetRule_blinds_MODE_'.$idx;if(!$this->widgetUsesController($property))continue;
                 $binding=$commandsAllowed?$this->widgetNativeBinding($property,$ctx):null;$data['mode']['action'.$idx]=$binding!==null;$data['mode']['hash'.$idx]=$binding['hash']??'';}
         }
         return $data;
@@ -846,12 +866,12 @@ trait IAHWidgetTrait
         if(strlen($json)>128*1024){$this->widgetDiagnostic('request_too_large');return '{}';}
         $lock='IAH.Widget.Registry.'.$this->InstanceID;
         if(!IPS_SemaphoreEnter($lock,1000)){$this->widgetDiagnostic('registry_busy');return '{}';}
-        $type='';$kind='';$key='';$session=null;
+        $type='';$kind='';$key='';$session=null;$trace=[];
         try {
             $env=json_decode($json,true,32,JSON_THROW_ON_ERROR);
             $e=(array)($env['request']??[]);$type=is_string($e['type']??null)?$e['type']:'';
             $session=is_string($env['session']['sessionId']??null)&&$env['session']['sessionId']!=='';
-            $log=function(string $code)use(&$type,&$kind,&$key,&$session):void{$this->widgetDiagnostic($code,$type,$kind,$key,0,0,$session);};
+            $log=function(string $code)use(&$type,&$kind,&$key,&$session,&$trace):void{$this->widgetDiagnostic($code,$type,$kind,$key,0,0,$session,$trace);};
             $log('request_received');
             if(!$this->ReadPropertyBoolean('WidgetEnabled')){$log('widget_system_disabled');return '{}';}
             if(!IAHWidgetManager::isEvent($e)){$log('unsupported_event');return '{}';}
@@ -894,6 +914,10 @@ trait IAHWidgetTrait
                 $this->widgetWrite('WidgetDevices',$devices);$log('widget_removed');$this->RefreshWidgetPanel();return '{}';
             }
             if($type!=='Alexa.Presentation.APL.UserEvent'||!is_array($args)||!array_is_list($args)){$log('event_arguments_invalid');return '{}';}
+            if($kind==='blinds'&&count($args)===6&&$args[2]==='rule'&&is_string($args[3])&&is_int($args[4])){
+                $slot=IAHWidgetManager::slots()['WidgetRule_blinds_'.$args[3].'_'.$args[4]]??null;
+                if($slot)$trace=['button'=>$slot[2].' · '.$slot[3],'route'=>'unverified'];
+            }
             if($d===null){$log('echo_not_registered');return '{}';}
             if(empty($d['approved'])){$log('echo_not_approved');return '{}';}
             if(!in_array($kind,$d['packages'],true)||!$this->widgetEnabled($kind)){$log('package_not_enabled');return '{}';}
@@ -987,6 +1011,8 @@ trait IAHWidgetTrait
                 $detail=$this->widgetBlindDetails($ctx,$read)['commands'][$args[5]]??null;
                 if($detail!==null){
                     if($detail['floor']!==$args[3]||$detail['index']!==$args[4]){$log('detail_scope_mismatch');return '{}';}
+                    $trace=['button'=>$detail['label'].' · '.($detail['scene']==='run'?'Ausführen':IAHWidgetManager::ACTIONS['blinds'][$args[4]]),
+                        'route'=>!empty($detail['officeKey'])?'office':'detail','target'=>$detail['group'],'command'=>$detail['scene'],'controller'=>$detail['instance']];
                     if(!empty($detail['officeKey'])){
                         $ok=function_exists('IJS_OfficeWidgetKey')&&IJS_OfficeWidgetKey($detail['instance'],$detail['group'],$detail['scene']);
                         $log($ok?'office_key_requested':'office_key_rejected');return '{}';
@@ -995,10 +1021,12 @@ trait IAHWidgetTrait
                     $log($ok?'controller_detail_accepted':'controller_detail_rejected');return '{}';
                 }
             }
-            if($this->ReadPropertyString($property)==='@controller'){
+            if($this->widgetUsesController($property)){
+                $trace['route']='controller';
                 $reason=null;$native=$this->widgetNativeBinding($property,$ctx,$reason);
                 if($native===null){$log($reason??'controller_not_ready');return '{}';}
                 if(!hash_equals($native['hash'],$args[5])){$log('action_hash_mismatch');return '{}';}
+                $trace+=['target'=>$native['group'],'command'=>$native['scene'],'controller'=>$native['instance']];
                 // The module itself revalidates all current safety conditions immediately before writing.
                 if($native['mode'])$ok=IHM_SetMode($native['instance'],$native['scene'])===true;
                 else $ok=str_ends_with(IJS_ExecuteScene($native['instance'],$native['group'],$native['scene']),'Aufträge vorgemerkt (noch nicht bestätigt).');
@@ -1008,11 +1036,13 @@ trait IAHWidgetTrait
             $r=IAHWidgetManager::rule($ctx['rules'],$this->ReadPropertyString($property));
             if($r===null){$log('rule_not_confirmed_or_missing');return '{}';}
             if(!hash_equals($r['hash'],$args[5])){$log('action_hash_mismatch');return '{}';}
+            if($kind==='blinds')$trace+=['target'=>$r['key'],'command'=>'voice_rule'];
+            if($kind==='blinds')$trace['route']='legacy';
             $result=IAHVoiceRuleEngine::run($ctx['rules'],$ctx['catalog'],$r['alias'],[
                 'forbiddenScriptIds'=>$this->voiceRuleForbiddenScripts($ctx['ids'],$ctx['catalogId']),
                 'recordAction'=>function(int $id,mixed $value):void{$this->RecordAlexaVariableAction($id,'Widget','RequestAction',json_encode($value,JSON_THROW_ON_ERROR));}]);
             $log(!empty($result['ok'])?'rule_action_accepted':'rule_action_rejected_or_partial');return '{}';
-        } catch(Throwable $error) {$this->widgetDiagnostic('event_exception',$type,$kind,$key,0,0,$session);return '{}';}
+        } catch(Throwable $error) {$this->widgetDiagnostic('event_exception',$type,$kind,$key,0,0,$session,$trace);return '{}';}
         finally{IPS_SemaphoreLeave($lock);}
     }
 }

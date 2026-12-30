@@ -214,7 +214,7 @@ final class IAHWidgetManager
                 }
                 $suffix=$scene==='run'?'Run':$i;
                 $result['action'.$suffix]=$hash!=='';$result['hash'.$suffix]=$hash;
-                if($hash!=='')$commands[$hash]=['instance'=>$controllerId,'floor'=>$floor,'index'=>$i,'group'=>$group,'scene'=>$scene]+($key?['officeKey'=>true]:[]);
+                if($hash!=='')$commands[$hash]=['label'=>$definition['title']??(str_starts_with($group,'ROOM:')?($live[$refs[0]]['roomLabel']??$group):($live[$refs[0]]['title']??$group)),'instance'=>$controllerId,'floor'=>$floor,'index'=>$i,'group'=>$group,'scene'=>$scene]+($key?['officeKey'=>true]:[]);
             }
             return $result;
         };
@@ -249,6 +249,22 @@ final class IAHWidgetManager
                     $progress=$report['progress']['devices'][$ref]??null;
                     if($controllerSelected&&$progress&&($progress['at']??0)>=($report['at']??time())-15*60){
                         $status=$progress['label'].($value!==null?' · '.$value.' %':'');
+                    }
+                    if($controllerSelected&&$value!==null&&is_int($item['closedPosition']??null)&&abs($value-$item['closedPosition'])<=2){
+                        $now=time();
+                        $age=$now-($item['states']['positionFeedback']['updated']??0);
+                        $tiltAge=$now-($item['states']['tiltFeedback']['updated']??0);
+                        $angle=IAHJalousieCore::percent($item['tilt']??null);
+                        $moving=($progress['state']??'')==='pending';
+                        $atTarget=!empty($item['ids']['tiltSet'])&&is_int($item['closedTilt']??null);
+                        $open=$atTarget&&$angle!==null&&abs($angle-$item['closedTilt'])>2;
+                        if($age<0||$age>300)$status='Stand alt · '.$value.' %'.($atTarget&&$angle!==null?' / '.$angle.' %':'');
+                        elseif(!$atTarget)$status='Position erreicht';
+                        elseif($angle===null||$tiltAge<0||$tiltAge>300)$status='Position erreicht · Lamellen prüfen';
+                        elseif($open)$status='Lamellen offen · '.$angle.' %';
+                        else $status='Vollständig geschlossen';
+                        if($moving)$status=$progress['label'].' · '.$status;
+                        elseif(($progress['state']??'')==='feedback_timeout'&&($progress['at']??0)>=$now-900)$status.=' · Timeout';
                     }
                     if($single)$status.=' · Einzeln / eigene Szene';
                     $devices[]=['title'=>$name,'status'=>$status,'next'=>'','floor'=>$floor]
