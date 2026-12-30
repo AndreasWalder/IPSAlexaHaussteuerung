@@ -46,7 +46,7 @@ trait RCCCatalogScalarValuesTrait
 
     public function ScanCatalogScalarValues(string $filter=''): void
     {
-        $this->SetBuffer('CatalogScalarFilterLast',$filter);
+        if(method_exists($this,'SetBuffer'))$this->SetBuffer('CatalogScalarFilterLast',$filter);
         try {
             [$id,$source,$catalog]=$this->systemTreeEditContext();
             $all=$this->rccScalarValueRows($catalog,$filter);
@@ -111,7 +111,7 @@ trait RCCCatalogScalarValuesTrait
             $this->WriteAttributeString('CatalogScalarRows','[]');
             $notice='Feld in EDIT gespeichert. Datentyp '.$type.' erhalten. '
                 .'PROD unverändert. Liste aktualisiert.';
-            $this->ScanCatalogScalarValues($this->GetBuffer('CatalogScalarFilterLast'));
+            $this->ScanCatalogScalarValues(method_exists($this,'GetBuffer')?(string)$this->GetBuffer('CatalogScalarFilterLast'):'');
             $this->refreshSystemTreeCatalog();
             $this->WriteAttributeString('CatalogScalarNotice',$notice);
             $this->rccBindingTrace('SCALAR_EDIT_SAVED',[
