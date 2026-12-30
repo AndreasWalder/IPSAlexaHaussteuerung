@@ -58,6 +58,7 @@ $updated=array_fill_keys(array_keys($vals),$now-1);
 function IPS_VariableProfileExists($n){return true;}
 function IPS_SetVariableProfileValues(...$args){}
 function IPS_SetVariableProfileAssociation(...$args){}
+function KNX_RequestStatus($instance){$GLOBALS['blindReads'][]=$instance;return true;}
 function IPS_GetKernelStartTime(){return $GLOBALS['boot'];}
 function IPS_GetInstanceListByModuleID($id){if($id===IAHJalousieCore::DPT5&&isset($GLOBALS['slatInstances']))return $GLOBALS['slatInstances'];return $id===IAHJalousieCore::MODULE?[800]:($id===IAHHouseMode::MODULE?($GLOBALS['centralInstances']??[]):[]);}
 function IPS_ScriptExists($id){if(isset($GLOBALS['digests'][$id]))return true;return in_array($id,[500,501,502,17062,49140,26758,44513,53510,28628],true)||isset($GLOBALS["bridgeScripts"][$id]);}
@@ -188,6 +189,13 @@ runtimeCheck($calls===[[201,100]],'one direct position command only');
 $module->Dispatch();runtimeCheck(count($calls)===1,'not retried while waiting feedback');
 $history=json_decode($module->attrs['CommandHistory'],true);
 runtimeCheck(end($history)['result']==='command_sent','sent history');
+$duplicate=clone $module;
+$originalMove=json_decode($duplicate->GetBuffer('Queue'),true)[$singleRef];
+$duplicate->ExecuteScene('DEVICE:'.$singleRef,'close');
+$kept=json_decode($duplicate->GetBuffer('Queue'),true)[$singleRef];
+runtimeCheck($kept['merged']===1&&$kept['batch']===$originalMove['batch']&&$kept['sentAt']===$originalMove['sentAt'],'same device goal keeps active floor deadline');
+$duplicate->Dispatch();
+runtimeCheck(count($calls)===1,'duplicate close does not cause a second write');
 $delayed=clone $module;
 $q=json_decode($delayed->GetBuffer('Queue'),true);
 runtimeCheck($q[$singleRef]['waitSeconds']===120,'existing timeout raised while learning');
@@ -522,7 +530,11 @@ $pilot->RequestAction(array_key_first(json_decode($pilot->attrs['SceneControls']
 runtimeCheck(count(json_decode($pilot->GetBuffer('Queue'),true))===2,'WebFront submits exact named scene');
 $dispatchProbe=clone $pilot;
 $oldCalls=$calls;
+// Require actual travel for this rate-limit check. Closed feedback can now skip the write.
+$beforeDoor=$vals[16071];$beforeUpper=$vals[$upper['positionFeedback']];
+$vals[16071]=$vals[$upper['positionFeedback']]=0;
 $dispatchProbe->Dispatch();
+$vals[16071]=$beforeDoor;$vals[$upper['positionFeedback']]=$beforeUpper;
 runtimeCheck(count($calls)===count($oldCalls)+1&&in_array(end($calls)[0],[20659,$upper['positionSet']],true),'one named device per tick');
 $calls=$oldCalls;
 $pilot->props['NamedScenes']=json_encode([$members[1]]);
@@ -556,6 +568,25 @@ $queued=json_decode($mixed->GetBuffer('Queue'),true);
 runtimeCheck(count($queued)===2&&$queued[$doorRef]['target']['tilt']===0,'run from WebFront');
 $oldCalls=$calls;$oldPosition=$vals[16071];$oldUpdated=$updated[16071];
 $mixed->SetBuffer('Queue',json_encode([$doorRef=>$queued[$doorRef]]));
+$fast=clone $mixed;
+$vals[16071]=32;$updated[16071]=time();
+$fast->Dispatch();$fast->Dispatch();
+runtimeCheck(count($calls)===count($oldCalls)+1&&end($calls)===[40778,0],'fresh position skips height write and permits zero tilt');
+$calls=$oldCalls;
+$stale=clone $mixed;$updated[16071]=time()-3600;
+$GLOBALS['blindReads']=[];
+$stale->Dispatch();
+runtimeCheck(!$GLOBALS['blindReads']&&end($calls)===[20659,32],'reading disabled, stale height cannot authorize tilt');
+$calls=$oldCalls;
+$readProbe=clone $mixed;$parent=IPS_GetParent(16071);
+$cfgs[$parent]['CapabilityRead']=true;
+$readProbe->Dispatch();$readProbe->Dispatch();
+runtimeCheck($GLOBALS['blindReads']===[$parent]&&$calls===$oldCalls,'one targeted read and no immediate write');
+$updated[16071]=time();
+$readProbe->Dispatch();$readProbe->Dispatch();
+runtimeCheck(count($calls)===count($oldCalls)+1&&end($calls)===[40778,0],'fresh read response enables direct tilt');
+unset($cfgs[$parent]['CapabilityRead']);
+$calls=$oldCalls;$vals[16071]=$oldPosition;$updated[16071]=$oldUpdated;
 $mixed->Dispatch();
 runtimeCheck(end($calls)===[20659,32],'position sent before tilt');
 $sent=json_decode($mixed->GetBuffer('Queue'),true)[$doorRef]['sentAt'];

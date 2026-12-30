@@ -725,6 +725,13 @@ class IPSJalousieSteuerung extends IPSModule
                 unset($watch[$ref]);
                 if(isset($queue[$ref])){
                     $prev=$queue[$ref];
+                    // Keep the original deadline, scope and feedback when the same move is already underway.
+                    if($scene!=='stop'&&$prev['seal']===$p['seal']&&$prev['target']===$p['target']
+                        &&($group===$prev['group']||(!str_starts_with($group,'NAMED:')&&!str_starts_with($prev['group'],'NAMED:')))){
+                        $queue[$ref]['merged']=($prev['merged']??0)+1;
+                        continue;
+                    }
+                    $p['requireNew']=true;
                     $history[]=$prev+['at'=>time(),'result'=>'replaced','mappingSeal'=>$prev['seal']];
                     $changed=true;
                 }
@@ -734,7 +741,7 @@ class IPSJalousieSteuerung extends IPSModule
             $this->SetBuffer('LateWatch',IAHLightingCatalog::json($watch));
             $queue=$scene==='stop'?$new+$queue:array_replace($queue,$new);
             $this->SetBuffer('Queue',IAHLightingCatalog::json($queue));
-            $this->SetTimerInterval('Dispatch',1000);
+            if($new)$this->SetTimerInterval('Dispatch',1000);
             $message=count($ready).' Aufträge vorgemerkt (noch nicht bestätigt).';
             $this->SetValue('LastCommand',$message);return $message;
         }catch(Throwable $e){return 'Auftrag abgelehnt: '.$e->getMessage();}
@@ -787,6 +794,33 @@ class IPSJalousieSteuerung extends IPSModule
         }finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
     }
 
+    // Only read the separate, verified KNX feedback instance during an explicit action.
+    private function requestBlindFeedback(int $feedback,int $command):string
+    {
+        if(!$feedback||$feedback===$command||!function_exists('KNX_RequestStatus'))return 'unavailable';
+        try{
+            $info=IAHJalousieRuntime::metadata($feedback);
+            if(empty($info['receive'])||empty($info['parent'])||!preg_match('~^2/4/[0-9]+$~D',$info['ga']??'')
+                ||!in_array($info['module'],[IAHJalousieCore::DPT5,IAHJalousieCore::DPT20],true)
+                ||$info['ga']===(IAHJalousieRuntime::metadata($command)['ga']??''))return 'invalid_source';
+            $parent=$info['parent'];
+            $cfg=json_decode(IPS_GetConfiguration($parent),true);
+            if(($cfg['CapabilityRead']??false)!==true)return 'reading_disabled';
+            if((IPS_GetInstance($parent)['InstanceStatus']??0)!==102||IPS_HasChanges($parent))return 'not_ready';
+            return KNX_RequestStatus($parent)?'requested':'rejected';
+        }catch(Throwable $e){return 'read_error';}
+    }
+
+    private function currentTarget(array $state,int $command,int $target,int $now):bool
+    {
+        $at=$state['updated']??0;
+        if(!IJSBlindProgress::matches($state,max($now-301,IPS_GetKernelStartTime()),$now,$target))return false;
+        $last=IAHJalousieRuntime::read($command);
+        if(($last['updated']??0)<=$at)return true;
+        $value=IAHJalousieCore::percent($last['value']??null);
+        return $value!==null&&abs($value-$target)<=2;
+    }
+
     public function Dispatch(): void
     {
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,100))return;
@@ -827,26 +861,59 @@ class IPSJalousieSteuerung extends IPSModule
                         if(!$isTilt&&$target['tilt']!==null){$p['stage']='tilt';continue;}
                         $reason='feedback_target_observed';
                     }elseif($now-$p['sentAt']>($isTilt?$timeout:$p['waitSeconds']))$reason='feedback_timeout';
+                    elseif(!$sent&&$isTilt&&!isset($p['tiltRead'])&&$now-$p['sentAt']>=4){
+                        $p['tiltRead']=$this->requestBlindFeedback($m['tiltFeedback'],$m['tiltSet']);
+                        $sent=$p['tiltRead']==='requested';
+                    }
                 }elseif(!$sent){
                     $id=0;$value=null;
                     if(!empty($target['stop'])){$id=$m['stop'];$value=true;}
-                    elseif($stage==='send'){$id=$m['positionSet'];$value=$target['position'];}
+                    elseif($stage==='send'){
+                        $p['positionSource']=$m['positionFeedback'];
+                        $p['tiltSource']=$m['tiltFeedback']??0;
+                        $initial=IAHJalousieRuntime::read($m['positionFeedback']);
+                        $p['startPosition']=IAHJalousieCore::percent($initial['value']??null);
+                        $p['waitSeconds']=IJSBlindProgress::timing($results,$ref,$p['seal'],$timeout)['waitSeconds'];
+                        $canReuse=empty($p['requireNew'])&&$m['positionFeedback']!==$m['positionSet'];
+                        if($canReuse&&$this->currentTarget($initial,$m['positionSet'],$target['position'],$now)){
+                            $p['positionOK']=true;
+                            $p['positionReused']=true;
+                            $p['positionConfirmedAt']=$initial['updated'];
+                            $p['observed']['position']=['value'=>$initial['value'],'updated'=>$initial['updated']];
+                            if($target['tilt']===null)$reason='feedback_target_observed';
+                            else{$p['stage']='tilt';continue;}
+                        }else{
+                            if($canReuse&&($initial['updated']??0)<$now-300&&!isset($p['positionRead'])){
+                                $p['positionRead']=$this->requestBlindFeedback($m['positionFeedback'],$m['positionSet']);
+                                if($p['positionRead']==='requested'){
+                                    $p['readAt']=$now;$sent=true;continue;
+                                }
+                            }
+                            if(isset($p['readAt'])&&$now-$p['readAt']<4&&($initial['updated']??0)<$p['readAt'])continue;
+                            $id=$m['positionSet'];$value=$target['position'];
+                        }
+                    }
                     elseif($stage==='tilt'){
                         $state=IAHJalousieRuntime::read($m['positionFeedback']);$position=IAHJalousieCore::percent($state['value']??null);
-                        if($position===null||abs($position-$target['position'])>2||($state['updated']??0)<=$p['sentAt'])$reason='position_not_confirmed';
-                        else{$id=$m['tiltSet'];$value=$target['tilt'];}
+                        $valid=!empty($p['positionReused'])
+                            ?$this->currentTarget($state,$m['positionSet'],$target['position'],$now)
+                            :($position!==null&&abs($position-$target['position'])<=2&&($state['updated']??0)>$p['sentAt']);
+                        if(!$valid){$p['positionOK']=false;$reason='position_not_confirmed';}
+                        else{
+                            $angle=[];
+                            if(!empty($m['tiltFeedback'])&&$m['tiltFeedback']!==$m['tiltSet']){
+                                $encoding=IAHJalousieCore::slatEncoding($meta($m['tiltFeedback']));
+                                if($encoding!=='')$angle=IAHJalousieCore::slatValue(IAHJalousieRuntime::read($m['tiltFeedback']),$encoding);
+                            }
+                            if(($angle['updated']??0)>=($state['updated']??0)&&$this->currentTarget($angle,$m['tiltSet'],$target['tilt'],$now)){
+                                $p['tiltOK']=true;$p['observed']['tilt']=$angle;$reason='feedback_target_observed';
+                            }else{$id=$m['tiltSet'];$value=$target['tilt'];}
+                        }
                     }else $reason='unknown_stage';
                     if(!$reason&&$id>0&&$value!==null){
                         $sent=true;
                         // Never write feedback or run legacy scripts.
                         try{
-                            if($stage==='send'&&empty($target['stop'])){
-                                $p['positionSource']=$m['positionFeedback'];
-                                $p['tiltSource']=$m['tiltFeedback']??0;
-                                $initial=IAHJalousieRuntime::read($m['positionFeedback']);
-                                $p['startPosition']=IAHJalousieCore::percent($initial['value']??null);
-                                $p['waitSeconds']=IJSBlindProgress::timing($results,$ref,$p['seal'],$timeout)['waitSeconds'];
-                            }
                             if(!RequestAction($id,$value))$reason='command_rejected';
                             else{
                                 $this->SetBuffer('DeviceActions',(string)((int)$this->GetBuffer('DeviceActions')+1));
@@ -869,7 +936,7 @@ class IPSJalousieSteuerung extends IPSModule
                         $this->SetBuffer('LateWatch',IAHLightingCatalog::json($watch));
                     }
                     $results[]=array_intersect_key($p,array_flip(['batch','sceneTitle','positionSent','positionSource','tiltSource',
-                        'waitSeconds','startPosition','travelSeconds','positionOK','tiltOK']))+
+                        'waitSeconds','startPosition','travelSeconds','positionOK','tiltOK','positionRead','tiltRead','positionReused','positionConfirmedAt','merged']))+
                         ['at'=>$now,'ref'=>$ref,'title'=>$p['title'],'scene'=>$p['scene'],'result'=>$reason,
                         'mappingSeal'=>$p['seal'],'group'=>$p['group'],'stage'=>$stage,'queued'=>$p['queued'],'sentAt'=>$p['sentAt']??null,'target'=>$target,'observed'=>$p['observed']??[]];
                     $dirty=true;
@@ -939,6 +1006,8 @@ class IPSJalousieSteuerung extends IPSModule
             foreach($inspect as $m){
                 $ref=$m['ref'];$issues=$this->blockers($m,$live,$duplicates,$approved,$c,false);
                 foreach($report['items'] as &$item)if($item['ref']===$ref){
+                    $item['closedPosition']=IAHJalousieCore::percent($m['closedPosition']??null);
+                    $item['closedTilt']=IAHJalousieCore::percent($m['closedTilt']??null);
                     $item['travel']=IJSBlindProgress::timing($history,$ref,$approved[$ref]??'',$this->ReadPropertyInteger('TravelTimeout'));
                     $item['activationBlockers']=$issues;
                     $windHold=(bool)array_intersect(['house_wind_hold','office_wind_hold'],$issues);

@@ -27,7 +27,7 @@ final class IJSBlindProgress
     public static function measured(array $p,int $updated):?int
     {
         $start=$p['startPosition']??null;
-        if($start===null||abs($start-$p['target']['position'])<=2)return null;
+        if(!empty($p['positionReused'])||$start===null||abs($start-$p['target']['position'])<=2)return null;
         $seconds=$updated-$p['positionSent'];
         return $seconds>=2&&$seconds<=300?$seconds:null;
     }
@@ -43,9 +43,10 @@ final class IJSBlindProgress
     public static function late(array $event,array $position,array $tilt,int $now):array
     {
         $target=$event['target'];
-        $pos=self::matches($position,$event['positionSent'],$now,$target['position']);
+        $after=$event['positionSent']??max(($event['positionConfirmedAt']??0)-1,$now-301);
+        $pos=self::matches($position,$after,$now,$target['position']);
         $angle=$target['tilt']??null;
-        $slat=$angle!==null&&self::matches($tilt,$event['sentAt']??$event['positionSent'],$now,$angle);
+        $slat=$angle!==null&&self::matches($tilt,$event['sentAt']??$after,$now,$angle);
         if($pos){
             $event['observed']['position']=['value'=>$position['value'],'updated'=>$position['updated']];
             $event['travelSeconds']??=self::measured($event,$position['updated']);
@@ -68,7 +69,7 @@ final class IJSBlindProgress
         $tilt=!empty($event['tiltOK']);
         $label=match($state){
             'pending'=>match($event['stage']){
-                'send'=>'Wartet','wait_position'=>'Fahrt angefordert',default=>'Lamelle angefordert'
+                'send'=>isset($event['readAt'])?'KNX-Abfrage':'Wartet','wait_position'=>'Fahrt angefordert',default=>'Position erreicht · Lamelle angefordert'
             },
             'feedback_target_observed'=>'Ziel erreicht',
             'feedback_late'=>'Ziel verspätet',
