@@ -878,7 +878,7 @@ class IPSJalousieSteuerung extends IPSModule
                         if($canReuse&&$this->currentTarget($initial,$m['positionSet'],$target['position'],$now)){
                             $p['positionOK']=true;
                             $p['positionReused']=true;
-                            $p['positionSent']=$initial['updated']-1;
+                            $p['positionConfirmedAt']=$initial['updated'];
                             $p['observed']['position']=['value'=>$initial['value'],'updated'=>$initial['updated']];
                             if($target['tilt']===null)$reason='feedback_target_observed';
                             else{$p['stage']='tilt';continue;}
@@ -936,7 +936,7 @@ class IPSJalousieSteuerung extends IPSModule
                         $this->SetBuffer('LateWatch',IAHLightingCatalog::json($watch));
                     }
                     $results[]=array_intersect_key($p,array_flip(['batch','sceneTitle','positionSent','positionSource','tiltSource',
-                        'waitSeconds','startPosition','travelSeconds','positionOK','tiltOK','positionRead','tiltRead','positionReused','merged']))+
+                        'waitSeconds','startPosition','travelSeconds','positionOK','tiltOK','positionRead','tiltRead','positionReused','positionConfirmedAt','merged']))+
                         ['at'=>$now,'ref'=>$ref,'title'=>$p['title'],'scene'=>$p['scene'],'result'=>$reason,
                         'mappingSeal'=>$p['seal'],'group'=>$p['group'],'stage'=>$stage,'queued'=>$p['queued'],'sentAt'=>$p['sentAt']??null,'target'=>$target,'observed'=>$p['observed']??[]];
                     $dirty=true;

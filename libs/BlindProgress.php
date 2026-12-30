@@ -43,9 +43,10 @@ final class IJSBlindProgress
     public static function late(array $event,array $position,array $tilt,int $now):array
     {
         $target=$event['target'];
-        $pos=self::matches($position,$event['positionSent'],$now,$target['position']);
+        $after=$event['positionSent']??max(($event['positionConfirmedAt']??0)-1,$now-301);
+        $pos=self::matches($position,$after,$now,$target['position']);
         $angle=$target['tilt']??null;
-        $slat=$angle!==null&&self::matches($tilt,$event['sentAt']??$event['positionSent'],$now,$angle);
+        $slat=$angle!==null&&self::matches($tilt,$event['sentAt']??$after,$now,$angle);
         if($pos){
             $event['observed']['position']=['value'=>$position['value'],'updated'=>$position['updated']];
             $event['travelSeconds']??=self::measured($event,$position['updated']);

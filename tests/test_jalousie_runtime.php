@@ -530,7 +530,11 @@ $pilot->RequestAction(array_key_first(json_decode($pilot->attrs['SceneControls']
 runtimeCheck(count(json_decode($pilot->GetBuffer('Queue'),true))===2,'WebFront submits exact named scene');
 $dispatchProbe=clone $pilot;
 $oldCalls=$calls;
+// Require actual travel for this rate-limit check. Closed feedback can now skip the write.
+$beforeDoor=$vals[16071];$beforeUpper=$vals[$upper['positionFeedback']];
+$vals[16071]=$vals[$upper['positionFeedback']]=0;
 $dispatchProbe->Dispatch();
+$vals[16071]=$beforeDoor;$vals[$upper['positionFeedback']]=$beforeUpper;
 runtimeCheck(count($calls)===count($oldCalls)+1&&in_array(end($calls)[0],[20659,$upper['positionSet']],true),'one named device per tick');
 $calls=$oldCalls;
 $pilot->props['NamedScenes']=json_encode([$members[1]]);
@@ -565,7 +569,7 @@ runtimeCheck(count($queued)===2&&$queued[$doorRef]['target']['tilt']===0,'run fr
 $oldCalls=$calls;$oldPosition=$vals[16071];$oldUpdated=$updated[16071];
 $mixed->SetBuffer('Queue',json_encode([$doorRef=>$queued[$doorRef]]));
 $fast=clone $mixed;
-$vals[16071]=32;$updated[16071]=time()-15;
+$vals[16071]=32;$updated[16071]=time();
 $fast->Dispatch();$fast->Dispatch();
 runtimeCheck(count($calls)===count($oldCalls)+1&&end($calls)===[40778,0],'fresh position skips height write and permits zero tilt');
 $calls=$oldCalls;
