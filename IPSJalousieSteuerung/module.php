@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/JalousieRuntime.php';
 require_once __DIR__.'/../libs/BlindProgress.php';
 require_once __DIR__.'/../libs/JalousieMigration.php';
@@ -21,6 +22,7 @@ require_once __DIR__.'/../libs/BlindFinalCatalog.php';
 
 class IPSJalousieSteuerung extends IPSModule
 {
+    use IAHFormRefresh;
     use IJSBlindVoice, IJSBlindFinalCatalog, IJSBlindCleanup, IAHOfficeTransfer, IAHBlindViews, IAHKitchenTransfer, IAHHouseTransfer;
     private const VIEW_PARENTS=['EG'=>59*1000+828,'OG'=>54*1000+819];
     private const VIEW_COMMANDS=[0=>'open',100=>'close',50=>'middle',70=>'vent',888=>'shade',999=>'stop'];
@@ -254,9 +256,9 @@ class IPSJalousieSteuerung extends IPSModule
         if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
-            if(IPS_HasChanges($this->InstanceID))return 'Änderungen zuerst übernehmen und neu öffnen.';
+            if(IPS_HasChanges($this->InstanceID))return 'Änderungen zuerst übernehmen.';
             $plan=$this->housePreparation();
-            if(!hash_equals($plan['token'],$token))return 'Vorschau veraltet. Bitte neu öffnen.';
+            if(!hash_equals($plan['token'],$token))return 'Vorschau veraltet. Bitte Vorschau erneut prüfen.';
             if(!$plan['changes']&&!$plan['added'])return 'Keine Ergänzungen.';
             $backup=json_decode($this->ReadAttributeString('MappingBackups'),true)?:[];
             $backup[]=['at'=>date(DATE_ATOM),'catalogHash'=>$plan['hash'],'mappings'=>$plan['original'],
@@ -265,7 +267,7 @@ class IPSJalousieSteuerung extends IPSModule
             foreach($plan['changes'] as $name=>$value)IPS_SetProperty($this->InstanceID,$name,$value);
             if($plan['added'])IPS_SetProperty($this->InstanceID,'Mappings',IAHLightingCatalog::json($plan['rows']));
             IPS_ApplyChanges($this->InstanceID);
-            return count($plan['changes']).' Wetter-/Sonnenwerte und '.$plan['added'].' Raumzuordnungen ergänzt. Instanz neu öffnen.';
+            return count($plan['changes']).' Wetter-/Sonnenwerte und '.$plan['added'].' Raumzuordnungen ergänzt. Anzeige wird aktualisiert.';
         }catch(Throwable $e){return 'Vorbereitung fehlgeschlagen: '.$e->getMessage();}
         finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
     }
@@ -347,7 +349,7 @@ class IPSJalousieSteuerung extends IPSModule
         if($this->ReadPropertyBoolean('ControlEnabled'))return 'Zuerst manuelle Jalousiesteuerung deaktivieren.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
-            $c=$this->migrationContext();if(!hash_equals($c['token'],$token))throw new RuntimeException('Vorschau veraltet. Formular neu laden.');
+            $c=$this->migrationContext();if(!hash_equals($c['token'],$token))throw new RuntimeException('Vorschau veraltet. Vorschau erneut prüfen.');
             if(!$c['plan']['changes'])return 'Keine vollständigen Zuordnungen verfügbar.';
             $edit=$c['edit'];$prod=$c['prod'];$old=(string)IPS_GetScriptContent($edit);
             if(hash('sha256',$old)!==$c['editHash']||hash('sha256',(string)IPS_GetScriptContent($prod))!==$c['prodHash'])throw new RuntimeException('Katalog seit Vorschau geändert.');
@@ -600,7 +602,7 @@ class IPSJalousieSteuerung extends IPSModule
         if($this->houseModeState()!=='')return 'Zuerst Hausübernahme zurücknehmen.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
-            if($enable&&IPS_HasChanges($this->InstanceID))return 'Zuerst Änderungen übernehmen und neu öffnen.';
+            if($enable&&IPS_HasChanges($this->InstanceID))return 'Zuerst Änderungen übernehmen.';
             $check=$this->officeReleaseCheck();
             if(!$enable)return IAHLightingCatalog::json($check);
             if($check['missing'])return 'Gesperrt: '.implode(', ',$check['missing']);
@@ -1399,7 +1401,7 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'Label','caption'=>'Nur „Eigene Werte“ verwendet die beiden Prozentfelder. Lamelle -1 lässt sie unverändert, 0 ist ein echtes Ziel. Wintergarten-Tür nur nach ausdrücklicher Auswahl.'],
             ['type'=>'List','name'=>'ScenePrograms','caption'=>'Szenen','rowCount'=>5,'add'=>true,'delete'=>true,'columns'=>[
                 $nameColumn,['name'=>'members','caption'=>'Jalousien und Ziele','width'=>'auto','save'=>true,'add'=>[],'edit'=>$memberList]]],
-            ['type'=>'Label','caption'=>'Eigene Profile hier speichern, übernehmen und die Konfiguration neu öffnen. Änderungen wirken in allen Szenen mit diesem Profil.'],
+            ['type'=>'Label','caption'=>'Eigene Profile hier speichern, und übernehmen. Änderungen wirken in allen Szenen mit diesem Profil.'],
             ['type'=>'List','name'=>'SceneProfiles','caption'=>'Wiederverwendbare Profile','rowCount'=>3,'add'=>true,'delete'=>true,
                 'columns'=>[array_replace($nameColumn,['width'=>'auto']),$positionColumn,$tiltColumn]],
             ['type'=>'Label','caption'=>$summary.' · WebFront: „Szene · Name“ verlinken. Umbenennen oder Entfernen löscht die bisherige Szenenvariable.']
@@ -1467,18 +1469,18 @@ class IPSJalousieSteuerung extends IPSModule
                 ['type'=>'List','caption'=>'Altinstanzen laut letzter Analyse','rowCount'=>6,'add'=>false,'delete'=>false,'columns'=>$legacyCols,'values'=>$legacyRows],
                 ['type'=>'Button','caption'=>'Alte Blind Controller stilllegen','enabled'=>$this->houseModeState()==='manual',
                     'confirm'=>'Bei Stillstand alte Automatiken ausschalten und nur bei Lamellenfehlern die alte Lamellen-ID sichern und lösen? KNX und neue Steuerung bleiben erhalten.',
-                    'onClick'=>'echo IJS_HouseTransfer($id, "retireOld");'],
+                    'onClick'=>'echo IJS_HouseTransfer($id, "retireOld"); IJS_RefreshConfigurationForm($id);'],
                 ['type'=>'Button','caption'=>'Alte Lamellenzuordnungen wiederherstellen','enabled'=>$this->ReadAttributeString('LegacySlats')!=='[]',
                     'confirm'=>'Gesicherte Zuordnungen in den alten Instanzen wiederherstellen? Frühere Fehler können zurückkehren. Die Automatik bleibt aus.',
-                    'onClick'=>'echo IJS_HouseTransfer($id, "restoreOld");'],
+                    'onClick'=>'echo IJS_HouseTransfer($id, "restoreOld"); IJS_RefreshConfigurationForm($id);'],
                 ['type'=>'Label','caption'=>isset($audit['at'])?'Kontrolle '.date('H:i:s',$audit['at']).' · Aktionen '.$audit['actions'].'/26 · Links '.$audit['links'].'/26 · pausierte Ereignisse '.$audit['paused'].'/58 '.implode(', ',$audit['issues']):'Noch keine aktuelle Übernahmekontrolle'],
                 ['type'=>'Label','caption'=>'Stand: '.($this->houseModeState()?:'bisherige Steuerung').' · Nur manuelle Bedienung. Keine automatische Windfahrt. Beide Wohnzimmer-Schiebetürkontakte werden gemeinsam geprüft.'],
                 ['type'=>'Label','caption'=>'Mitte wie bisher 44 % bei Rollläden und 50 % bei Raffstores, Lüften 70 % (eigene Vorgaben bleiben). 58 Anzeigeereignisse werden pausiert.'],
                 ['type'=>'Button','caption'=>'Übernahme vorab prüfen (optional)','onClick'=>'echo IJS_HouseTransfer($id, "check");'],
                 ['type'=>'Button','caption'=>'Alle 26 Jalousien übernehmen','enabled'=>!$this->houseSnapshot(),
                     'confirm'=>'Ich bestätige Stillstand und freie Fahrwege, geprüfte KNX-Aktorsperren, Türkontakte (Aus = geschlossen) und keine konkurrierende Automatik. Alle manuellen Eingänge einschließlich Gruppen und Alexa umstellen, Büro-Test beenden und Stopp Wohnzimmer Ost korrigieren? Keine Fahrt.',
-                    'onClick'=>'echo IJS_HouseTransfer($id, "confirmedManual");'],
-                ['type'=>'Button','caption'=>'Gesamte Hausübernahme zurücknehmen','enabled'=>(bool)$this->houseSnapshot(),'confirm'=>'Bei Stillstand alle bisherigen Aktionen, Anzeigeereignisse, Verknüpfungen und Modulzuordnungen wiederherstellen?','onClick'=>'echo IJS_HouseTransfer($id, "restore");']
+                    'onClick'=>'echo IJS_HouseTransfer($id, "confirmedManual"); IJS_RefreshConfigurationForm($id);'],
+                ['type'=>'Button','caption'=>'Gesamte Hausübernahme zurücknehmen','enabled'=>(bool)$this->houseSnapshot(),'confirm'=>'Bei Stillstand alle bisherigen Aktionen, Anzeigeereignisse, Verknüpfungen und Modulzuordnungen wiederherstellen?','onClick'=>'echo IJS_HouseTransfer($id, "restore"); IJS_RefreshConfigurationForm($id);']
             ]],
             ['type'=>'ExpansionPanel','caption'=>'Lamellenrückmeldungen – 21 Raffstores','items'=>[
                 ['type'=>'Label','caption'=>'DPT 5.001 und bestätigte Byte-Instanzen. Nur lesend. Bei aktiver Emulation kann der Wert lokal gesetzt worden sein.'],
@@ -1487,15 +1489,15 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'ExpansionPanel','caption'=>'Küche Fenster – Altaktion und zwei Anzeigeereignisse','items'=>[
                 ['type'=>'Label','caption'=>'Küche Fenster Auto ausschalten. Erst nach geprüfter Einzelfreigabe und bei Stillstand übernehmen. Zustand: '.($this->kitchenBackup()['state']??'bisheriges Skript')],
                 ['type'=>'Button','caption'=>'Übergabe prüfen','onClick'=>'echo IJS_KitchenTransfer($id, "check");'],
-                ['type'=>'Button','caption'=>'Küche Fenster übernehmen','confirm'=>'Bei Stillstand Altaktion sichern und Anzeigeereignisse pausieren?','onClick'=>'echo IJS_KitchenTransfer($id, "apply");'],
-                ['type'=>'Button','caption'=>'Küche Fenster wiederherstellen','confirm'=>'Bei Stillstand ursprüngliche Aktion, Link und Ereigniszustände wiederherstellen?','onClick'=>'echo IJS_KitchenTransfer($id, "restore");']
+                ['type'=>'Button','caption'=>'Küche Fenster übernehmen','confirm'=>'Bei Stillstand Altaktion sichern und Anzeigeereignisse pausieren?','onClick'=>'echo IJS_KitchenTransfer($id, "apply"); IJS_RefreshConfigurationForm($id);'],
+                ['type'=>'Button','caption'=>'Küche Fenster wiederherstellen','confirm'=>'Bei Stillstand ursprüngliche Aktion, Link und Ereigniszustände wiederherstellen?','onClick'=>'echo IJS_KitchenTransfer($id, "restore"); IJS_RefreshConfigurationForm($id);']
             ]],
             ['type'=>'ExpansionPanel','caption'=>'Einzelübernahme – Büro und Küche Fenster zuerst','items'=>[
                 ['type'=>'Label','caption'=>'Gespeicherte Zuordnung prüfen. Für Büro den eigenen Übergabedialog verwenden. Alte Automatik je Kanal separat ablösen und Schutz prüfen.'],
                 ['type'=>'Select','name'=>'SingleRef','caption'=>'Jalousie','options'=>array_merge([['caption'=>'Bitte auswählen','value'=>'']],$choices),'value'=>''],
                 ['type'=>'Button','caption'=>'Kanal und Lamellenquellen prüfen','onClick'=>'echo IJS_SingleBlind($id, (string)$SingleRef, "check");'],
-                ['type'=>'Button','caption'=>'Nur diese Jalousie freigeben','confirm'=>'Zuordnung, Schutz, Stillstand und Ablösung der alten Steuerung geprüft?','onClick'=>'echo IJS_SingleBlind($id, (string)$SingleRef, "approve");'],
-                ['type'=>'Button','caption'=>'Einzelfreigabe zurücknehmen und Link zurücksetzen','confirm'=>'Bei Stillstand das bisherige Linkziel wiederherstellen?','onClick'=>'echo IJS_SingleBlind($id, (string)$SingleRef, "revoke");']
+                ['type'=>'Button','caption'=>'Nur diese Jalousie freigeben','confirm'=>'Zuordnung, Schutz, Stillstand und Ablösung der alten Steuerung geprüft?','onClick'=>'echo IJS_SingleBlind($id, (string)$SingleRef, "approve"); IJS_RefreshConfigurationForm($id);'],
+                ['type'=>'Button','caption'=>'Einzelfreigabe zurücknehmen und Link zurücksetzen','confirm'=>'Bei Stillstand das bisherige Linkziel wiederherstellen?','onClick'=>'echo IJS_SingleBlind($id, (string)$SingleRef, "revoke"); IJS_RefreshConfigurationForm($id);']
             ]],
             ['type'=>'ExpansionPanel','caption'=>'Hauskonfiguration automatisch vorbereiten','expanded'=>false,'items'=>[
                 ['type'=>'Label','caption'=>$prep['error']??(count($prep['changes']).' Wetter-/Sonnenwerte und '.$prep['added'].' Raumzuordnungen ergänzbar. Nur gespeicherte Einstellungen. Vorher sichern wir den Stand.')],
@@ -1504,29 +1506,29 @@ class IPSJalousieSteuerung extends IPSModule
                     'columns'=>[array_replace($col('target','Ziel'),['width'=>'240px']),$col('source','Quelle / Fühler'),array_replace($col('note','Prüfung'),['width'=>'auto'])],
                     'values'=>$prep['view']??[]],
                 ['type'=>'Button','caption'=>'Geprüfte Vorschläge übernehmen','enabled'=>!empty($prep['changes'])||!empty($prep['added']),
-                    'confirm'=>'Gespeicherte Einstellungen ergänzen? Vorher offene Änderungen übernehmen und Instanz neu öffnen.',
-                    'onClick'=>'echo IJS_ApplyHousePreparation($id, '.var_export($prep['token']??'',true).');']
+                    'confirm'=>'Gespeicherte Einstellungen ergänzen? Vorher offene Änderungen übernehmen.',
+                    'onClick'=>'echo IJS_ApplyHousePreparation($id, '.var_export($prep['token']??'',true).'); IJS_RefreshConfigurationForm($id);']
             ]],
-            ['type'=>'Button','caption'=>'Vorhandene Jalousien importieren (lesend)','onClick'=>'echo IJS_ImportLegacy($id);'],
-            ['type'=>'Button','caption'=>'Gespeicherte geprüfte Zuordnungen bestätigen','onClick'=>'echo IJS_ReviewMappings($id);'],
+            ['type'=>'Button','caption'=>'Vorhandene Jalousien importieren (lesend)','onClick'=>'echo IJS_ImportLegacy($id); IJS_RefreshConfigurationForm($id);'],
+            ['type'=>'Button','caption'=>'Gespeicherte geprüfte Zuordnungen bestätigen','onClick'=>'echo IJS_ReviewMappings($id); IJS_RefreshConfigurationForm($id);'],
             ['type'=>'Label','caption'=>'KNX-Kanalabgleich (EDIT): '.($migration['error']??(count($migration['changes']??[]).' eindeutige Tauschvorschläge; physische Zuordnung vorher bestätigen.'))],
             ['type'=>'List','caption'=>'Zuordnungsvorschläge – Position / Lamelle / Status','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>$mcols,'values'=>$migrationRows],
-            ['type'=>'Button','caption'=>'Geprüfte Kanalzuordnungen gemeinsam nach EDIT übernehmen','enabled'=>!empty($migration['changes'])&&!$this->ReadPropertyBoolean('ControlEnabled'),'onClick'=>'echo IJS_ApplyCatalogMigration($id, '.var_export($migration['token']??'',true).');'],
-            ['type'=>'Button','caption'=>'Letzte Mappingsicherung wiederherstellen (Steuerung deaktivieren)','onClick'=>'echo IJS_RestoreLastMappingBackup($id);'],
-            ['type'=>'Button','caption'=>'Analyse aktualisieren','onClick'=>'IJS_Tick($id); echo "Aktualisiert. Formular erneut laden.";'],
+            ['type'=>'Button','caption'=>'Geprüfte Kanalzuordnungen gemeinsam nach EDIT übernehmen','enabled'=>!empty($migration['changes'])&&!$this->ReadPropertyBoolean('ControlEnabled'),'onClick'=>'echo IJS_ApplyCatalogMigration($id, '.var_export($migration['token']??'',true).'); IJS_RefreshConfigurationForm($id);'],
+            ['type'=>'Button','caption'=>'Letzte Mappingsicherung wiederherstellen (Steuerung deaktivieren)','onClick'=>'echo IJS_RestoreLastMappingBackup($id); IJS_RefreshConfigurationForm($id);'],
+            ['type'=>'Button','caption'=>'Analyse aktualisieren','onClick'=>'IJS_Tick($id); IJS_RefreshConfigurationResults($id);'],
             ['type'=>'ExpansionPanel','caption'=>'Büro – bisherige Steuerung ablösen','expanded'=>true,'items'=>[
                 ['type'=>'Label','caption'=>'Manuelle Bedienung und bestehende Gruppen. Büro Auto muss aus bleiben. Die optionalen Sperren gelten nach Übernahme für neue Fahrbefehle.'],
                 ['type'=>'Label','caption'=>'Büro-Test: '.($report['officeKey']??'Analyse aktualisieren').($this->ReadPropertyBoolean('ControlEnabled')?' · Für den Büro-Widget-Test „Manuelle Steuerung freigeben“ ausschalten.':'')],
                 ['type'=>'Label','caption'=>'Übernahme: '.($this->officeBackup()['state']??'bisheriges Skript')],
                 ['type'=>'Button','caption'=>'Übernahme prüfen','onClick'=>'echo IJS_OfficeTransfer($id, "check");'],
-                ['type'=>'Button','caption'=>'Büro übernehmen','enabled'=>!$this->officeBackup(),'confirm'=>'Büro-Aktion umstellen und die beiden alten Anzeigeereignisse pausieren? Nur bei Stillstand und freiem Fahrweg. Keine Fahrt.','onClick'=>'echo IJS_OfficeTransfer($id, "apply");'],
-                ['type'=>'Button','caption'=>'Alte Steuerung wiederherstellen','enabled'=>(bool)$this->officeBackup(),'confirm'=>'Büro auf die gesicherte Aktion und die vorherigen Ereigniszustände zurückstellen?','onClick'=>'echo IJS_OfficeTransfer($id, "restore");']
+                ['type'=>'Button','caption'=>'Büro übernehmen','enabled'=>!$this->officeBackup(),'confirm'=>'Büro-Aktion umstellen und die beiden alten Anzeigeereignisse pausieren? Nur bei Stillstand und freiem Fahrweg. Keine Fahrt.','onClick'=>'echo IJS_OfficeTransfer($id, "apply"); IJS_RefreshConfigurationForm($id);'],
+                ['type'=>'Button','caption'=>'Alte Steuerung wiederherstellen','enabled'=>(bool)$this->officeBackup(),'confirm'=>'Büro auf die gesicherte Aktion und die vorherigen Ereigniszustände zurückstellen?','onClick'=>'echo IJS_OfficeTransfer($id, "restore"); IJS_RefreshConfigurationForm($id);']
             ]],
             ['type'=>'Label','caption'=>'Büro-Widget: '.($report['officeKey']??'aus')],
             ['type'=>'Button','caption'=>'Büro – neue Modulsteuerung prüfen (ohne Fahrt)','onClick'=>'echo IJS_OfficeWidgetTest($id, false);'],
             ['type'=>'Button','caption'=>'Nur Büro – manuelle Steuerung freigeben','enabled'=>$this->ReadPropertyBoolean('OfficeOnly')&&!$this->ReadPropertyBoolean('ControlEnabled'),
                 'confirm'=>'Nur Büro für manuelle Befehle einschließlich Widget freigeben? Andere technische Freigaben werden zurückgesetzt. Keine Testfahrt.',
-                'onClick'=>'echo IJS_OfficeWidgetTest($id, true);'],
+                'onClick'=>'echo IJS_OfficeWidgetTest($id, true); IJS_RefreshConfigurationForm($id);'],
             ['type'=>'Button','caption'=>'Vorschau Ganzes Haus – Beschatten','onClick'=>'echo IJS_PlanScene($id, "ALL", "shade");'],
             ['type'=>'Label','caption'=>'Fahrtests aus dem Verlauf · Zielwert beobachtet '.($report['testOverview']['observed']??0).' · Offen '.($report['testOverview']['pending']??0).' · Prüfen '.($report['testOverview']['failed']??0).' · Keine Bestätigung der physischen Fahrt oder des Stopps.'],
             ['type'=>'List','caption'=>'Letzte Szenenfahrten · Zielwerte und Rückmeldungen','rowCount'=>6,'add'=>false,'delete'=>false,'columns'=>$sceneCols,'values'=>$sceneRows],
@@ -1537,6 +1539,6 @@ class IPSJalousieSteuerung extends IPSModule
         }
         if($this->houseModeState()==='manual')array_unshift($actions,$this->cleanupForm());
         if($this->cleanupDone())array_unshift($actions,$this->finalCatalogForm());
-        return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>$actions]);
+        return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>$elements,'actions'=>$actions],'IJS',true));
     }
 }

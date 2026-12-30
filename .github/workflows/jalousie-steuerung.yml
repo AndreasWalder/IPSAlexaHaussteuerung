@@ -37,4 +37,5 @@ jobs:
           php -l libs/UnifiedHouseDiagnostics.php
           php tests/test_jalousie_steuerung.php
           php tests/test_jalousie_runtime.php
+          php tests/test_form_refresh.php
           python3 -m json.tool IPSJalousieSteuerung/module.json >/dev/null

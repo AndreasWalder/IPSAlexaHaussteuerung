@@ -1,9 +1,11 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 
 class IPSHouseMode extends IPSModule
 {
+    use IAHFormRefresh;
     public function Create()
     {
         parent::Create();
@@ -202,7 +204,7 @@ class IPSHouseMode extends IPSModule
     {
         $legacy=$this->legacyInventory();
         $r=json_decode((string)$this->GetValue('Report'),true)?:[];
-        return IAHLightingCatalog::json(['elements'=>[
+        return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Eine zentrale, komplementäre KNX-Hausbetriebsart. Keine Uhrzeit überschreibt Tag/Nacht.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Beobachten'],
@@ -222,10 +224,10 @@ class IPSHouseMode extends IPSModule
             ]]
         ],'actions'=>[
             ['type'=>'Label','caption'=>'Aktueller Modus: '.($r['mode']??'unknown').' – '.($r['reason']??'Noch nicht beobachtet')],
-            ['type'=>'Button','caption'=>'Tag anfordern','onClick'=>'IHM_SetMode($id, "day");'],
-            ['type'=>'Button','caption'=>'Nacht anfordern','onClick'=>'IHM_SetMode($id, "night");'],
+            ['type'=>'Button','caption'=>'Tag anfordern','onClick'=>'IHM_SetMode($id, "day"); IHM_RefreshConfigurationResults($id);'],
+            ['type'=>'Button','caption'=>'Nacht anfordern','onClick'=>'IHM_SetMode($id, "night"); IHM_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>'Alexa: vorhandene Sprachregeln auf die aktionsfähige Variable Nacht (true/false) dieser Instanz umstellen.'],
             ['type'=>'Label','caption'=>'Altbestand (nur lesend): '.IAHLightingCatalog::json($legacy)]
-        ]]);
+        ]],'IHM',true));
     }
 }

@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__.'/../libs/FormRefresh.php';
 
 require_once __DIR__ . '/libs/DeviceTechnicalAudit.php';
 require_once __DIR__ . '/libs/SafeAutoRepair.php';
@@ -113,6 +114,7 @@ require_once __DIR__ . '/../IPSAlexaHaussteuerung/src/VoiceRulePreviewForm.php';
 
 class RoomsCatalogConfigurator extends IPSModule
 {
+    use IAHFormRefresh;
     private const ALEXA_MODULE_ID = '{F528D4D0-5729-4315-AE88-9BBABDBD0392}';
     use RCCDataSourceEditorTrait;
     use RCCSystemTreeEditorTrait;
@@ -4959,7 +4961,7 @@ class RoomsCatalogConfigurator extends IPSModule
                 $this->RefreshVisibleLists();
             } catch(Throwable $refreshError) {
                 $this->logDebug('DeleteSelectedEntries refresh: '.$refreshError->getMessage());
-                $message.=' EDIT wurde gespeichert. Bitte Konfigurator neu laden: '.$refreshError->getMessage();
+                $message.=' EDIT wurde gespeichert. Bitte oben „Formular aktualisieren“ wählen: '.$refreshError->getMessage();
             }
             echo $message;
         } catch(Throwable $error) {
@@ -7075,6 +7077,7 @@ class RoomsCatalogConfigurator extends IPSModule
         array_unshift($main, require dirname(__DIR__).'/libs/ModuleVersion.php');
         $form['elements']=$main;
         $form['actions']=[];
+        $form=$this->withFormRefresh($form,'RCC');
         $payload=json_encode($form);
         $durationMs=(int)round((microtime(true)-$formStartedAt)*1000);
         $bytes=is_string($payload)?strlen($payload):0;

@@ -433,7 +433,9 @@ trait RCCSystemTreeEditorTrait
             $source['points'][$pid]=$p;
             unset($source['excludedPoints'][$pid]);
             $this->saveSystemTreeEdit($id,$old,$catalog);
-            echo 'Variable in EDIT ergänzt. Bitte das Zahnrad erneut öffnen.';
+            $this->refreshSystemTreeCatalog();
+            $this->RefreshConfigurationForm();
+            echo 'Variable in EDIT ergänzt; Übersicht aktualisiert.';
         } catch (Throwable $e) {echo $e->getMessage();}
     }
 
@@ -447,7 +449,9 @@ trait RCCSystemTreeEditorTrait
             $source['excludedPoints'][$pid]=$source['points'][$pid]['label'];
             self::removeSystemTreePoint($source,$pid);
             $this->saveSystemTreeEdit($id,$old,$catalog);
-            echo 'Variable aus EDIT entfernt. Bitte das Zahnrad erneut öffnen.';
+            $this->refreshSystemTreeCatalog();
+            $this->RefreshConfigurationForm();
+            echo 'Variable aus EDIT entfernt; Übersicht aktualisiert.';
         } catch (Throwable $e) {echo $e->getMessage();}
     }
 
@@ -545,7 +549,8 @@ trait RCCSystemTreeEditorTrait
                 }
                 $this->saveSystemTreeEdit($id,$old,$catalog);
             }
-            echo $count.' Sensorzuordnungen in EDIT übernommen. Bitte das Zahnrad erneut öffnen.'
+            if($count>0){$this->refreshSystemTreeCatalog();$this->RefreshConfigurationForm();}
+            echo $count.' Sensorzuordnungen in EDIT übernommen.'
                 .($missing===[]?'':' Bitte Objekt-ID, Name und Einheit prüfen: #'.implode(', #',$missing).'.');
         } catch (Throwable $e) {echo $e->getMessage();}
     }
@@ -584,7 +589,8 @@ trait RCCSystemTreeEditorTrait
                 $added[]=$pid;
             }
             if ($added!==[])$this->saveSystemTreeEdit($id,$old,$catalog);
-            echo count($added).' Heizungsmesswerte ergänzt. Zahnrad erneut öffnen und bei Bedarf die passende Leistungsquelle als Archivsignal auswählen.'
+            if($added!==[]){$this->refreshSystemTreeCatalog();$this->RefreshConfigurationForm();}
+            echo count($added).' Heizungsmesswerte ergänzt. Bei Bedarf die passende Leistungsquelle als Archivsignal auswählen.'
                 .($unavailable===[]?'':' Bitte Objekt-ID, Name und Einheit prüfen: #'.implode(', #',$unavailable).'.');
         } catch (Throwable $e) {echo $e->getMessage();}
     }

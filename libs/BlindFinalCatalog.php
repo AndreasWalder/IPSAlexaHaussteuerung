@@ -87,10 +87,10 @@ trait IJSBlindFinalCatalog
             $p=$this->finalCatalogPlan();
             if($operation==='preview'){
                 $this->SetBuffer('FinalCatalogPreview',IAHLightingCatalog::json(['at'=>time(),'token'=>$p['token'],'changes'=>$p['changes'],'skipped'=>$p['skipped']]));
-                return count($p['changes']).' Rückmeldungen zur Korrektur. Formular neu laden. Keine Geräteaktion.';
+                return count($p['changes']).' Rückmeldungen zur Korrektur. Keine Geräteaktion.';
             }
             $preview=json_decode($this->GetBuffer('FinalCatalogPreview'),true)?:[];
-            if($operation!=='commit'||$token!==($preview['token']??'')||!hash_equals($p['token'],$token)||time()-($preview['at']??0)>900||
+            if($operation!=='commit'||IPS_HasChanges($this->InstanceID)||$token!==($preview['token']??'')||!hash_equals($p['token'],$token)||time()-($preview['at']??0)>900||
                 json_decode($this->GetBuffer('Queue'),true)||json_decode($this->GetBuffer('EndChecks'),true))
                 throw new RuntimeException('Vorschau wiederholen und Stillstand abwarten.');
             if(!$p['changes'])return 'Keine Änderungen erforderlich.';
@@ -132,20 +132,43 @@ trait IJSBlindFinalCatalog
         $report['at']=time();$this->SetBuffer('FinalCatalogReportCache',IAHLightingCatalog::json($report));return $report;
     }
 
+    /** Form callback only; the transaction continues to validate the exact displayed token. */
+    public function FinalCatalogFeedbackForm(string $operation,string $token):void
+    {
+        $message=$this->FinalCatalogFeedback($operation,$token);
+        $this->SetBuffer('FinalCatalogNotice',$message);
+        $panel=$this->finalCatalogForm();
+        $ok=true;
+        try{foreach($panel['items'] as $field){
+            $name=$field['name']??'';
+            if($name==='IJSFinalCatalogNotice')$ok=$this->UpdateFormField($name,'caption',$message)!==false&&$ok;
+            elseif($name==='IJSFinalCatalogSkipped')$ok=$this->UpdateFormField($name,'caption',$field['caption'])!==false&&$ok;
+            elseif($name==='IJSFinalCatalogRows')$ok=$this->UpdateFormField($name,'values',IAHLightingCatalog::json($field['values']))!==false&&$ok;
+            elseif($name==='IJSFinalCatalogCommit'){
+                // Disable before changing the token, then enable only for a valid preview.
+                $ok=$this->UpdateFormField($name,'enabled',false)!==false&&$ok;
+                $ok=$this->UpdateFormField($name,'onClick',$field['onClick'])!==false&&$ok;
+                if($ok&&$field['enabled'])$ok=$this->UpdateFormField($name,'enabled',true)!==false;
+            }
+        }
+        }catch(Throwable $e){$ok=false;}
+        if(!$ok){echo $message;$this->RefreshConfigurationForm();}
+    }
+
     private function finalCatalogForm():array
     {
         $p=json_decode($this->GetBuffer('FinalCatalogPreview'),true)?:[];
+        $valid=$p&&time()-($p['at']??0)<=900&&($p['at']??0)<=time();
         $items=[['type'=>'Label','caption'=>'Nur Positions- und Lamellenrückmeldungen. EDIT = PROD vorausgesetzt. Steuer-IDs bleiben unverändert.'],
-            ['type'=>'Button','caption'=>'Rückmeldungen automatisch prüfen','onClick'=>'echo IJS_FinalCatalogFeedback($id, "preview", "");']];
-        if($p){
-            foreach($p['skipped'] as $note)$items[]=['type'=>'Label','caption'=>$note];
-            $items[]=['type'=>'List','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>[
+            ['type'=>'Button','caption'=>'Rückmeldungen automatisch prüfen','onClick'=>'IJS_FinalCatalogFeedbackForm($id, "preview", "");'],
+            ['type'=>'Label','name'=>'IJSFinalCatalogNotice','caption'=>$valid?count($p['changes']).' Rückmeldungen zur Korrektur. Keine Geräteaktion.':($this->GetBuffer('FinalCatalogNotice')?:'Vorschau erstellen, um den Abgleich zu prüfen.')],
+            ['type'=>'Label','name'=>'IJSFinalCatalogSkipped','caption'=>implode(' · ',$valid?($p['skipped']??[]):[])],
+            ['type'=>'List','name'=>'IJSFinalCatalogRows','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>[
                 ['name'=>'title','caption'=>'Jalousie','width'=>'auto'],['name'=>'role','caption'=>'Rückmeldung','width'=>'120px'],
-                ['name'=>'old','caption'=>'Alt','width'=>'80px'],['name'=>'new','caption'=>'Neu','width'=>'80px']],'values'=>$p['changes']];
-            $items[]=['type'=>'Button','caption'=>'Geprüfte Rückmeldungen in EDIT und PROD übernehmen','enabled'=>!empty($p['changes']),
+                ['name'=>'old','caption'=>'Alt','width'=>'80px'],['name'=>'new','caption'=>'Neu','width'=>'80px']],'values'=>$valid?$p['changes']:[]],
+            ['type'=>'Button','name'=>'IJSFinalCatalogCommit','caption'=>'Geprüfte Rückmeldungen in EDIT und PROD übernehmen','enabled'=>$valid&&!empty($p['changes']),
                 'confirm'=>'Nur die angezeigten Rückmeldungen in beiden Katalogen korrigieren? Automatische Sicherungen, keine Fahrt.',
-                'onClick'=>'echo IJS_FinalCatalogFeedback($id, "commit", "'.$p['token'].'");'];
-        }
+                'onClick'=>'IJS_FinalCatalogFeedbackForm($id, "commit", '.var_export($valid?$p['token']:'',true).');']];
         return ['type'=>'ExpansionPanel','caption'=>'RoomsCatalog – aktuelle Jalousierückmeldungen','items'=>$items];
     }
 }

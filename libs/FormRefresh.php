@@ -1,0 +1,72 @@
+<?php
+declare(strict_types=1);
+
+/** All project modules use the same explicit reload button. Report actions
+ * update only named, read-only controls without rebuilding the editor. */
+trait IAHFormRefresh
+{
+    private function withFormRefresh(array $form,string $prefix,bool $liveReports=false):array
+    {
+        $form['elements']??=[];
+        array_splice($form['elements'],1,0,[[
+            'type'=>'Button','name'=>'IAHRefreshForm','caption'=>'Formular aktualisieren',
+            'confirm'=>'Gespeicherte Einstellungen anzeigen? Nicht gespeicherte Eingaben können verloren gehen. Erst Übernehmen, falls nötig.',
+            'onClick'=>$prefix.'_RefreshConfigurationForm($id);'
+        ]]);
+        if($liveReports&&isset($form['actions']))$this->nameLiveReports($form['actions'],'');
+        return $form;
+    }
+
+    private function nameLiveReports(array &$items,string $path):void
+    {
+        foreach($items as $index=>&$item){
+            if(!is_array($item))continue;
+            $key=$path.'_'.$index;$type=$item['type']??'';
+            if($type==='ExpansionPanel'&&isset($item['items'])){
+                // Do not change the transactional preview controls.
+                if(in_array($item['caption']??'',['RoomsCatalog – aktuelle Jalousierückmeldungen','Alte Jalousiesteuerung bereinigen'],true))continue;
+                $this->nameLiveReports($item['items'],$key);continue;
+            }
+            if($type==='Label'||($type==='List'&&empty($item['add'])&&empty($item['delete'])&&
+                !array_filter($item['columns']??[],static fn($column)=>isset($column['edit'])))){
+                $item['name']??='IAHLiveReport'.$key;
+            }
+        }
+        unset($item);
+    }
+
+    /** Explicitly chosen by the user or after a structural action. Never applies
+     * properties, performs a device action or runs on a timer. */
+    public function RefreshConfigurationForm():bool
+    {
+        if(function_exists('IPS_HasChanges')&&IPS_HasChanges($this->InstanceID)){
+            echo 'Es gibt offene Einstellungen. Bitte zuerst Übernehmen.';
+            return false;
+        }
+        return $this->ReloadForm()!==false;
+    }
+
+    /** Refresh read-only result fields only. Leave editable controls, panel
+     * expansion and the currently visible editor untouched. */
+    public function RefreshConfigurationResults():void
+    {
+        $form=json_decode($this->GetConfigurationForm(),true);
+        if(!is_array($form))return;
+        $update=function(array $items)use(&$update):void{
+            foreach($items as $item){
+                $type=$item['type']??'';
+                if($type==='ExpansionPanel'&&isset($item['items'])){
+                    if(in_array($item['caption']??'',['RoomsCatalog – aktuelle Jalousierückmeldungen','Alte Jalousiesteuerung bereinigen'],true))continue;
+                    $update($item['items']);continue;
+                }
+                $name=$item['name']??'';
+                if($name==='')continue;
+                if($type==='Label')$this->UpdateFormField($name,'caption',(string)($item['caption']??''));
+                elseif($type==='List'&&empty($item['add'])&&empty($item['delete'])&&
+                    !array_filter($item['columns']??[],static fn($column)=>isset($column['edit'])))
+                    $this->UpdateFormField($name,'values',json_encode($item['values']??[],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR));
+            }
+        };
+        $update($form['actions']??[]);
+    }
+}

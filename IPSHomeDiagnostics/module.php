@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
@@ -11,6 +12,7 @@ require_once __DIR__.'/../libs/JalousieRuntime.php';
 
 class IPSHomeDiagnostics extends IPSModule
 {
+    use IAHFormRefresh;
     public function Create()
     {
         parent::Create();
@@ -417,7 +419,27 @@ class IPSHomeDiagnostics extends IPSModule
                     try{
                         if(function_exists('IAH_WindNoticeDiagnostics'))$windNotice=json_decode(IAH_WindNoticeDiagnostics($instance),true);
                     }catch(Throwable $e){}
-                    $alexa[]=['windNotice'=>$windNotice,'instance'=>$instance,'status'=>IPS_GetInstance($instance)['InstanceStatus']??null,'configuration'=>$selected,
+                    $diag=IAHUnifiedHouseDiagnostics::child($instance,'iahDiag');
+                    $lastVoice=$diag?json_decode((string)IAHUnifiedHouseDiagnostics::variable($diag,'iahLastVoiceInteraction'),true):null;
+                    $lastInteraction=$diag?json_decode((string)IAHUnifiedHouseDiagnostics::variable($diag,'iahLastAlexaInteraction'),true):null;
+                    $renderer=IAHUnifiedHouseDiagnostics::child($instance,'iahRenderers');
+                    $action=$renderer?IAHUnifiedHouseDiagnostics::child($renderer,'iahActionEntry'):0;
+                    $action=$action?:IAHUnifiedHouseDiagnostics::child($instance,'iahActionEntry');
+                    $routes=[];
+                    foreach(IPS_GetInstanceListByModuleID('{F14921A2-405D-4576-A389-95FB9A5CD730}') as $intent){
+                        try{
+                            $name=(string)IPS_GetProperty($intent,'IntentName');
+                            if(!in_array(strtolower($name),['gethaus','hausbefehlintent','homeagentfrageintent'],true))continue;
+                            $script=(int)IPS_GetProperty($intent,'Patami_IPS_Services_Alexa_Skills_Custom_Intents_Custom_ScriptIntent_ScriptID');
+                            $source=$script&&IPS_ScriptExists($script)?(string)IPS_GetScriptContent($script):'';
+                            $routes[]=['intent'=>$name,'instance'=>$intent,'script'=>$script,'matchesModuleAction'=>$script===$action&&$action>0,
+                                'centralBlindVoice'=>str_contains($source,'// IAH_CENTRAL_BLIND_VOICE_BEGIN'),
+                                'centralBlindVoiceV101'=>str_contains($source,'// IAH_CENTRAL_BLIND_VOICE_V101')];
+                        }catch(Throwable $ignored){}
+                    }
+                    $alexa[]=['voiceRouting'=>['actionScript'=>$action,'bridgeAvailable'=>function_exists('IJS_VoiceCommand'),'intents'=>$routes,
+                            'lastVoice'=>IAHUnifiedHouseDiagnostics::redact($lastVoice),'lastInteraction'=>IAHUnifiedHouseDiagnostics::redact($lastInteraction)],
+                        'windNotice'=>$windNotice,'instance'=>$instance,'status'=>IPS_GetInstance($instance)['InstanceStatus']??null,'configuration'=>$selected,
                         'roomsCatalogId'=>$settings?IAHUnifiedHouseDiagnostics::child($settings,'roomsCatalog'):0,
                         'systemConfiguration'=>IAHUnifiedHouseDiagnostics::readCatalog($systemProd),'systemConfigurationEdit'=>IAHUnifiedHouseDiagnostics::readCatalog($systemEdit),
                         'skillActive'=>IAHUnifiedHouseDiagnostics::variable($instance,'skillActive'),
@@ -573,7 +595,7 @@ class IPSHomeDiagnostics extends IPSModule
     public function ExportSelectedRoom(): string
     {
         $room=trim($this->ReadPropertyString('ReportRoom'));
-        if($room==='') return 'Bitte einen Raum auswählen, übernehmen und neu öffnen.';
+        if($room==='') return 'Bitte einen Raum auswählen und übernehmen.';
         if(!$this->ReadPropertyBoolean('Active')) return 'Diagnose ist deaktiviert.';
         try {
             $this->ExportRoom($room);
@@ -721,7 +743,7 @@ class IPSHomeDiagnostics extends IPSModule
             'registrations_missing'=>'Registrierungen fehlen','metadata_ahead_of_observations'=>'Live-Werte neuer als Aufzeichnung',
             'callback_without_journal'=>'Nachrichten empfangen, Journal hinkt nach','recent_observation'=>'Aktuelle Beobachtungen',
             'no_recent_observation'=>'Keine aktuelle Beobachtung',default=>'Noch unbekannt'};
-        return IAHLightingCatalog::json(['elements'=>[
+        return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Passiv: keine KNX-Lese-/Schreibtelegramme, keine Schaltbefehle. Lokal, maximal 5 Journaldateien.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Diagnose aktivieren'],
@@ -731,10 +753,10 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'CheckBox','name'=>'UseTrace','caption'=>'Insight-Traces nutzen falls verfügbar'],
             ['type'=>'CheckBox','name'=>'AllowVoiceSummary','caption'=>'Alexa aggregierte Diagnose erlauben (nur lesend)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>10,'maximum'=>120],
-            ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (übernehmen und neu öffnen)','options'=>$options]
+            ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options]
         ],'actions'=>[
-            ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); echo "Diagnose abgeschlossen. Neu laden.";'],
-            ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); echo "Passive Registrierung erneuert. Neu laden.";'],
+            ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); IHD_RefreshConfigurationResults($id);'],
+            ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); IHD_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Gesamte Hausanalyse als Datei erstellen','onClick'=>'echo IHD_ExportComplete($id);'],
             ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'echo IHD_ExportSelectedRoom($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
@@ -761,7 +783,7 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'List','name'=>'PeriodicPreview','caption'=>'Zyklische Telegramme (hausweit, keine Fehlerbestätigung)','rowCount'=>6,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['ga'=>'GA','pa'=>'Absender','interval'=>'Intervall s','count'=>'Anzahl','payload'=>'Wert roh']),'values'=>$patterns],
             ['type'=>'Label','caption'=>'Für die gemeinsame Analyse nur Hausanalyse.txt herunterladen. Der Export enthält auch einen ausgewählten Raum, wenn ein Raumfilter gesetzt ist. Die bisherigen JSON-Variablen bleiben für bestehende Integrationen verfügbar.']
-        ]]);
+        ]],'IHD',true));
     }
 }
 

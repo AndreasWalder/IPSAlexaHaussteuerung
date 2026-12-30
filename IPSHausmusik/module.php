@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../libs/FormRefresh.php';
 
 require_once __DIR__.'/../IPSAlexaHaussteuerung/src/MusicSettings.php';
 require_once __DIR__.'/../IPSAlexaHaussteuerung/src/MusicQueue.php';
@@ -7,6 +8,7 @@ require_once __DIR__.'/../IPSAlexaHaussteuerung/src/MusicQueue.php';
 /** Config, diagnostics and authenticated HTML-SDK surface. The shared skill remains the transport. */
 class IPSHausmusik extends IPSModule
 {
+    use IAHFormRefresh;
     private const SOURCE_MODULE='{F528D4D0-5729-4315-AE88-9BBABDBD0392}';
     private const PATAMI_INTENT='{F14921A2-405D-4576-A389-95FB9A5CD730}';
 
@@ -102,7 +104,7 @@ class IPSHausmusik extends IPSModule
             foreach ($props as $n=>$v) if (!IPS_SetProperty($this->InstanceID,$n,$v)) throw new RuntimeException('stage');
             if (!IPS_SetProperty($this->InstanceID,'MusicSettingsSourceID',$id)
                 || !IPS_SetProperty($this->InstanceID,'MusicSettingsOwn',true)) throw new RuntimeException('owner');
-            $this->UpdateFormField('MusicMigrationStatus','caption','Alte Einstellungen kopiert. Nach Übernehmen Instanz erneut öffnen.');
+            $this->UpdateFormField('MusicMigrationStatus','caption','Alte Einstellungen kopiert. Nach Übernehmen wird die Anzeige aktualisiert.');
             return true;
         } catch(Throwable $ignored) {
             IPS_ResetChanges($this->InstanceID);
@@ -124,7 +126,7 @@ class IPSHausmusik extends IPSModule
         $id=$this->source();$owner=IAHMusicSettings::owner($id);
         if ($owner===$this->InstanceID) return 'Aktiv: Diese Hausmusik-Instanz ist die einzige Quelle der Musik-Einstellungen. Alte Werte werden nicht mehr verwendet.';
         if ($owner<0 || ($owner>0 && $owner!==$this->InstanceID)) return 'Konflikt: Eine andere Hausmusik-Instanz ist aktiv. Nur eine Instanz darf diese Haussteuerung konfigurieren.';
-        return 'Bisherige Musik-Einstellungen bleiben aktiv. Einmal „Bisherige Einstellungen übernehmen“ klicken (inklusive Zugangsdaten), dann die Instanz neu öffnen.';
+        return 'Bisherige Musik-Einstellungen bleiben aktiv. Einmal „Bisherige Einstellungen übernehmen“ klicken (inklusive Zugangsdaten), die Anzeige aktualisiert sich automatisch.';
     }
 
     private function diagnostics(): array
@@ -310,7 +312,7 @@ class IPSHausmusik extends IPSModule
         };
         $fill($form['elements']);$fill($form['actions']);
         array_unshift($form['elements'], require dirname(__DIR__).'/libs/ModuleVersion.php');
-        return json_encode($form,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+        return json_encode($this->withFormRefresh($form,'IAHMUSIC'),JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     public function GetVisualizationTile(): string

@@ -254,7 +254,8 @@ $visit=function($node)use(&$visit,&$nested){
     }
     foreach($node as $child)if(is_array($child))$visit($child);
 };
-$visit($form['elements'][1]);
+runtimeCheck(($form['elements'][1]['name']??'')==='IAHRefreshForm','refresh button is directly after version');
+foreach($form['elements'] as $element)if(($element['caption']??'')==='Zentrale Jalousien-Szenen')$visit($element);
 runtimeCheck($nested===3,'profile, scene and device editor');
 $module->props['ControlEnabled']=true;$module->ApplyChanges();
 $module->RequestAction('SceneEG',5);$module->Dispatch();

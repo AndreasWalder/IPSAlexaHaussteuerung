@@ -10,3 +10,5 @@
 - Auswahloptionen einheitlich mit bloßen Ziffern „1“, „2“, … beschriften, ohne „Nummer“. Dafür die gemeinsame Dialogdarstellung verwenden; gesprochene Auswahlantworten weiterhin unterstützen.
 
 - Bei allen IPS-Modulen in der Instanzkonfiguration die installierte Version und den Build als erstes Element aus library.json anzeigen.
+
+- In sämtlichen IP-Symcon-Modulen direkt unter Version/Build „Formular aktualisieren“ anbieten. Vorschauen, Prüfungen, Statuslisten und Speichern-Aktionen aktualisieren die offene Instanzkonfiguration automatisch: bevorzugt UpdateFormField für benannte Ergebnisfelder; ReloadForm nur bei Strukturwechsel oder bewusstem vollständigen Neuladen. Niemals für einen UI-Refresh Geräteaktionen oder IPS_ApplyChanges auslösen, niemals ungefragt ungespeicherte Eingaben überschreiben. Keine Anweisung zum manuellen Schließen und erneuten Öffnen. Bei Drittmodulen und anderen Repositories dieselbe Konvention bei künftigen Änderungen verwenden.
