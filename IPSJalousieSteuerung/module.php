@@ -622,6 +622,38 @@ class IPSJalousieSteuerung extends IPSModule
             $this->ReadPropertyString('ScenePrograms'),$this->ReadPropertyString('SceneProfiles'));
     }
 
+    /** Copy saved configuration only; never start a drive from the editor. */
+    public function CloneSceneProgram(string $source,string $name):string
+    {
+        if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
+        try{
+            if(IPS_HasChanges($this->InstanceID))return 'Zuerst Änderungen übernehmen.';
+            foreach(['Queue','EndChecks','LateWatch'] as $buffer)
+                if(json_decode($this->GetBuffer($buffer),true))return 'Bitte warten, bis laufende Fahrten und Rückmeldeprüfungen abgeschlossen sind.';
+            $old=$this->ReadPropertyString('ScenePrograms');
+            $legacy=$this->ReadPropertyString('NamedScenes');
+            $programs=IJSNamedScenes::cloneProgram($old,$legacy,$source,$name);
+            $next=IAHLightingCatalog::json($programs);
+            IJSNamedScenes::read($legacy,$this->mappings(),$next,$this->ReadPropertyString('SceneProfiles'));
+            if(IPS_HasChanges($this->InstanceID)||IPS_GetProperty($this->InstanceID,'ScenePrograms')!==$old)
+                throw new RuntimeException('Konfiguration geändert. Bitte nochmals versuchen.');
+            IPS_SetProperty($this->InstanceID,'ScenePrograms',$next);
+            try{
+                if(IPS_ApplyChanges($this->InstanceID)===false||IPS_GetProperty($this->InstanceID,'ScenePrograms')!==$next)
+                    throw new RuntimeException('Kopie konnte nicht gespeichert werden.');
+            }catch(Throwable $e){
+                if(IPS_GetProperty($this->InstanceID,'ScenePrograms')===$next){
+                    IPS_SetProperty($this->InstanceID,'ScenePrograms',$old);
+                    IPS_ApplyChanges($this->InstanceID);
+                }
+                throw $e;
+            }
+        }catch(Throwable $e){return $e->getMessage();}
+        finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
+        try{$this->RefreshConfigurationForm();}catch(Throwable $e){IPS_LogMessage('Jalousien','Szenenkopie gespeichert; Formularaktualisierung: '.$e->getMessage());}
+        return 'Szene „'.trim($name).'“ geklont. Keine Fahrt ausgelöst.';
+    }
+
     private function syncNamedControls():void
     {
         $old=json_decode($this->ReadAttributeString('SceneControls'),true)?:[];
@@ -666,7 +698,12 @@ class IPSJalousieSteuerung extends IPSModule
         $discovered=IAHJalousieRuntime::discover($catalog,$this->ReadPropertyInteger('LegacyShadeVariableID'),false);
         foreach($discovered['rows'] as $ref=>$candidate)if(!isset($rows[$ref])&&IAHJalousieCore::selected($candidate,$group))
             $plan[]=['ref'=>$ref,'title'=>$candidate['title'],'target'=>null,'blockers'=>['not_imported']];
-        foreach($rows as $ref=>$m){
+        $orderedRows=$rows;
+        if($named!==null){
+            $orderedRows=[];
+            foreach($named['refs'] as $ref)if(isset($rows[$ref]))$orderedRows[$ref]=$rows[$ref];
+        }
+        foreach($orderedRows as $ref=>$m){
             $selected=$named!==null?in_array($ref,$named['refs'],true):IAHJalousieCore::selected($m,$group);
             if(!$selected)continue;
             $target=$named!==null?IJSNamedScenes::target($m,$named,$scene):IAHJalousieCore::target($m,$group,$scene);
@@ -746,6 +783,14 @@ class IPSJalousieSteuerung extends IPSModule
                     if($scene!=='stop'&&$prev['seal']===$p['seal']&&$prev['target']===$p['target']
                         &&($group===$prev['group']||(!str_starts_with($group,'NAMED:')&&!str_starts_with($prev['group'],'NAMED:')))){
                         $queue[$ref]['merged']=($prev['merged']??0)+1;
+                        if($scene==='run'&&in_array($prev['stage'],['send','tilt'],true)&&!isset($prev['positionSent'])){
+                            // Pending members can be merged into this new ordered batch.
+                            // Already moving members keep their original feedback deadline.
+                            $new[$ref]=$queue[$ref];
+                            $new[$ref]['batch']=$batch;
+                            $new[$ref]['sceneTitle']=$title;
+                            unset($queue[$ref]);
+                        }
                         continue;
                     }
                     $p['requireNew']=true;
@@ -753,6 +798,7 @@ class IPSJalousieSteuerung extends IPSModule
                     $changed=true;
                 }
                 unset($checks[$ref]);
+                if($scene==='run')unset($queue[$ref]); // reinsert replaced jobs in program order
                 $new[$ref]=$p+['stage'=>'send','queued'=>time(),'group'=>$group,'scene'=>$scene,'batch'=>$batch,'sceneTitle'=>$title];
             }
             $this->SetBuffer('EndChecks',IAHLightingCatalog::json($checks));
@@ -958,7 +1004,17 @@ class IPSJalousieSteuerung extends IPSModule
             $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
             $ctx=$this->context();$now=time();$timeout=max(15,min(300,$this->ReadPropertyInteger('TravelTimeout')));
             $results=json_decode($this->ReadAttributeString('CommandHistory'),true)?:[];$sent=false;$dirty=false;
+            // Prevent later program members overtaking an initial status-read
+            // wait or a first movement using only the slats.
+            $firstStart=[];
+            foreach($queue as $ref=>$pending){
+                if(($pending['scene']??'')==='run'&&in_array($pending['stage']??'',['send','tilt'],true)
+                    &&!isset($pending['positionSent']))
+                    $firstStart[$pending['batch']]??=$ref;
+            }
             foreach($queue as $ref=>&$p){
+                if(($p['scene']??'')==='run'&&in_array($p['stage']??'',['send','tilt'],true)
+                    &&!isset($p['positionSent'])&&($firstStart[$p['batch']]??$ref)!==$ref)continue;
                 $m=$rows[$ref]??null;$stage=$p['stage'];$target=$p['target'];
                 $reason=null;
                 $scope=$p['group'];$expected=null;
@@ -1393,14 +1449,24 @@ class IPSJalousieSteuerung extends IPSModule
             'edit'=>['type'=>'NumberSpinner','minimum'=>0,'maximum'=>100]];
         $tiltColumn=['name'=>'tilt','caption'=>'Lamelle %','width'=>'115px','save'=>true,'add'=>-1,
             'edit'=>['type'=>'NumberSpinner','minimum'=>-1,'maximum'=>100]];
-        $memberList=['type'=>'List','rowCount'=>7,'add'=>true,'delete'=>true,'columns'=>[
+        $memberList=['type'=>'List','rowCount'=>max(15,count($options)-1),'changeOrder'=>true,'add'=>true,'delete'=>true,'columns'=>[
             $memberColumn,['name'=>'mode','caption'=>'Ziel / Profil','width'=>'185px','save'=>true,'add'=>'','edit'=>['type'=>'Select']+$select($modes)],
             $positionColumn,$tiltColumn]];
+        $cloneOptions=[['caption'=>'Szene auswählen','value'=>'']];
+        foreach(json_decode($this->ReadPropertyString('ScenePrograms'),true)?:[] as $program)
+            if(is_array($program)&&is_string($program['name']??null)&&trim($program['name'])!=='')
+                $cloneOptions[]=['caption'=>$program['name'],'value'=>trim($program['name'])];
         $sceneItems=[
-            ['type'=>'Label','caption'=>'Eine Szene anlegen, zum Beispiel Abend. Darin jede Jalousie mit ihrem eigenen Ziel hinzufügen. Ohne Mitglieder bleibt die Szene ein Entwurf.'],
+            ['type'=>'Label','caption'=>'Szenen und Jalousien per Drag & Drop verschieben. Fahrstarts einer Szene erfolgen von oben nach unten. Ohne Mitglieder bleibt die Szene ein Entwurf.'],
             ['type'=>'Label','caption'=>'Nur „Eigene Werte“ verwendet die beiden Prozentfelder. Lamelle -1 lässt sie unverändert, 0 ist ein echtes Ziel. Wintergarten-Tür nur nach ausdrücklicher Auswahl.'],
-            ['type'=>'List','name'=>'ScenePrograms','caption'=>'Szenen','rowCount'=>5,'add'=>true,'delete'=>true,'columns'=>[
+            ['type'=>'List','name'=>'ScenePrograms','caption'=>'Szenen','rowCount'=>max(8,count($cloneOptions)-1),'changeOrder'=>true,'add'=>true,'delete'=>true,'columns'=>[
                 $nameColumn,['name'=>'members','caption'=>'Jalousien und Ziele','width'=>'auto','save'=>true,'add'=>[],'edit'=>$memberList]]],
+            ['type'=>'PopupButton','caption'=>'Gespeicherte Szene klonen','popup'=>[
+                'caption'=>'Szene klonen','items'=>[
+                    ['type'=>'Select','name'=>'IJSCloneSource','caption'=>'Ursprungsszene','options'=>$cloneOptions,'value'=>''],
+                    ['type'=>'ValidationTextBox','name'=>'IJSCloneName','caption'=>'Name der neuen Szene','value'=>'']],
+                'buttons'=>[['caption'=>'Klonen','onClick'=>'$result = IJS_CloneSceneProgram($id, (string)$IJSCloneSource, (string)$IJSCloneName); echo str_ends_with($result, "geklont. Keine Fahrt ausgelöst.") ? "MESSAGE:" . $result : $result;']]
+            ]],
             ['type'=>'Label','caption'=>'Eigene Profile hier speichern, und übernehmen. Änderungen wirken in allen Szenen mit diesem Profil.'],
             ['type'=>'List','name'=>'SceneProfiles','caption'=>'Wiederverwendbare Profile','rowCount'=>3,'add'=>true,'delete'=>true,
                 'columns'=>[array_replace($nameColumn,['width'=>'auto']),$positionColumn,$tiltColumn]],
