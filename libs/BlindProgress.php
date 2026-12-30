@@ -77,6 +77,7 @@ final class IJSBlindProgress
         $target=$event['target'];
         $after=$event['positionSent']??max(($event['positionConfirmedAt']??0)-1,$now-301);
         $pos=self::matches($position,$after,$now,$target['position']);
+        if(($event['drive']??'')==='knx_up'&&IAHJalousieCore::percent($position['value']??null)!==0)$pos=false;
         $angle=$target['tilt']??null;
         $slat=$angle!==null&&self::matches($tilt,$event['sentAt']??$after,$now,$angle);
         if($pos){

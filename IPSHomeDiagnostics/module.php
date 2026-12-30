@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
+require_once __DIR__.'/../libs/BlindTelegramWindow.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
 require_once __DIR__.'/../libs/HouseHealth.php';
 require_once __DIR__.'/../libs/HouseMode.php';
@@ -278,7 +279,12 @@ class IPSHomeDiagnostics extends IPSModule
             if ($logger>0 && IPS_InstanceExists($logger) && strcasecmp((string)(IPS_GetInstance($logger)['ModuleInfo']['ModuleID']??''),'{E26AE98C-1FC9-755B-E766-3FB448A345A7}')===0) {
                 $dir=(string)IPS_GetProperty($logger,'LogPath');
                 if ($dir==='') $dir=rtrim(IPS_GetKernelDir(),'/\\').DIRECTORY_SEPARATOR.'logs'.DIRECTORY_SEPARATOR.'knx';
-                $knxData=IAHDiagnosticJournal::readKnx($dir,json_decode($this->ReadAttributeString('KnxCursor'),true)?:[],$knx['addresses']);
+                $scopeGA=array_values(array_unique(array_merge($knx['addresses'],IJSBlindTelegramWindow::addresses())));
+                $knxData=IAHDiagnosticJournal::readKnx($dir,json_decode($this->ReadAttributeString('KnxCursor'),true)?:[],$scopeGA);
+                $blindCache=IJSBlindTelegramWindow::collect(json_decode($this->GetBuffer('BlindKnx'),true)?:[],
+                    $knxData['rows'],time(),$knxData['gap']);
+                $this->SetBuffer('BlindKnx',IAHLightingCatalog::json($blindCache));
+                $knxData['rows']=array_values(array_filter($knxData['rows'],static fn($r)=>in_array($r['ga'],$knx['addresses'],true)));
                 $journal->append($knxData['rows']);
                 $this->WriteAttributeString('KnxCursor',IAHLightingCatalog::json($knxData['cursor']));
                 $knxData['loggerActive']=(bool)IPS_GetProperty($logger,'Active');
@@ -385,6 +391,8 @@ class IPSHomeDiagnostics extends IPSModule
             $report['adaptiveLighting']=$adapt['report'];$report['lightingStatus']=$status['report'];
             $blindController=$this->cachedModule(IAHJalousieCore::MODULE,'Report',$catalogId,$hash,180,true);
             $report['jalousieController']=$blindController['report']??null;
+            $report['blindKnx']=IJSBlindTelegramWindow::evidence(json_decode($this->GetBuffer('BlindKnx'),true)?:[],
+                $report['jalousieController']['recentCommands']??[],time());
             unset($adapt['report'],$status['report'],$blindController['report']);
             $report['moduleSnapshots']=['adaptiveLighting'=>$adapt,'lightingStatus'=>$status,'jalousieSteuerung'=>$blindController];
             $room=trim($this->ReadPropertyString('ReportRoom'));

@@ -75,7 +75,7 @@ function IPS_RequestAction($id,$key,$value){
     $GLOBALS['vals'][$GLOBALS['oldAuto'][$id]]=false;
     $GLOBALS['oldState'][$id]=104;return true;
 }
-function IPS_GetInstance($id){if($id===49084)return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleName'=>'Froggit']];if(isset($GLOBALS['oldState'][$id]))return ['InstanceStatus'=>$GLOBALS['oldState'][$id],'ModuleInfo'=>['ModuleID'=>$GLOBALS['constants']['OLD_BLIND_MODULE']]];if(isset($GLOBALS['types'][$id]))return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$GLOBALS['types'][$id]]];return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
+function IPS_GetInstance($id){if($id===49084)return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleName'=>'Froggit']];if(isset($GLOBALS['oldState'][$id]))return ['InstanceStatus'=>$GLOBALS['oldState'][$id],'ModuleInfo'=>['ModuleID'=>$GLOBALS['constants']['OLD_BLIND_MODULE']]];if(isset($GLOBALS['types'][$id]))return ['ConnectionID'=>321,'InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>$GLOBALS['types'][$id]]];return ['InstanceStatus'=>102,'ModuleInfo'=>['ModuleID'=>in_array($id,[25297,1202,14588,15153],true)?IAHJalousieCore::DPT1:IAHJalousieCore::DPT5]];}
 function IPS_GetConfiguration($id){if(isset($GLOBALS['cfgs'][$id]))return json_encode($GLOBALS['cfgs'][$id]);if(isset($GLOBALS['kga'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['kga'][$id],'Address3'=>19,'Dimension'=>$id===25297?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if(isset($GLOBALS['officeGa'][$id]))return json_encode(['Address1'=>2,'Address2'=>$GLOBALS['officeGa'][$id],'Address3'=>0,'Dimension'=>$id===15153?3:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);if($id===900)return json_encode($GLOBALS['centralCfg']);return json_encode(['Address1'=>2,'Address2'=>($id-1200)%8,'Address3'=>($id-1000)%256,'Dimension'=>$id===1202?7:1,'CapabilityReceive'=>true,'CapabilityWrite'=>true]);}
 function IPS_GetName($id){return match($id){102=>'Beschattung',1201=>'EG Test Jalousie Position schreiben',default=>'Test'};}
 function GetValue($id){return $GLOBALS['vals'][$id];}
@@ -493,6 +493,46 @@ $module->HouseTransfer('restoreOld');
 runtimeCheck($beforeOld===$cfgs,'standalone restore');
 $module->HouseTransfer('retireOld');
 $groupPlan=json_decode($module->PlanScene('ALL','open'),true)['plan'];
+$savedBus=[$officeParents,$types,$vals,$updated,$cfgs];
+foreach($constants['UP_CHANNELS'] as $n=>[$instance,$var]){
+    $officeParents[$var]=$instance;$types[$instance]=IAHJalousieCore::DPT1;
+    $vals[$var]=false;$updated[$var]=time()-100;
+    $cfgs[$instance]=['Address1'=>2,'Address2'=>1,'Address3'=>$n,'Dimension'=>8,'CapabilityWrite'=>true];
+}
+$upCheck=clone $module;
+$beforeUp=$calls;
+$upCheck->ExecuteScene('ALL','open');
+for($i=0;$i<25;$i++)$upCheck->Dispatch();
+$sentUp=array_slice($calls,count($beforeUp));
+$expectedUp=array_values(array_map(static fn($pair)=>[$pair[1],false],array_diff_key($constants['UP_CHANNELS'],[17=>true])));
+sort($sentUp);sort($expectedUp);
+runtimeCheck($sentUp===$expectedUp&&count($sentUp)===25,'only individual verified up telegrams, no group or door');
+$calls=$beforeUp;
+$singleUp=clone $module;
+$singleUp->ExecuteScene('ROOM:room16','open');
+$cfgs[32890]['Dimension']=7;
+$invalidUp=clone $singleUp;$invalidUp->Dispatch();
+runtimeCheck($calls===$beforeUp&&str_contains($invalidUp->GetBuffer('Results'),'up_channel_unverified'),'invalid move DPT blocked');
+$cfgs[32890]['Dimension']=8;
+$oldPos=[$vals[42100],$updated[42100]];$vals[42100]=1;
+$singleUp->Dispatch();
+runtimeCheck(end($calls)===[38033,false],'one percent is not fully raised');
+$q=json_decode($singleUp->GetBuffer('Queue'),true);$ref16=array_key_first($q);
+$q[$ref16]['positionSent']=$q[$ref16]['sentAt']=time()-106;
+$singleUp->SetBuffer('Queue',json_encode($q));
+$vals[42100]=0;$updated[42100]=time()-6;
+$singleUp->Dispatch();
+$beforeObserve=$calls;$vals[42100]=1;$updated[42100]=time()-4;
+$singleUp->Dispatch();
+$check=json_decode($singleUp->GetBuffer('EndChecks'),true);
+runtimeCheck(($check[$ref16]['delay']??0)===15,'second observation still pending');
+$check[$ref16]['at']=time()-16;
+$singleUp->SetBuffer('EndChecks',json_encode($check));
+$singleUp->Dispatch();
+$obs=json_decode($singleUp->GetBuffer('EndHistory'),true);
+runtimeCheck(array_column($obs,'delay')===[5,15]&&array_column($obs,'status')===['deviation','deviation']&&$beforeObserve===$calls,'drift recorded without correction');
+[$vals[42100],$updated[42100]]=$oldPos;$calls=$beforeUp;
+[$officeParents,$types,$vals,$updated,$cfgs]=$savedBus;
 $bad=array_filter(array_column($groupPlan,'blockers'));
 $doorRef=hash('sha256',json_encode(['room17','domains','jalousie','single']));
 runtimeCheck(count($groupPlan)===25&&!in_array($doorRef,array_column($groupPlan,'ref'),true)&&!$bad,'all except door in plan '.json_encode(array_slice($bad,0,2)));
