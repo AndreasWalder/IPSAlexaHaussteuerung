@@ -307,6 +307,16 @@ trait IJSBlindCleanup
                             $cfg=IAHLightingCatalog::json($data);
                         }
                     }
+                    // Modbus register addresses are not Symcon object IDs. Only
+                    // omit these documented numeric fields on the exact module.
+                    // Registered references and all other configuration remain checked.
+                    if(strtoupper(IPS_GetInstance($id)['ModuleInfo']['ModuleID'])==='{CB197E50-273D-4535-8C91-BB35273E3CA5}'){
+                        $data=json_decode($cfg,true,512,JSON_THROW_ON_ERROR);
+                        foreach(['ReadAddress','WriteAddress'] as $field){
+                            if(is_int($data[$field]??null))unset($data[$field]);
+                        }
+                        $cfg=IAHLightingCatalog::json($data);
+                    }
                     $scan=$cfg;
                     break;
                 case 2:
