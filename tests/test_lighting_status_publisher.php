@@ -62,3 +62,32 @@ $rejectWrite=true;
 reject(fn()=>IAHLightingStatusPublisher::updateLocal($localTarget,false),'read-only local status diagnosed');
 ensure($values[6]===true,'failed write does not update local value');
 echo "Lighting status publisher guard tests passed.\n";
+
+class IPSModule
+{
+    public string $failAt='LastSent';
+    public array $writes=[];
+    public function ReadPropertyBoolean($key){return true;}
+    public function ReadAttributeString($key){return $key===$this->failAt?false:'{}';}
+    public function SetValue($key,$value){$this->writes[$key]=$value;}
+}
+function IPS_SemaphoreEnter($name,$timeout){++$GLOBALS['locks'];return true;}
+function IPS_SemaphoreLeave($name){--$GLOBALS['locks'];}
+function IPS_GetInstanceListByModuleID($id){return [];}
+require_once __DIR__.'/../IPSLightingStatus/module.php';
+$locks=0;
+$timer=new IPSLightingStatus();
+$handler=static function(){throw new RuntimeException('unexpected warning');};
+set_error_handler($handler);
+foreach(['LastSent','SmartVariables'] as $name){
+    $timer->failAt=$name;
+    $timer->Tick();
+    ensure(!$timer->writes&&$locks===0,'detached attribute must preserve report and release lock');
+}
+ensure(set_error_handler($handler)===$handler,'previous handler restored');
+restore_error_handler();
+restore_error_handler();
+$timer->failAt='';
+$timer->Tick();
+ensure($locks===0&&str_contains($timer->writes['Summary'],'Genau eine aktive'),'normal validation resumes after reload');
+echo "Lighting timer reload tests passed.\n";

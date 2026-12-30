@@ -3,6 +3,8 @@ declare(strict_types=1);
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
 
+final class ILSInterfaceUnavailable extends RuntimeException {}
+
 class IPSLightingStatus extends IPSModule
 {
     public function Create()
@@ -40,7 +42,7 @@ class IPSLightingStatus extends IPSModule
     /** Never claim a last retained Boolean is confirmed when the publisher is stopped. */
     private function invalidateSmartMirrors(): void
     {
-        $old=json_decode($this->ReadAttributeString('SmartVariables'),true)?:[];
+        $old=$this->statusData('SmartVariables');
         if(!$old)return;
         try {
             $blocked=[];
@@ -58,14 +60,43 @@ class IPSLightingStatus extends IPSModule
                 if(($meta['VariableType']??-1)===0&&(int)($meta['VariableAction']??-1)===0&&in_array((int)($meta['VariableCustomAction']??-1),[0,1],true))
                     $this->updateMirror($id,false);
             }
-        }catch(Throwable $e){$this->SendDebug('Smart status','Status bekannt konnte nicht invalidiert werden: '.$e->getMessage(),0);}
+        }catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e){$this->SendDebug('Smart status','Status bekannt konnte nicht invalidiert werden: '.$e->getMessage(),0);}
+    }
+
+    private function statusData(string $name): array
+    {
+        $raw=$this->ReadAttributeString($name);
+        if(!is_string($raw))throw new ILSInterfaceUnavailable();
+        return json_decode($raw,true)?:[];
     }
 
     public function Tick(): void
     {
+        // A module reload can detach the instance during an already running timer.
+        $previous=null;
+        $previous=set_error_handler(static function($level,$message,$file,$line)use(&$previous){
+            if($level===E_WARNING&&$file===__FILE__&&str_ends_with($message,'InstanceInterface is not available')){
+                throw new ILSInterfaceUnavailable();
+            }
+            return $previous?$previous($level,$message,$file,$line):false;
+        });
+        try{
+            $this->publishStatus();
+        }catch(ILSInterfaceUnavailable $e){
+            // Preserve the last report and mirrors. The next regular tick retries.
+            return;
+        }finally{
+            restore_error_handler();
+        }
+    }
+
+    private function publishStatus(): void
+    {
         if(!$this->ReadPropertyBoolean('Active'))return;
         if(!IPS_SemaphoreEnter('IAHLightingStatusPublisher',500))return;
         try {
+            $last=$this->statusData('LastSent');
+            $oldVariables=$this->statusData('SmartVariables');
             // Exactly one active publisher and the uniquely resolved PROD catalog, never EDIT.
             $count=0;
             foreach(IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}') as $id)
@@ -82,7 +113,6 @@ class IPSLightingStatus extends IPSModule
                     if(IPS_VariableExists($parent))$triggers[$parent]=true;
                 }
             }
-            $last=json_decode($this->ReadAttributeString('LastSent'),true)?:[];
             $next=[];$items=[];$writes=0;$local=0;
             $publish=$this->ReadPropertyBoolean('PublishKNX');
             foreach($rows as $ref=>$row) {
@@ -109,14 +139,14 @@ class IPSLightingStatus extends IPSModule
                     if(IAHLightingStatusPublisher::updateLocal($target,$value))$local++;
                     $item['actual']=IAHLightingCatalog::value($target['id']);
                     $item['result']=$target['ga']!==''&&!$publish?'Vorschau (keine Änderung der KNX-Variable)':'OK';
-                } catch(Throwable $e) {
+                } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
                     if(!isset($next[$ref])&&isset($last[$ref]))$next[$ref]=$last[$ref];
                     $item['result']=$e->getMessage();
                 }
                 $items[]=$item;
             }
             $smart=IAHSmartLightingStatus::evaluate($rows,[IAHLightingCatalog::class,'value'],time());
-            $smartItems=[];$oldVariables=json_decode($this->ReadAttributeString('SmartVariables'),true)?:[];$activeVariables=[];
+            $smartItems=[];$activeVariables=[];
             $children=[];
             foreach(($smart['items']||$oldVariables)?IPS_GetChildrenIDs($this->InstanceID):[] as $child) $children[(string)(IPS_GetObject($child)['ObjectIdent']??'')]=$child;
             foreach($smart['items'] as $ref=>$state){
@@ -155,7 +185,7 @@ class IPSLightingStatus extends IPSModule
                             $item['knx']=!empty($next[$key]['ok'])&&($next[$key]['value']??null)===$value?'Status gesendet':'Wartet / Wiederholung begrenzt';
                         }
                     }
-                }catch(Throwable $e){$item['result']=$e->getMessage();$key='smart:'.$ref;if(!isset($next[$key])&&isset($last[$key]))$next[$key]=$last[$key];}
+                }catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e){$item['result']=$e->getMessage();$key='smart:'.$ref;if(!isset($next[$key])&&isset($last[$key]))$next[$key]=$last[$key];}
                 $smartItems[]=$item;
             }
             // Removed topology: old Boolean must no longer appear confirmed.
@@ -171,7 +201,7 @@ class IPSLightingStatus extends IPSModule
             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($next));
             $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
-        } catch(Throwable $e) {
+        } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
             $this->SetValue('Report','{}');
             $this->SetValue('Summary','Lichtstatus: '.$e->getMessage());

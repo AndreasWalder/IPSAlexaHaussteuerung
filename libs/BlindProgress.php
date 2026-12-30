@@ -4,24 +4,56 @@ declare(strict_types=1);
 /** Read-only evaluation. No queue mutations and no actuator access. */
 final class IJSBlindProgress
 {
-    public static function timing(array $history,string $ref,string $seal,int $minimum):array
+    /** Keep six confirmed full strokes per direction, even after the journal rotates. */
+    public static function learn(array $saved,array $history,array $approved):array
     {
-        $samples=[];$up=0;$down=0;
-        foreach(array_reverse($history) as $event){
-            if($seal===''||($event['mappingSeal']??'')!==$seal||$event['ref']!==$ref)continue;
-            $seconds=$event['travelSeconds']??null;
-            if(!is_int($seconds)||$seconds<2||$seconds>300)continue;
-            $samples[]=$seconds;
-            $distance=($event['target']['position']??0)-($event['startPosition']??0);
-            if($distance>=95)++$down;
-            if($distance<=-95)++$up;
-            if(count($samples)>=12)break;
+        foreach($saved as $ref=>$row){
+            if(($approved[$ref]??'')!==$row['seal'])unset($saved[$ref]);
         }
-        // Reduce the conservative start value only after repeated full travel in both directions.
-        $peak=$samples?max($samples):null;
-        $ready=$up>=2&&$down>=2;
-        $seconds=min(300,max($ready?60:120,$minimum,$peak===null?0:$peak+30));
-        return ['calibrated'=>$ready,'samples'=>count($samples),'maxSeconds'=>$peak,'waitSeconds'=>$seconds];
+        foreach($history as $event){
+            $ref=$event['ref']??'';
+            $seal=$approved[$ref]??'';
+            if($seal===''||($event['mappingSeal']??'')!==$seal||empty($event['positionOK'])
+                ||!empty($event['positionReused'])||!isset($event['startPosition'],$event['target']['position']))continue;
+            $seconds=$event['travelSeconds']??null;
+            $sent=$event['positionSent']??0;
+            if(!is_int($seconds)||$seconds<2||$seconds>300||$sent<=0)continue;
+            $from=$event['startPosition'];$to=$event['target']['position'];
+            if($from>=98&&$to<=2)$way='up';
+            elseif($from<=2&&$to>=98)$way='down';
+            else continue;
+            $saved[$ref]['seal']=$seal;
+            $saved[$ref][$way][$sent]=$seconds;
+        }
+        foreach($saved as &$row){
+            foreach(['up','down'] as $way){
+                $values=$row[$way]??[];
+                ksort($values,SORT_NUMERIC);
+                $row[$way]=array_slice($values,-6,null,true);
+            }
+        }
+        return $saved;
+    }
+
+    public static function timing(array $history,string $ref,string $seal,int $minimum,array $saved=[]):array
+    {
+        $row=self::learn(isset($saved[$ref])?[$ref=>$saved[$ref]]:[],$history,[$ref=>$seal])[$ref]??[];
+        $result=['calibrated'=>true,'samples'=>0,'maxSeconds'=>null,'waitSeconds'=>0];
+        foreach(['up','down'] as $way){
+            $values=$row[$way]??[];
+            // A stale start reading or an interrupted trip can look like a short full stroke.
+            $peak=$values?max($values):null;
+            $values=array_filter($values,static fn($seconds)=>$seconds>=0.7*$peak);
+            $n=count($values);
+            $wait=min(300,max($n>=2?60:120,$minimum,($peak??0)+30));
+            $result[$way]=['samples'=>$n,'excluded'=>count($row[$way]??[])-$n,'seconds'=>$n?(int)round(array_sum($values)/$n):null,
+                'maxSeconds'=>$peak,'waitSeconds'=>$wait];
+            $result['samples']+=$n;
+            if($n<2)$result['calibrated']=false;
+            if($n)$result['maxSeconds']=max($result['maxSeconds']??0,$peak);
+            $result['waitSeconds']=max($result['waitSeconds'],$wait);
+        }
+        return $result;
     }
 
     public static function measured(array $p,int $updated):?int
