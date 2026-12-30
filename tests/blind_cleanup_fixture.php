@@ -12,8 +12,13 @@ function IPS_DeleteLink($id){
 }
 function IPS_DeleteScript($id,$file){unset($GLOBALS['fixtureObjects'][$id]);return true;}
 function IPS_DeleteEvent($id){unset($GLOBALS['fixtureObjects'][$id]);return true;}
+function IPS_DeleteVariable($id){
+    if(IPS_GetChildrenIDs($id)||($GLOBALS['failVariable']??0)===$id)return false;
+    unset($GLOBALS['fixtureObjects'][$id],$GLOBALS['vals'][$id]);return true;
+}
 function IPS_DeleteInstance($id){
-    foreach(IPS_GetChildrenIDs($id) as $child)unset($GLOBALS['fixtureObjects'][$child]);
+    // Real IP-Symcon refuses deletion if any children remain.
+    if(IPS_GetChildrenIDs($id)||($GLOBALS['failInstance']??0)===$id)return false;
     unset($GLOBALS['fixtureObjects'][$id]);return true;
 }
 
@@ -72,6 +77,30 @@ $failLink=0;
 $msg=$clean->CleanLegacy('preview','');
 $review=json_decode($clean->GetBuffer('CleanupPreview'),true);
 runtimeCheck($review&&!$review['issues'],'safe resume preview '.$msg);
+// Reproduce a Build-98 interruption: all scripts/events/links are gone,
+// but the old controller and its two variables still exist.
+$failVariable=50790;
+$msg=$clean->CleanLegacy('commit',$review['token']);
+runtimeCheck(str_contains($msg,'50790')&&IPS_InstanceExists(17521)&&IPS_VariableExists(31102)&&IPS_VariableExists(50790),'failed leaf removal preserves automation proof '.$msg);
+$failVariable=0;
+$msg=$clean->CleanLegacy('preview','');
+$review=json_decode($clean->GetBuffer('CleanupPreview'),true);
+runtimeCheck($review&&!$review['issues']&&$review['count']===78,'resume Build-98-style remaining controller/variable list '.$msg);
+// Simulate failure after deleting leaves and before deleting first controller.
+$failInstance=17521;
+$msg=$clean->CleanLegacy('commit',$review['token']);
+runtimeCheck(str_contains($msg,'17521')&&IPS_InstanceExists(17521)&&!IPS_GetChildrenIDs(17521),'empty instance may fail to delete '.$msg);
+runtimeCheck(!IPS_VariableExists(31102)&&!IPS_VariableExists(50790)&&IPS_VariableExists(45231),'only retired children deleted');
+$failInstance=0;
+$msg=$clean->CleanLegacy('preview','');
+$review=json_decode($clean->GetBuffer('CleanupPreview'),true);
+runtimeCheck($review&&!$review['issues'],'resume after both children removed '.$msg);
+$oldState[17521]=102;
+$msg=$clean->CleanLegacy('preview','');
+runtimeCheck(str_contains($msg,'17521')&&!$clean->GetBuffer('CleanupPreview'),'active empty instance is blocked');
+$oldState[17521]=104;
+$clean->CleanLegacy('preview','');
+$review=json_decode($clean->GetBuffer('CleanupPreview'),true);
 $msg=$clean->CleanLegacy('commit',$review['token']);
 runtimeCheck($clean->attrs['CleanupState']==='done'&&count($fixtureObjects)===26,'cleanup leaves inputs '.$msg);
 runtimeCheck($calls===$beforeCleanup&&str_contains($clean->HouseTransfer('restore'),'gesperrt'),'no movement or legacy restore');

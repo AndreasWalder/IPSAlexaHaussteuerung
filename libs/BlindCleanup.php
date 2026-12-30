@@ -248,6 +248,32 @@ trait IJSBlindCleanup
         return array_intersect_key($targets,array_flip($hits[1]));
     }
 
+    private function cleanupSavedPlan():array
+    {
+        $file=$this->ReadAttributeString('CleanupArchive');
+        if(!$file||!is_file($file)||!hash_equals($this->ReadAttributeString('CleanupDigest'),hash_file('sha256',$file)))
+            throw new RuntimeException('Sicherungsdatei fehlt oder wurde geändert.');
+        return json_decode(file_get_contents($file),true,512,JSON_THROW_ON_ERROR)['plan'];
+    }
+
+    private function cleanupControllerInactive(array $spec):bool
+    {
+        [, $parent,$auto]=$spec;
+        if(IPS_VariableExists($auto))return $this->oldController($spec)['state']==='inactive';
+        // A previous attempt may have removed the two leaf variables but failed
+        // to delete the now empty controller. Only the verified original backup
+        // and an unchanged, still inactive controller can authorize resuming.
+        if(!$this->cleanupStarted()||IPS_ObjectExists($auto)||IPS_GetChildrenIDs($parent))return false;
+        $old=IPS_GetInstance($parent);
+        if(($old['InstanceStatus']??0)!==104||strtoupper($old['ModuleInfo']['ModuleID']??'')!==self::OLD_BLIND_MODULE)return false;
+        $saved=$this->cleanupSavedPlan()['objects'];
+        $a=$saved[$auto]??[];
+        if(($a['type']??null)!==2||($a['parent']??null)!==$parent||($a['ident']??null)!=='ACTIVATED'||($a['value']??null)!==false
+            ||!isset($saved[$parent]))return false;
+        return self::cleanupFingerprint(['objects'=>[$this->cleanupRecord($parent,[1,12*1000+490,self::OLD_BLIND_MODULE])]])
+            ===self::cleanupFingerprint(['objects'=>[$saved[$parent]]]);
+    }
+
     private function cleanupScan():array
     {
         $targets=self::retiredObjects();
@@ -270,7 +296,7 @@ trait IJSBlindCleanup
                 throw new RuntimeException("Eingang oder KNX-Kanal prüfen #$input");
             $keep[$input]=['title'=>$rows[$ref]['title'],'parent'=>IPS_GetParent($input),'link'=>$spec[9],'control'=>$links[$ref]['control']];
             if(IPS_InstanceExists($spec[1])){
-                if($this->oldController($spec)['state']!=='inactive')throw new RuntimeException('Controller aktiv oder verändert #'.$spec[1]);
+                if(!$this->cleanupControllerInactive($spec))throw new RuntimeException('Controller aktiv oder verändert #'.$spec[1]);
             }elseif(!$resume)throw new RuntimeException('Controller fehlt #'.$spec[1]);
         }
         $audit=$this->finalAudit(true);
@@ -378,10 +404,7 @@ trait IJSBlindCleanup
 
     private function cleanupValidateArchive(array $plan):void
     {
-        $file=$this->ReadAttributeString('CleanupArchive');
-        if(!$file||!is_file($file)||!hash_equals($this->ReadAttributeString('CleanupDigest'),hash_file('sha256',$file)))
-            throw new RuntimeException('Sicherungsdatei fehlt oder wurde geändert.');
-        $saved=json_decode(file_get_contents($file),true,512,JSON_THROW_ON_ERROR)['plan'];
+        $saved=$this->cleanupSavedPlan();
         foreach($plan['keep'] as $input=>$row){
             if(($saved['keep'][$input]['link']??null)!==$row['link']||($saved['keep'][$input]['control']??null)!==$row['control'])
                 throw new RuntimeException("Steuerung seit Sicherung geändert #$input");
@@ -398,7 +421,7 @@ trait IJSBlindCleanup
     {
         $specs=self::retiredObjects();
         $objects=$plan['objects'];
-        // Delete only confirmed leaves. Managed variables go with their inactive instance.
+        // Delete confirmed leaves explicitly: Symcon refuses to delete nonempty instances.
         foreach([6,6,4,3,1] as $type){
             foreach($objects as $id=>$row){
                 if($row['type']!==$type)continue;
@@ -409,17 +432,37 @@ trait IJSBlindCleanup
                 if($type===1){
                     foreach($children as $child){
                         if(($objects[$child]['type']??0)!==2||IPS_GetChildrenIDs($child))throw new RuntimeException("Unerwartetes Kind #$child");
-                        $this->cleanupRecord($child,$specs[$child]);
+                        $currentChild=$this->cleanupRecord($child,$specs[$child]);
+                        if(self::cleanupFingerprint(['objects'=>[$currentChild]])!==self::cleanupFingerprint(['objects'=>[$objects[$child]]]))
+                            throw new RuntimeException("Untervariable geändert #$child");
                     }
                     $old=IPS_GetInstance($id);
                     if($old['InstanceStatus']!==104||strtoupper($old['ModuleInfo']['ModuleID'])!==self::OLD_BLIND_MODULE)
                         throw new RuntimeException("Instanz geändert #$id");
-                    foreach(self::HOUSE_CHANNELS as $item)if($item[1]===$id&&$this->oldController($item)['state']!=='inactive')
+                    foreach(self::HOUSE_CHANNELS as $item)if($item[1]===$id&&!$this->cleanupControllerInactive($item))
                         throw new RuntimeException("Automatik prüfen #$id");
                 }elseif($children)throw new RuntimeException("Objekt hat Kinder #$id");
                 $current=$this->cleanupRecord($id,$specs[$id]);
                 if(self::cleanupFingerprint(['objects'=>[$current]])!==self::cleanupFingerprint(['objects'=>[$row]]))
                     throw new RuntimeException("Geändert #$id");
+                if($type===1){
+                    // Remove the information variable first, then ACTIVATED.
+                    // In case of interruption an existing ACTIVATED is still
+                    // checked as before; an empty instance uses its saved proof.
+                    usort($children,static fn($a,$b)=>($specs[$a][2]==='ACTIVATED')<=>($specs[$b][2]==='ACTIVATED'));
+                    foreach($children as $child){
+                        $childRow=$this->cleanupRecord($child,$specs[$child]);
+                        if(self::cleanupFingerprint(['objects'=>[$childRow]])!==self::cleanupFingerprint(['objects'=>[$objects[$child]]])
+                            ||($childRow['ident']==='ACTIVATED'&&$childRow['value']!==false)||IPS_GetChildrenIDs($child))
+                            throw new RuntimeException("Untervariable geändert #$child");
+                        if(!IPS_DeleteVariable($child)||IPS_ObjectExists($child))
+                            throw new RuntimeException("Untervariable konnte nicht gelöscht werden #$child");
+                        unset($objects[$child]);
+                    }
+                    $old=IPS_GetInstance($id);
+                    if(IPS_GetChildrenIDs($id)||($old['InstanceStatus']??0)!==104||strtoupper($old['ModuleInfo']['ModuleID']??'')!==self::OLD_BLIND_MODULE)
+                        throw new RuntimeException("Instanz nicht leer oder verändert #$id");
+                }
                 $ok=match($type){
                     6=>IPS_DeleteLink($id),4=>IPS_DeleteEvent($id),
                     3=>IPS_DeleteScript($id,true),1=>IPS_DeleteInstance($id)
@@ -441,6 +484,7 @@ trait IJSBlindCleanup
                 ||json_decode($this->GetBuffer('Queue'),true)||json_decode($this->GetBuffer('EndChecks'),true))
                 throw new RuntimeException('Manuelle Hausübernahme, gespeicherte Einstellungen und Stillstand erforderlich.');
             $plan=$this->cleanupScan();
+            if($this->cleanupStarted())$this->cleanupValidateArchive($plan);
             $seal=self::cleanupFingerprint($plan);
             if($operation==='preview'){
                 $list=[];
