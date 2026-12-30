@@ -12,13 +12,14 @@ require_once __DIR__.'/../libs/OfficeWind.php';
 require_once __DIR__.'/../libs/OfficeTransfer.php';
 require_once __DIR__.'/../libs/KitchenTransfer.php';
 require_once __DIR__.'/../libs/HouseTransfer.php';
+require_once __DIR__.'/../libs/BlindCleanup.php';
 
 require_once __DIR__.'/../libs/BlindViews.php';
 require_once __DIR__.'/../libs/BlindScenes.php';
 
 class IPSJalousieSteuerung extends IPSModule
 {
-    use IAHOfficeTransfer, IAHBlindViews, IAHKitchenTransfer, IAHHouseTransfer;
+    use IJSBlindCleanup, IAHOfficeTransfer, IAHBlindViews, IAHKitchenTransfer, IAHHouseTransfer;
     private const VIEW_PARENTS=['EG'=>59*1000+828,'OG'=>54*1000+819];
     private const VIEW_COMMANDS=[0=>'open',100=>'close',50=>'middle',70=>'vent',888=>'shade',999=>'stop'];
 
@@ -45,6 +46,9 @@ class IPSJalousieSteuerung extends IPSModule
         $this->RegisterPropertyString('NamedScenes','[]');
         $this->RegisterPropertyString('ScenePrograms','[]');
         $this->RegisterPropertyString('SceneProfiles','[]');
+        $this->RegisterAttributeString('CleanupState','');
+        $this->RegisterAttributeString('CleanupArchive','');
+        $this->RegisterAttributeString('CleanupDigest','');
         $this->RegisterAttributeString('SceneControls','[]');
         $this->RegisterAttributeString('VisualBindings','[]');
         $this->RegisterPropertyFloat('WindNotice',20.0);
@@ -213,6 +217,7 @@ class IPSJalousieSteuerung extends IPSModule
             foreach(['middlePosition','ventPosition'] as $k)$m[$k]=IAHJalousieCore::presetOverride(array_key_exists($k,$m)?$m[$k]:-1);
             foreach(['reviewed','legacyRetired','safetyVerified','auto','lockClear','doorClosed'] as $k)$m[$k]=($m[$k]??false)===true;
             $m['exterior']=($m['exterior']??true)!==false;
+            if($this->cleanupDone())$m['legacyScript']=0;
             $out[$m['ref']]=$m;
         }
         return $out;
@@ -1018,8 +1023,10 @@ class IPSJalousieSteuerung extends IPSModule
                         $direction=$from===null||$from===$target['position']?null:($from>$target['position']?'up':'down');
                         $p['waitSeconds']=($timing[$direction]??$timing)['waitSeconds'];
                         $canReuse=empty($p['requireNew'])&&$m['positionFeedback']!==$m['positionSet'];
-                        $fullUp=$p['scene']==='open'&&$target['position']===0&&$target['tilt']===null;
-                        $fullDown=$p['scene']==='close'&&!str_starts_with($p['group'],'NAMED:')
+                        $mode=$p['scene'];
+                        if($mode==='run')$mode=$this->namedGroups()[$scope]['modes'][$ref]??'custom';
+                        $fullUp=$mode==='open'&&$target['position']===0&&$target['tilt']===null;
+                        $fullDown=$mode==='close'
                             &&$target['position']===100&&in_array($target['tilt'],[null,100],true)
                             &&isset(self::HOUSE_CHANNELS[$m['legacyAction']??0]);
                         // A newer manual up/down telegram can invalidate an otherwise fresh height.
@@ -1166,6 +1173,7 @@ class IPSJalousieSteuerung extends IPSModule
             }
             unset($row);
             $report=IAHJalousieCore::report($analysis,$meta,$read);
+            $report['cleanup']=['state'=>$this->ReadAttributeString('CleanupState'),'archive'=>$this->ReadAttributeString('CleanupArchive')];
             $report['houseTransfer']=$this->houseModeState()?:'legacy';
             $audit=$this->auditHandover();
             $report['handoverAudit']=$audit;
@@ -1176,7 +1184,7 @@ class IPSJalousieSteuerung extends IPSModule
                     'id'=>$old['instance'],'note'=>$old['name'].' · '.($old['status']??'?').' · '.$old['detail'].' · Automatik '.$old['automation']];
             }
             foreach($audit['issues']??[] as $issue)$report['findings'][]=['kind'=>'review','code'=>'jalousie_handover','ref'=>'house','id'=>$this->InstanceID,'note'=>$issue];
-            $report['kitchenTransfer']=$this->kitchenBackup()?:['state'=>'legacy'];
+            $report['kitchenTransfer']=$this->cleanupDone()?['state'=>'central']:($this->kitchenBackup()?:['state'=>'legacy']);
             $duplicates=IAHJalousieRuntime::duplicates($inspect,$meta);
             $approved=json_decode($this->ReadAttributeString('Approvals'),true)?:[];
             $windState=json_decode($this->GetBuffer('WindState'),true)?:[];
@@ -1187,7 +1195,7 @@ class IPSJalousieSteuerung extends IPSModule
             foreach(json_decode($this->GetBuffer('Results'),true)?:[] as $event){
                 $key=$event['ref'];
                 if(empty($event['mappingSeal'])||$event['mappingSeal']!==($approved[$key]??null))continue;
-                if(!in_array($event['result'],['feedback_target_observed','feedback_late','feedback_timeout','position_not_confirmed'],true))continue;
+                if(!in_array($event['result'],['feedback_target_observed','feedback_late','feedback_timeout','position_not_confirmed','end_unconfirmed','end_deviation'],true))continue;
                 $tests[$key]=['at'=>$event['at'],'result'=>$event['result'],'stage'=>$event['stage']];
             }
             $report['testOverview']=['observed'=>0,'pending'=>0,'failed'=>0];
@@ -1267,6 +1275,7 @@ class IPSJalousieSteuerung extends IPSModule
                 foreach(array_intersect($issues,['catalog_mapping_changed','shared_actuator_binding','mapping_not_confirmed_or_changed','other_controller_active']) as $issue)
                     $report['findings'][]=['kind'=>'review','code'=>'jalousie_'.$issue,'ref'=>$ref,'room'=>$m['room'],'title'=>$m['title'],'note'=>$issue];
             }
+            if($this->cleanupDone())$report['officeTransfer']=['state'=>'central'];
             $report['tiltSourcesForReview']=$sources;
             if($this->visualBindings()){
                 try{
@@ -1311,7 +1320,7 @@ class IPSJalousieSteuerung extends IPSModule
         };
         $select=static fn(array $options):array=>['options'=>array_map(static fn($v,$t)=>['caption'=>$t,'value'=>$v],array_keys($options),array_values($options))];
         $cols=[];
-        foreach(['ref'=>'Katalog-Schlüssel','room'=>'Raum-Schlüssel','roomLabel'=>'Raum','title'=>'Jalousie','legacyAction'=>'Alt-Aktion','legacyScript'=>'Alt-Skript','catalogPosition'=>'Katalog-Position','catalogTilt'=>'Katalog-Lamelle','catalogStatus'=>'Katalog-Status','legacyShadePolicy'=>'Alte Beschattung'] as $k=>$caption)$cols[]=$col($k,$caption);
+        foreach(['ref'=>'Katalog-Schlüssel','room'=>'Raum-Schlüssel','roomLabel'=>'Raum','title'=>'Jalousie','legacyAction'=>'Eingang','legacyScript'=>'Bisheriges Skript','catalogPosition'=>'Katalog-Position','catalogTilt'=>'Katalog-Lamelle','catalogStatus'=>'Katalog-Status','legacyShadePolicy'=>'Alte Beschattung'] as $k=>$caption)$cols[]=$col($k,$caption);
         $cols[]=$col('floor','Etage','Select',$select([''=>'Zuordnen','EG'=>'EG','OG'=>'OG','KG'=>'Keller']));
         foreach(['positionFeedback'=>'Position Ist','positionSet'=>'Position Soll','tiltFeedback'=>'Lamelle Ist','tiltSet'=>'Lamelle Soll','stop'=>'Schritt/Stop','lock'=>'Sperrstatus','door'=>'Türkontakt','temperature'=>'Raumtemperatur'] as $k=>$caption)$cols[]=$col($k,$caption,'SelectVariable');
         foreach(['openPosition'=>'Auf %','closedPosition'=>'Zu %','closedTilt'=>'Zu Lamelle %','shadePosition'=>'Schatten %','shadeTilt'=>'Schatten Lamelle %','middlePosition'=>'Mitte % (-1=50 % relativ)','ventPosition'=>'Lüften % (-1=20 % relativ)'] as $k=>$caption)$cols[]=$col($k,$caption,'NumberSpinner',['minimum'=>-1,'maximum'=>100]);
@@ -1437,7 +1446,7 @@ class IPSJalousieSteuerung extends IPSModule
             $sceneCols[]=['name'=>$key,'caption'=>$label,'width'=>'auto','save'=>false];
         $pcols=[];foreach(['room'=>'Raum','title'=>'Jalousie','floor'=>'Etage','scope'=>'Bedienung','position'=>'Istposition','test'=>'Fahrtest','upTime'=>'Auf (Anzahl)','downTime'=>'Zu (Anzahl)','travel'=>'Max. Wartezeit','wind'=>'Windsperre','issues'=>'Prüfhinweise','channel'=>'KNX-Kanal','stop'=>'Stop-Prüfung','blocked'=>'Freigabe fehlt','solar'=>'Sonne Vorschlag'] as $k=>$caption)$pcols[]=['name'=>$k,'caption'=>$caption,'width'=>'auto','save'=>false];
         array_unshift($elements, require dirname(__DIR__).'/libs/ModuleVersion.php');
-        return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>[
+        $actions=[
             ['type'=>'ExpansionPanel','caption'=>'Hausübernahme – alle 26 Jalousien','expanded'=>true,'items'=>[
                 ['type'=>'Label','caption'=>'Alte Blind Controller · '.($old['inactive']??0).'/26 inaktiv · '.($old['active']??0).' aktiv · '.($old['error']??0).' Fehler · '.($old['unknown']??0).' unklar'],
                 ['type'=>'List','caption'=>'Altinstanzen laut letzter Analyse','rowCount'=>6,'add'=>false,'delete'=>false,'columns'=>$legacyCols,'values'=>$legacyRows],
@@ -1507,6 +1516,11 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'Label','caption'=>'Fahrtests aus dem Verlauf · Zielwert beobachtet '.($report['testOverview']['observed']??0).' · Offen '.($report['testOverview']['pending']??0).' · Prüfen '.($report['testOverview']['failed']??0).' · Keine Bestätigung der physischen Fahrt oder des Stopps.'],
             ['type'=>'List','caption'=>'Letzte Szenenfahrten · Zielwerte und Rückmeldungen','rowCount'=>6,'add'=>false,'delete'=>false,'columns'=>$sceneCols,'values'=>$sceneRows],
             ['type'=>'List','caption'=>'Aktuelle Diagnose','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$pcols,'values'=>$preview],
-            ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')]]]);
+            ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')]];
+        if($this->cleanupStarted()){
+            $actions=array_values(array_filter($actions,static fn($a)=>!preg_match('/^(Hausübernahme|Küche Fenster – Altaktion|Einzelübernahme|Büro –|Büro-Widget|Nur Büro|Vorhandene Jalousien|Gespeicherte geprüfte|Letzte Mappingsicherung|Geprüfte Kanalzuordnungen|KNX-Kanalabgleich|Zuordnungsvorschläge)/u',$a['caption']??'')));
+        }
+        if($this->houseModeState()==='manual')array_unshift($actions,$this->cleanupForm());
+        return IAHLightingCatalog::json(['elements'=>$elements,'actions'=>$actions]);
     }
 }

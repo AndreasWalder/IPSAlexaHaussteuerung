@@ -68,6 +68,7 @@ SCRIPT
 
     public function KitchenTransfer(string $operation):string
     {
+        if($this->cleanupStarted())return 'Endgültige Migration. Rücknahme gesperrt.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             if(IPS_HasChanges($this->InstanceID)||json_decode($this->GetBuffer('Queue'),true))return 'Änderungen speichern und Stillstand abwarten.';

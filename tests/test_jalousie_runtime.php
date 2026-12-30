@@ -65,11 +65,11 @@ function IPS_ScriptExists($id){if(isset($GLOBALS['digests'][$id]))return true;re
 function IPS_GetScriptContent($id){if(isset($GLOBALS['digests'][$id]))return '<?php';if(isset($GLOBALS['bridgeScripts'][$id]))return $GLOBALS['bridgeScripts'][$id];return match($id){500=>$GLOBALS['catalog'],501=>$GLOBALS['script'],17062=>'<?php $Position_lesen=19738; $Position_schreiben=15201; $SchrittStop=28776; $Lamelle_schreiben=14262;',502=>$GLOBALS['shade']};}
 function IPS_VariableExists($id){return array_key_exists($id,$GLOBALS['vals']);}
 function IPS_GetVariableList(){return array_keys($GLOBALS['vals']);}
-function IPS_GetVariable($id){return ['VariableProfile'=>in_array($id,[52763,31520],true)?'~WindSpeed.kmh':'','VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>IPS_GetParent($id),'VariableCustomAction'=>$GLOBALS['actions'][$id]??match($id){101=>501,102=>502,46924,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
+function IPS_GetVariable($id){return ['VariableProfile'=>in_array($id,[52763,31520],true)?'~WindSpeed.kmh':'','VariableType'=>is_bool(GetValue($id))?0:(is_int(GetValue($id))?1:2),'VariableAction'=>isset($GLOBALS['fixtureObjects'],$GLOBALS['actions'][$id])?0:IPS_GetParent($id),'VariableCustomAction'=>$GLOBALS['actions'][$id]??match($id){101=>501,102=>502,46924,28160=>$GLOBALS["inputAction"]??0,default=>0},'VariableUpdated'=>$GLOBALS['updated'][$id],'VariableChanged'=>$GLOBALS['updated'][$id]];}
 function IPS_HasChanges($id){return false;}
 function IPS_GetParent($id){if(isset($GLOBALS['officeParents'][$id]))return $GLOBALS['officeParents'][$id];return $id<1000?$id+1000:0;}
-function IPS_InstanceExists($id){return $id>=1000;}
-function IPS_GetObject($id){return ['ObjectIdent'=>$GLOBALS['oldIdent'][$id]??''];}
+function IPS_InstanceExists($id){if(isset($GLOBALS['fixtureObjects'],$GLOBALS['oldState'][$id]))return IPS_ObjectExists($id);return $id>=1000;}
+function IPS_GetObject($id){return ['ObjectType'=>$GLOBALS['fixtureObjects'][$id][0]??0,'ObjectIdent'=>$GLOBALS['oldIdent'][$id]??''];}
 function IPS_RequestAction($id,$key,$value){
     runtimeCheck($key==='ACTIVATED'&&$value===false,'only deactivate');
     $GLOBALS['vals'][$GLOBALS['oldAuto'][$id]]=false;
@@ -293,9 +293,9 @@ function IPS_EventExists($id){return isset($GLOBALS['eventStates'][$id]);}
 function IPS_GetEvent($id){if(isset($GLOBALS['triggers'][$id]))return ['EventType'=>0,'EventActive'=>$GLOBALS['eventStates'][$id],'TriggerVariableID'=>$GLOBALS['triggers'][$id]];return ['EventType'=>0,'EventActive'=>$GLOBALS['eventStates'][$id],'TriggerVariableID'=>match($id){42536=>13326,50547=>28776,21235=>10698,default=>35491}];}
 function IPS_SetEventActive($id,$flag){$GLOBALS['eventStates'][$id]=$flag;}
 function IPS_CreateScript($type){return 9001;}
-function IPS_SetParent($id,$parent){$GLOBALS['officeParents'][$id]=$parent;}
+function IPS_SetParent($id,$parent){$GLOBALS['officeParents'][$id]=$parent;return true;}
 function IPS_SetName($id,$name){}
-function IPS_GetChildrenIDs($id){if(isset($GLOBALS['children'][$id]))return $GLOBALS['children'][$id];return $id===59828?[17756]:[];}
+function IPS_GetChildrenIDs($id){if(isset($GLOBALS['fixtureObjects']))return array_keys(array_filter($GLOBALS['fixtureObjects'],static fn($k)=>IPS_GetParent($k)===$id,ARRAY_FILTER_USE_KEY));if(isset($GLOBALS['children'][$id]))return $GLOBALS['children'][$id];return $id===59828?[17756]:[];}
 function IPS_LinkExists($id){if(isset($GLOBALS['targets'][$id]))return true;return $id===17756;}
 function IPS_GetLink($id){if(isset($GLOBALS['targets'][$id]))return ['TargetID'=>$GLOBALS['targets'][$id]];return ['TargetID'=>$GLOBALS['linkTarget']];}
 function IPS_SetLinkTargetID($id,$target){if(isset($GLOBALS['targets'][$id])){$GLOBALS['targets'][$id]=$target;return;}$GLOBALS['linkTarget']=$target;}
@@ -578,6 +578,8 @@ $vals[42100]=0;$cfgs[32890]['Dimension']=7;
 $downCheck->ExecuteScene('ROOM:room16','close');$downCheck->Dispatch();
 runtimeCheck($calls===$downCalls&&str_contains($downCheck->GetBuffer('Results'),'down_channel_unverified'),'invalid down channel blocked');
 $calls=$beforeUp;
+$cfgs[32890]['Dimension']=8;
+require __DIR__.'/blind_cleanup_fixture.php';
 [$officeParents,$types,$vals,$updated,$cfgs]=$savedBus;
 $bad=array_filter(array_column($groupPlan,'blockers'));
 $doorRef=hash('sha256',json_encode(['room17','domains','jalousie','single']));
@@ -615,13 +617,18 @@ $vals[12464]=false;
 $pilot->RequestAction(array_key_first(json_decode($pilot->attrs['SceneControls'],true)),2);
 runtimeCheck(count(json_decode($pilot->GetBuffer('Queue'),true))===2,'WebFront submits exact named scene');
 $dispatchProbe=clone $pilot;
+foreach($constants['UP_CHANNELS'] as $n=>[$instance,$var]){
+    $officeParents[$var]=$instance;$types[$instance]=IAHJalousieCore::DPT1;
+    $vals[$var]=false;$updated[$var]=time()-100;
+    $cfgs[$instance]=['Address1'=>2,'Address2'=>1,'Address3'=>$n,'Dimension'=>8,'CapabilityWrite'=>true];
+}
 $oldCalls=$calls;
 // Require actual travel for this rate-limit check. Closed feedback can now skip the write.
 $beforeDoor=$vals[16071];$beforeUpper=$vals[$upper['positionFeedback']];
 $vals[16071]=$vals[$upper['positionFeedback']]=0;
 $dispatchProbe->Dispatch();
 $vals[16071]=$beforeDoor;$vals[$upper['positionFeedback']]=$beforeUpper;
-runtimeCheck(count($calls)===count($oldCalls)+1&&in_array(end($calls)[0],[20659,$upper['positionSet']],true),'one named device per tick');
+runtimeCheck(count($calls)===count($oldCalls)+1&&in_array(end($calls),[[12285,true],[29009,true]],true),'one named device per tick');
 $calls=$oldCalls;
 $pilot->props['NamedScenes']=json_encode([$members[1]]);
 $beforeCalls=$calls;$pilot->Dispatch();
@@ -652,6 +659,18 @@ $vals[12464]=false;
 $mixed->RequestAction(array_key_first(json_decode($mixed->attrs['SceneControls'],true)),1);
 $queued=json_decode($mixed->GetBuffer('Queue'),true);
 runtimeCheck(count($queued)===2&&$queued[$doorRef]['target']['tilt']===0,'run from WebFront');
+$probeScene=clone $mixed;
+$vals[$upper['positionFeedback']]=0;
+$probeScene->SetBuffer('Queue',json_encode([$upper['ref']=>$queued[$upper['ref']]]));
+$probeScene->Dispatch();
+runtimeCheck(end($calls)===[29009,true],'individual closed program target sends down');
+$probeScene->SetBuffer('Queue','[]');
+$vals[16071]=100;
+$probeScene->ExecuteScene($morning,'run');
+$probeScene->Dispatch();
+runtimeCheck(end($calls)===[12285,false],'explicit open program target sends up');
+$calls=$oldCalls;
+[$officeParents,$types,$vals,$updated,$cfgs]=$savedBus;
 $oldCalls=$calls;$oldPosition=$vals[16071];$oldUpdated=$updated[16071];
 $mixed->SetBuffer('Queue',json_encode([$doorRef=>$queued[$doorRef]]));
 $fast=clone $mixed;
@@ -707,6 +726,7 @@ foreach(['[]','[{"name":"Sichtschutz","position":101,"tilt":0}]'] as $bad){
     try{IJSNamedScenes::read('[]',$map,json_encode($programs),$bad);runtimeCheck(false,'invalid profile rejected');}
     catch(InvalidArgumentException $expected){}
 }
+[$officeParents,$types,$vals,$updated,$cfgs]=$savedBus;
 $vals[22582]=true;
 runtimeCheck(!$module->HouseInput(12353,100),'second living room door blocks transfer input');
 $vals[22582]=false;

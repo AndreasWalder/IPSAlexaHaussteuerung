@@ -102,6 +102,7 @@ BRIDGE
 
     public function OfficeTransfer(string $operation):string
     {
+        if($this->cleanupStarted())return 'Endgültige Migration. Rücknahme gesperrt.';
         if(!IPS_SemaphoreEnter(self::PREFIX.$this->InstanceID,1000))return 'Steuerung beschäftigt.';
         try{
             if($operation==='restore'){

@@ -103,7 +103,7 @@ final class IJSNamedScenes
             ksort($targets);ksort($keys);
             $group='NAMED:'.hash('sha256',serialize([$name,$keys,$targets]));
             $out[$group]=['title'=>$name,'ident'=>'Named'.substr(hash('sha256','program:'.$name),0,24),
-                'refs'=>array_keys($targets),'targets'=>$targets];
+                'refs'=>array_keys($targets),'targets'=>$targets,'modes'=>array_map(static fn($v)=>$v[1],$keys)];
         }
         return $out;
     }
