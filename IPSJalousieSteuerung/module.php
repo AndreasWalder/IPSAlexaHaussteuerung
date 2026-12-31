@@ -137,8 +137,8 @@ class IPSJalousieSteuerung extends IPSModule
         $this->SetBuffer('EndChecks','[]');
         $this->SetBuffer('LateWatch','[]');
         $this->SetBuffer('QueueBoot',(string)IPS_GetKernelStartTime());
-        $this->SetBuffer('Results',$this->ReadAttributeString('CommandHistory'));
-        $this->learnStrokes(json_decode($this->GetBuffer('Results'),true)?:[]);
+        $this->SetBuffer('Results',''); // retire obsolete oversized duplicate, retain CommandHistory
+        $this->learnStrokes(json_decode($this->ReadAttributeString('CommandHistory'),true)?:[]);
         $this->SetBuffer('DeviceActions','0');
         $this->SetTimerInterval('Dispatch',0);
         $this->SetTimerInterval('Observe',$this->ReadPropertyBoolean('Active')?max(5,min(60,$this->ReadPropertyInteger('Interval')))*1000:0);
@@ -827,7 +827,6 @@ class IPSJalousieSteuerung extends IPSModule
         $this->learnStrokes($events);
         $json=IAHLightingCatalog::json(array_slice($events,-500));
         $this->WriteAttributeString('CommandHistory',$json);
-        $this->SetBuffer('Results',$json);
     }
 
     private function progress(array $rows,array $approved):array
@@ -1263,9 +1262,9 @@ class IPSJalousieSteuerung extends IPSModule
             $windState=json_decode($this->GetBuffer('WindState'),true)?:[];
             $windText=IAHOfficeWind::label($windState,time());
             $report['progress']=$this->progress($rows,$approved);
-            $history=json_decode($this->GetBuffer('Results'),true)?:[];
+            $history=json_decode($this->ReadAttributeString('CommandHistory'),true)?:[];
             $tests=[];$held=0;
-            foreach(json_decode($this->GetBuffer('Results'),true)?:[] as $event){
+            foreach($history as $event){
                 $key=$event['ref'];
                 if(empty($event['mappingSeal'])||$event['mappingSeal']!==($approved[$key]??null))continue;
                 if(!in_array($event['result'],['feedback_target_observed','feedback_late','feedback_timeout','position_not_confirmed','end_unconfirmed','end_deviation'],true))continue;
@@ -1370,7 +1369,7 @@ class IPSJalousieSteuerung extends IPSModule
             $report+=['schema'=>1,'mode'=>$c['control']?'manual':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,
                 'deviceActions'=>(int)$this->GetBuffer('DeviceActions'),'houseMode'=>$c['mode'],'houseModeInputs'=>['source'=>$c['modeSource'],'reason'=>$c['modeReason'],'instance'=>$c['modeInstance'],'known'=>$c['mode']!=='unknown','dayId'=>$c['dayId'],'nightId'=>$c['nightId'],'day'=>$c['day'],'night'=>$c['night']],
                 'endChecks'=>json_decode($this->GetBuffer('EndHistory'),true)?:[],'pendingEndChecks'=>count(json_decode($this->GetBuffer('EndChecks'),true)?:[]),
-                'pending'=>count(json_decode($this->GetBuffer('Queue'),true)?:[]),'recentCommands'=>json_decode($this->GetBuffer('Results'),true)?:[],
+                'pending'=>count(json_decode($this->GetBuffer('Queue'),true)?:[]),'recentCommands'=>json_decode($this->ReadAttributeString('CommandHistory'),true)?:[],
                 'solarMode'=>'proposal_only','imported'=>count($rows),'legacyShadeCount'=>$discovery['legacyShadeCount']];
             $this->SetValue('HouseMode',match($c['mode']){'day'=>'Tag','night'=>'Nacht',default=>'Unbekannt / widersprüchlich'});
             $this->SetValue('Report',IAHLightingCatalog::json($report));

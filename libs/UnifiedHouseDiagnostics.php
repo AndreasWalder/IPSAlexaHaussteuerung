@@ -310,7 +310,7 @@ final class IAHUnifiedHouseDiagnostics
     public static function classify(array $log,array $builds,int $baseline,int $now,string $houseId):array
     {
         $since=$builds[$houseId]['firstObservedAt']??null;
-        $counts=[];$new=[];$timeLines=[];
+        $counts=[];$new=[];$timeLines=[];$buildGroups=[];
         foreach($log['incidents']??[] as $idx=>$event){
             $stamp=strtotime($event['at']);
             $known=$stamp!==false&&$stamp>0&&$stamp<=$now;
@@ -328,11 +328,19 @@ final class IAHUnifiedHouseDiagnostics
             $log['incidents'][$idx]+=['period'=>$age,'timestamp'=>$known?$stamp:null,
                 'sinceHouseBuildObserved'=>$sinceBuild,'libraryBuild'=>$builds[$lib]['build']??null,
                 'sinceLibraryBuildObserved'=>$known&&$start?$stamp>=$start:null];
-            $timeLines[]=$event['at'].' #'.$event['id'].' '.$event['source'].' '.($event['message']??'');
+            $signature='#'.$event['id'].' '.$event['source'].' '.($event['message']??'');
+            $timeLines[]=$event['at'].' '.$signature;
+            $key=hash('sha256',$signature);
+            $g=$buildGroups[$key]??['message'=>$signature,'beforeObservedBuild'=>0,'sinceObservedBuild'=>0,'undatedOrUnknown'=>0,'lastSeen'=>null,'lastSinceBuild'=>null];
+            $g[$sinceBuild===true?'sinceObservedBuild':($sinceBuild===false?'beforeObservedBuild':'undatedOrUnknown')]++;
+            if($known)$g['lastSeen']=max($g['lastSeen']??0,$stamp);
+            if($sinceBuild===true)$g['lastSinceBuild']=max($g['lastSinceBuild']??0,$stamp);
+            $buildGroups[$key]=$g;
         }
         $log['timeline']=['previousExport'=>$baseline?:null,'counts'=>$counts,'houseBuildObservedAt'=>$since,
             'sinceHouseBuildIncidentIndexes'=>$new,'scope'=>'Begrenzter Logausschnitt. Erster beobachteter Build-Zeitpunkt, kein exakter Installationszeitpunkt. Neue Meldungen belegen keinen fortbestehenden Fehler.'];
         $log['incidentComparison']=self::warningSummary($timeLines,$baseline,$now);
+        $log['buildComparison108']=['observedAt'=>$since,'groups'=>array_values($buildGroups),'note'=>'Vor/nach erster Build-Erkennung; undatierte Rohmeldungen nicht als neue Fehler zählen.'];
         return $log;
     }
 

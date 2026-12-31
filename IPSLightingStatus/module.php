@@ -4,7 +4,7 @@ require_once __DIR__.'/../libs/LightingMigration104.php';
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
-require_once __DIR__.'/../libs/LightingReview107.php';
+require_once __DIR__.'/../libs/LightingReview108.php';
 
 final class ILSInterfaceUnavailable extends RuntimeException {}
 
@@ -15,6 +15,8 @@ class IPSLightingStatus extends IPSModule
     {
         parent::Create();
         $this->RegisterPropertyBoolean('Active',false);
+        $this->RegisterPropertyInteger('WledBedroomSupply',59*1000+968);
+        $this->RegisterPropertyInteger('WledHallSupply',0);
         $this->RegisterPropertyBoolean('PublishKNX',false);
         $this->RegisterPropertyInteger('Interval',2);
         $this->RegisterAttributeString('LastSent','{}');
@@ -207,7 +209,7 @@ class IPSLightingStatus extends IPSModule
             }
             $this->WriteAttributeString('SmartVariables',IAHLightingCatalog::json($activeVariables+$oldVariables));
             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($next));
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview107::pairs(time()),'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview108::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply'),57*1000+965=>$this->ReadPropertyInteger('WledHallSupply')],time()),'groupReview108'=>IAHLightingReview108::groups($rows),'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
@@ -236,14 +238,20 @@ class IPSLightingStatus extends IPSModule
             ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine Schaltadressen, keine adaptive Steuerung.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus berechnen / lokale Ausgaben aktualisieren'],
             ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Explizit konfigurierte KNX-Status-GA senden (ETS-Zuordnung vorher prüfen)'],
-            ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30]
+            ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30],
+            ['type'=>'Label','caption'=>'WLED Elternzimmer und Gang haben geschaltete Stromversorgung. Nur tatsächlich zugehörige KNX-Statusvariable auswählen (0 = unbekannt). Keine KNX-Schaltfreigabe.'],
+            ['type'=>'SelectVariable','name'=>'WledBedroomSupply','caption'=>'WLED Elternzimmer – bestätigter KNX-Versorgungsstatus'],
+            ['type'=>'SelectVariable','name'=>'WledHallSupply','caption'=>'WLED Gang – bestätigter KNX-Versorgungsstatus'],
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'List','name'=>'Outputs','caption'=>'Statusausgaben aus PROD','rowCount'=>18,'add'=>false,'delete'=>false, 'columns'=>$columns,'values'=>$values],
             ['type'=>'List','name'=>'SmartPairs107','caption'=>'Hue/WLED – native Rückmeldung und KNX getrennt','rowCount'=>12,'add'=>false,'delete'=>false,'values'=>$report['smartPairs107']??[],
                 'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false],
-                    ['name','native','nativeTime','ga','relay','relayTime','result'],['Gerät','Nativ','Nativ aktualisiert','KNX GA','KNX','KNX aktualisiert','Befund'])],
+                    ['name','native','nativeTime','ga','relay','relayTime','logical','candidateText','result'],['Gerät','Nativ','Nativ aktualisiert','KNX GA','KNX','KNX aktualisiert','Lichtzustand','Versorgungskandidaten','Befund'])],
+            ['type'=>'List','name'=>'GroupReview108','caption'=>'Gruppenstatus – Einzelrückmeldungen und offene Mitgliedschaft','rowCount'=>12,'add'=>false,'delete'=>false,'values'=>$report['groupReview108']??[],
+                'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false],
+                    ['title','sources','candidates','state','result'],['Gruppe','Bestätigte IDs','Kandidaten (nicht bestätigt)','Status','Befund'])],
             ['type'=>'List','name'=>'Feedback104','caption'=>'Alle Licht-Rückmeldungen – Prüfbefunde','rowCount'=>24,'add'=>false,'delete'=>false,
                 'values'=>$report['feedbackReview']??[],'columns'=>[
                     ['name'=>'room','caption'=>'Raum','width'=>'120px','save'=>false],

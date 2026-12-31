@@ -6,6 +6,7 @@ require_once __DIR__.'/../../libs/HuePowerTopology.php';
 require_once __DIR__.'/../../libs/AdaptiveLightingCore.php';
 require_once __DIR__.'/../../libs/LightingMigration106.php';
 require_once __DIR__.'/../../libs/LightingEvidence106.php';
+require_once __DIR__.'/../../libs/LightingReview108.php';
 
 trait RCCLightingEditorTrait
 {
@@ -176,10 +177,10 @@ trait RCCLightingEditorTrait
                     ['name'=>'catalogOwners','caption'=>'Native Katalogzuordnung','width'=>'200px','save'=>false],
                     ['name'=>'supplyOwners','caption'=>'Versorgung im Katalog','width'=>'200px','save'=>false],
                     ['name'=>'note','caption'=>'Prüfung','width'=>'auto','save'=>false]]],
-                ['type'=>'Button','caption'=>'Build 106 – ETS-Lichtstatus prüfen','onClick'=>'RCC_PrepareETSStatus103($id, false);'],
-                ['type'=>'Button','caption'=>'Build 106 – ETS-Lichtstatus jetzt übernehmen (EDIT + PROD wenn synchron)','onClick'=>'RCC_PrepareETSStatus103($id, true);',
+                ['type'=>'Button','caption'=>'Build 108 – ETS-Lichtstatus prüfen','onClick'=>'RCC_PrepareETSStatus103($id, false);'],
+                ['type'=>'Button','caption'=>'Build 108 – ETS-Lichtstatus jetzt übernehmen (EDIT + PROD wenn synchron)','onClick'=>'RCC_PrepareETSStatus103($id, true);',
                     'confirm'=>'Offene Formularänderungen zuerst speichern. Geprüfte Lesezuordnungen und Archivierung übernehmen. PROD nur bei vorher identischem EDIT/PROD. Backups werden erstellt. Keine Geräteaktion.'],
-                ['type'=>'Label','name'=>'ETSStatus103Notice','caption'=>'Build 106: Übernahme direkt möglich, Vorschau optional. Neue Verbraucher zunächst nur lesend.'],
+                ['type'=>'Label','name'=>'ETSStatus103Notice','caption'=>'Build 108: bestätigtes Elternzimmer WLED (1/1/70 und 1/4/54) inklusive, Übernahme direkt möglich. Neue Verbraucher zunächst nur lesend.'],
                 ['type'=>'List','name'=>'ETSStatus103Inventory','caption'=>'Neue Rückmeldungen – Liveprüfung','rowCount'=>21,'add'=>false,'delete'=>false,'values'=>[],'columns'=>[
                     ['name'=>'ga','caption'=>'GA','width'=>'85px','save'=>false],
                     ['name'=>'id','caption'=>'Variable','width'=>'80px','save'=>false],
@@ -551,7 +552,7 @@ trait RCCLightingEditorTrait
             if($apply&&IPS_GetScriptContent($edit)!==$raw)throw new RuntimeException('EDIT gleichzeitig geändert.');
             $backup=$apply?$this->catalogBackupCurrentEdit($edit,$raw,'before_ets_light_status'):0;
             if($apply&&$backup<=0)throw new RuntimeException('Backup nicht erstellt.');
-            $plan=IAHLightingMigration106::plan($catalog,$valid,[IAHLightingMigration106::class,'command'],$resolveLocal,[IAHLightingMigration106::class,'dimmerPair']);
+            $plan=IAHLightingReview108::bedroomPlan(IAHLightingMigration106::plan($catalog,$valid,[IAHLightingMigration106::class,'command'],$resolveLocal,[IAHLightingMigration106::class,'dimmerPair']));
             $message=($apply?'EDIT geprüft':'Vorschau').': '.count($plan['changes']).' Änderungen. '.implode('; ',$plan['changes']).'. '.implode('; ',$plan['notes']).'. Keine Geräteaktion.';
             if($apply&&$catalog!==$plan['catalog']){
                 $next=IAHLightingCatalog::encode($plan['catalog']);

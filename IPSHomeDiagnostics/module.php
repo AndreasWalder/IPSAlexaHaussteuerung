@@ -7,7 +7,8 @@ require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
 require_once __DIR__.'/../libs/DiagnosticSnapshot107.php';
-require_once __DIR__.'/../libs/LightingReview107.php';
+require_once __DIR__.'/../libs/LightingReview108.php';
+require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 require_once __DIR__.'/../libs/BlindTelegramWindow.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
 require_once __DIR__.'/../libs/HouseHealth.php';
@@ -514,8 +515,11 @@ class IPSHomeDiagnostics extends IPSModule
             $report['glastasterFeedbackReview']=IAHLightingEvidence106::keypadReview($report['lightingStatus']??[],$report['etsLightEvidence24h']??[]);
             $report['legacyLightScripts']=IAHLightingEvidence106::scripts();
             $report['legacyLightReview107']=IAHLightingReview107::legacy();
-            $report['smartPairs107']=IAHLightingReview107::pairs(time());
+            $report['smartPairs107']=$report['lightingStatus']['smartPairs107']??IAHLightingReview108::switches([],time());
+            $report['groupReview108']=IAHLightingReview108::groups(IAHLightingCatalog::rows($catalog));
+            try{$report['legacyDependencies108']=IAHLightingReview108::legacyDependencies();}catch(Throwable $e){$report['legacyDependencies108']=['error'=>$e->getMessage()];}
             $report['badReturnRoute107']=IAHLightingReview107::badRoute();
+            $report['legacyPatches108']=['bad'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD),'heating'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::HEATING)];
             $houseMode=IAHHouseMode::current();
             $report['houseMode']=$houseMode;
             if(isset($houseMode['instance'])){
@@ -621,6 +625,11 @@ class IPSHomeDiagnostics extends IPSModule
             'coverage'=>$report['coverage'],'registration'=>['active'=>$sub['active']??null,'expected'=>$sub['expected']??null],
             'knxFilter'=>['accepted'=>$filter['acceptedRows']??null,'read'=>$filter['rawRowsRead']??null],
             'at'=>$report['at']]);
+    }
+
+    public function InstallHeatingDisplay108(): string
+    {
+        return IAHLegacyLightingPatch108::install(IAHLegacyLightingPatch108::HEATING);
     }
 
     public function RefreshInventory(): void
@@ -805,6 +814,8 @@ class IPSHomeDiagnostics extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); IHD_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); IHD_RefreshConfigurationResults($id);'],
+            ['type'=>'Label','name'=>'HeatingPatch108','caption'=>'Alte Heizungsvisualisierung: '.IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::HEATING)['state']],
+            ['type'=>'Button','caption'=>'Heizungs-Statusanzeige korrigieren (Backup, keine Schaltung)','confirm'=>'Zwei zyklische KNX-Schreibzugriffe im geprüften Anzeigeskript entfernen und Original sichern?','onClick'=>'echo IHD_InstallHeatingDisplay108($id); IHD_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Gesamte Hausanalyse als Datei erstellen','onClick'=>'echo IHD_ExportComplete($id);'],
             ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'echo IHD_ExportSelectedRoom($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary').(isset($snapshotError)?' – '.$snapshotError:'')],

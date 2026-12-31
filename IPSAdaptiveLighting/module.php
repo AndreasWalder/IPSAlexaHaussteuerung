@@ -6,6 +6,7 @@ require_once __DIR__.'/../libs/HouseMode.php';
 require_once __DIR__.'/../libs/LightingTransition.php';
 require_once __DIR__.'/../libs/LightingRecovery106.php';
 require_once __DIR__.'/../libs/LightingReview107.php';
+require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 
 class IPSAdaptiveLighting extends IPSModule
 {
@@ -20,6 +21,7 @@ class IPSAdaptiveLighting extends IPSModule
         $this->RegisterPropertyInteger('HandoverGraceSeconds',90);
         $this->RegisterPropertyString('SceneRecoveryRules','[]');
         $this->RegisterPropertyBoolean('KitchenSceneReturn',false);
+        $this->RegisterPropertyBoolean('BadSceneReturn108',false);
         $this->RegisterPropertyBoolean('CorridorHandoverCorrection',false);
         $this->RegisterAttributeString('RecoveryAttempts','{}');
         $this->RegisterAttributeString('Memory','{}');
@@ -58,7 +60,7 @@ class IPSAdaptiveLighting extends IPSModule
             $result['deviceActions']=$diag['deviceActions']??0;
             unset($result['memory']);
             $counts=array_count_values(array_column($result['items'],'proposal'));
-            $result+=['schema'=>1,'mode'=>($this->ReadPropertyBoolean('KitchenSceneReturn')||$this->ReadPropertyBoolean('CorridorHandoverCorrection'))?'analysis_with_opt_in_recovery':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'counts'=>$counts];
+            $result+=['schema'=>1,'mode'=>($this->ReadPropertyBoolean('KitchenSceneReturn')||$this->ReadPropertyBoolean('CorridorHandoverCorrection')||$this->ReadPropertyBoolean('BadSceneReturn108'))?'analysis_with_opt_in_recovery':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'counts'=>$counts];
             $summary=(count($result['items'])-($counts['linked']??0)).' selbststaendige Lichtregeln, '.($counts['linked']??0).' verknuepfte Eintraege; '.($counts['would_on']??0).' Einschaltvorschlaege; '.($counts['disabled']??0).' noch nicht konfiguriert. '.($result['deviceActions']??0).' gesondert freigegebene Rückkehr-/Übergangsaktionen.';
             $this->SetValue('Analysis',IAHLightingCatalog::json($result));
             $this->SetValue('Summary',$summary);
@@ -94,8 +96,16 @@ class IPSAdaptiveLighting extends IPSModule
         }
         $badLock=IPS_VariableExists(44*1000+270)&&IPS_GetName(44*1000+270)==='Bewegungsmelder sperren'?$read(44*1000+270):['available'=>false];
         $bad=IAHLightingReview107::bad($badLock,$this->verifiedMotion([36*1000+449=>'6/1/15']),$previous['bad107']??[],$now,max(15,3*$this->ReadPropertyInteger('Interval')));
-        $memory['bad107']=$bad['memory'];unset($bad['memory']);$scenes[]=$bad;
+        $memory['bad107']=$bad['memory'];unset($bad['memory']);
         $actions=0;
+        $bad['enabled']=$this->ReadPropertyBoolean('BadSceneReturn108');
+        $bad['patch']=IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD);
+        $bad['result']=$bad['patch']['state']==='installed'?'Sichere Route installiert; keine Netzschaltung':'Sichere Route muss einmal installiert werden';
+        if($bad['state']==='return_candidate'){
+            $bad['reason']='20 Minuten Ruhe mit beobachteter AUS-Flanke; Rückkehr nur über verifizierte Route';
+            if($bad['enabled']&&$allowActions)$bad['result']=$this->attemptBadReturn($memory['bad107'],$actions);
+        }
+        $scenes[]=$bad;
         $kitchenSensors=$this->verifiedMotion([15*1000+252=>'6/1/28',28*1000+759=>'6/1/17',46*1000+292=>'6/1/16']);
         $lock=$this->kitchenLock();
         $k=IAHLightingRecovery106::quiet($lock,$kitchenSensors,$previous['kitchen']??[],$now,15*60,max(15,3*$this->ReadPropertyInteger('Interval')));
@@ -121,7 +131,7 @@ class IPSAdaptiveLighting extends IPSModule
                 $c['result']=$this->attemptRecovery('corridor',(int)$c['token'],$command,$actions);
             else $c['result']='Live-Prüfung verhindert Ausschalten';
         }
-        return ['handover'=>$handover,'corridorCorrection'=>$c,'badNoCycle'=>$bad+['route'=>IAHLightingReview107::badRoute()],'scenes'=>$scenes,'memory'=>$memory,'deviceActions'=>$actions,'lastRecoveryAttempts'=>json_decode($this->ReadAttributeString('RecoveryAttempts'),true)?:[]];
+        return ['handover'=>$handover,'corridorCorrection'=>$c,'badNoCycle'=>$bad+['route'=>array_replace(IAHLightingReview107::badRoute(),['automaticReturn'=>$bad['enabled']&&$bad['patch']['state']==='installed','required'=>'Manuelle Alt-Rückkehr bleibt unverändert; automatische Route ohne Netzzyklus separat prüfen.'])],'scenes'=>$scenes,'memory'=>$memory,'deviceActions'=>$actions,'lastRecoveryAttempts'=>json_decode($this->ReadAttributeString('RecoveryAttempts'),true)?:[]];
     }
 
 
@@ -150,6 +160,34 @@ class IPSAdaptiveLighting extends IPSModule
     {
         $out=[];foreach($sources as $id=>$ga)$out[$id]=IAHLightingMigration106::checkBoolean($id,$ga)?IAHLightingCatalog::value($id):['available'=>false];
         return $out;
+    }
+
+    public function InstallBadReturn108(): string
+    {
+        return IAHLegacyLightingPatch108::install(IAHLegacyLightingPatch108::BAD);
+    }
+
+    private function attemptBadReturn(array $previous,int &$actions):string
+    {
+        if(!IPS_SemaphoreEnter('IAHLightingRecovery106',0))return 'Rückkehr bereits in Bearbeitung';
+        try{
+            $active=0;foreach(IPS_GetInstanceListByModuleID('{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}') as $instance)if(IPS_GetProperty($instance,'Active'))$active++;
+            if($active!==1)return 'Nur eine aktive Lichtanalyse zulässig';
+            $scene=IAHLegacyLightingPatch108::badScene();
+            if(!$scene)return 'Szenenaktion oder Sperrroute nicht verifiziert';
+            $lock=IAHLightingCatalog::value(44*1000+270);$sensors=$this->verifiedMotion([36*1000+449=>'6/1/15']);
+            $last=IAHLightingRecovery106::quiet($lock,$sensors,$previous,time(),20*60,max(15,3*$this->ReadPropertyInteger('Interval')));
+            $token=(int)($lock['changed']??0);$motion=(int)($sensors[36*1000+449]['changed']??0);
+            if($last['state']!=='return_candidate'||!$token||$motion<=$token||time()-$motion<20*60||IAHLegacyLightingPatch108::badScene()!==$scene)return 'Neue Bewegung oder nicht verifizierte Rückkehr';
+            $attempts=json_decode($this->ReadAttributeString('RecoveryAttempts'),true)?:[];
+            if((int)($attempts['bad108']['token']??0)===$token)return 'Für diese Sperrperiode bereits angefordert; Rückmeldung prüfen';
+            $attempts['bad108']=['token'=>$token,'at'=>time(),'target'=>$scene,'result'=>'attempt'];$this->WriteAttributeString('RecoveryAttempts',IAHLightingCatalog::json($attempts));
+            $actions++;
+            try{$ok=IPS_RunScriptEx(45*1000+253,['IAHBadReturn108'=>$scene,'IAHBadLockToken'=>$token,'IAHBadMotionToken'=>$motion]);$attempts['bad108']['result']=$ok?'requested':'rejected';}
+            catch(Throwable $e){$attempts['bad108']['result']='error';}
+            $this->WriteAttributeString('RecoveryAttempts',IAHLightingCatalog::json($attempts));
+            return 'Rückkehr '.$attempts['bad108']['result'].'; Sperr- und Szenenstatus beobachten';
+        }finally{IPS_SemaphoreLeave('IAHLightingRecovery106');}
     }
 
     private function attemptRecovery(string $key,int $token,int $id,int &$actions): string
@@ -208,14 +246,15 @@ class IPSAdaptiveLighting extends IPSModule
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
         return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
-            ['type'=>'Label','caption'=>'Standard: Analyse. Zwei separate optionale Bestandsaktionen behalten ihre konfigurierte Freigabe. Lichtregeln im RoomsCatalog (EDIT).'],
+            ['type'=>'Label','caption'=>'Standard: Analyse. Bestehende Rückkehrfreigaben bleiben erhalten; OG Bad ist separat opt-in. Lichtregeln im RoomsCatalog (EDIT).'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>5,'maximum'=>60],
             ['type'=>'NumberSpinner','name'=>'HandoverGraceSeconds','caption'=>'Tag/Nacht: Nachlauf bis Diagnose (Sekunden)','minimum'=>60,'maximum'=>600],
             ['type'=>'CheckBox','name'=>'KitchenSceneReturn','caption'=>'EG Küche: geprüfte vorhandene Szenenaktion nach 15 Minuten Ruhe erlauben (kann Licht einschalten)'],
             ['type'=>'CheckBox','name'=>'CorridorHandoverCorrection','caption'=>'OG Gang vorne: verbliebenes Taglicht nach Tag/Nacht-Wechsel bei bestätigtem AUS beider Melder einmal ausschalten'],
-            ['type'=>'Label','caption'=>'OG Bad: neue 20-Minuten-Rückkehrprüfung ohne Geräteaktion. Alte Rückkehr kann Licht AUS/EIN schalten und wird nicht automatisch aufgerufen.'],
+            ['type'=>'CheckBox','name'=>'BadSceneReturn108','caption'=>'OG Bad: sichere Szenenrückkehr nach 20 Minuten bestätigter Ruhe (kein AUS/EIN der Versorgung)'],
+            ['type'=>'Label','caption'=>'OG Bad: zuerst sichere Route installieren. Bei fehlendem Snapshot bleibt der Lichtzustand erhalten; Automatik wird freigegeben. Keine automatische Rückkehr bei Bewegung.'], 
             ['type'=>'Label','caption'=>'Empfohlene Ruhezeiten: Bad 20, WC 5, Küche 15, Büro 20, Wohnzimmer und Wintergarten 30 Minuten. Sperrwunsch und unabhängige Bewegung pro Raum auswählen. Die frei konfigurierbaren Regeln sind nur Vorschau.'],
             ['type'=>'List','name'=>'SceneRecoveryRules','caption'=>'Szenenrückkehr (nur Vorschau; leer = OG Bad automatisch)','rowCount'=>16,'add'=>true,'delete'=>true,'columns'=>[
                 ['name'=>'name','caption'=>'Raum / Szene','width'=>'auto','add'=>'','edit'=>['type'=>'ValidationTextBox']],
@@ -224,6 +263,8 @@ class IPSAdaptiveLighting extends IPSModule
                 ['name'=>'idle','caption'=>'Ruhezeit (Min.)','width'=>'120px','add'=>30,'edit'=>['type'=>'NumberSpinner','minimum'=>5,'maximum'=>180]]]],
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options],
         ],'actions'=>[
+            ['type'=>'Label','name'=>'BadPatch108','caption'=>'OG Bad Rückkehrroute: '.IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD)['state']],
+            ['type'=>'Button','caption'=>'OG Bad – sichere Rückkehrroute installieren (mit Backup, keine Testfahrt)','confirm'=>'Geprüftes Bestandsskript mit neuer Rückkehrroute ergänzen und Original sichern?','onClick'=>'echo IAL_InstallBadReturn108($id); IAL_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id, false); IAL_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'Hausbetriebsart: '.($report['houseMode']['mode']??'Zeitprofil (kein Zentralmodul)').' – '.($report['houseMode']['reason']??'')],
