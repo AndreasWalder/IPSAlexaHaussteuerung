@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../libs/LightingMigration104.php';
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
@@ -201,7 +202,7 @@ class IPSLightingStatus extends IPSModule
             }
             $this->WriteAttributeString('SmartVariables',IAHLightingCatalog::json($activeVariables+$oldVariables));
             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($next));
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
@@ -234,7 +235,15 @@ class IPSLightingStatus extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
-            ['type'=>'List','name'=>'Outputs','caption'=>'Statusausgaben aus PROD','rowCount'=>12,'add'=>false,'delete'=>false,'columns'=>$columns,'values'=>$values]
+            ['type'=>'List','name'=>'Outputs','caption'=>'Statusausgaben aus PROD','rowCount'=>18,'add'=>false,'delete'=>false, 'columns'=>$columns,'values'=>$values],
+            ['type'=>'List','name'=>'Feedback104','caption'=>'Alle Licht-Rückmeldungen – Prüfbefunde','rowCount'=>24,'add'=>false,'delete'=>false,
+                'values'=>$report['feedbackReview']??[],'columns'=>[
+                    ['name'=>'room','caption'=>'Raum','width'=>'120px','save'=>false],
+                    ['name'=>'title','caption'=>'Licht','width'=>'220px','save'=>false],
+                    ['name'=>'statusId','caption'=>'Status-ID','width'=>'90px','save'=>false],
+                    ['name'=>'commandId','caption'=>'Schalt-ID','width'=>'90px','save'=>false],
+                    ['name'=>'value','caption'=>'Wert','width'=>'120px','save'=>false],
+                    ['name'=>'result','caption'=>'Befund','width'=>'auto','save'=>false]]]
         ]],'ILS',true));
     }
 }

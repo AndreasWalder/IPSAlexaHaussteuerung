@@ -76,7 +76,7 @@ class IPSAdaptiveLighting extends IPSModule
         // Default only for the existing verified OG Bad arrangement; other rooms can be configured freely.
         if(!$rules&&IAHLightingMigration103::checkSource(36*1000+449,'6/1/15')&&IPS_VariableExists(44*1000+270)
             &&IPS_GetName(44*1000+270)==='Bewegungsmelder sperren')
-            $rules=[['name'=>'OG Bad','lock'=>44*1000+270,'motion'=>36*1000+449,'idle'=>30]];
+            $rules=[['name'=>'OG Bad','lock'=>44*1000+270,'motion'=>36*1000+449,'idle'=>20]];
         $scenes=[];
         foreach(array_slice($rules,0,30) as $rule){
             if(!is_array($rule))continue;
@@ -133,7 +133,8 @@ class IPSAdaptiveLighting extends IPSModule
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>5,'maximum'=>60],
             ['type'=>'NumberSpinner','name'=>'HandoverGraceSeconds','caption'=>'Tag/Nacht: Nachlauf bis Diagnose (Sekunden)','minimum'=>60,'maximum'=>600],
-            ['type'=>'List','name'=>'SceneRecoveryRules','caption'=>'Szenenrückkehr (nur Vorschau; leer = OG Bad automatisch)','rowCount'=>8,'add'=>true,'delete'=>true,'columns'=>[
+            ['type'=>'Label','caption'=>'Empfohlene Ruhezeiten: Bad 20, WC 5, Küche 15, Büro 20, Wohnzimmer und Wintergarten 30 Minuten. Sperrwunsch und unabhängige Bewegung pro Raum auswählen. Keine automatische Sperraufhebung im Analysemodus.'],
+            ['type'=>'List','name'=>'SceneRecoveryRules','caption'=>'Szenenrückkehr (nur Vorschau; leer = OG Bad automatisch)','rowCount'=>16,'add'=>true,'delete'=>true,'columns'=>[
                 ['name'=>'name','caption'=>'Raum / Szene','width'=>'auto','add'=>'','edit'=>['type'=>'ValidationTextBox']],
                 ['name'=>'lock','caption'=>'Sperrwunsch (Boolean)','width'=>'180px','add'=>0,'edit'=>['type'=>'SelectVariable']],
                 ['name'=>'motion','caption'=>'Bewegung (Boolean)','width'=>'180px','add'=>0,'edit'=>['type'=>'SelectVariable']],
@@ -144,7 +145,7 @@ class IPSAdaptiveLighting extends IPSModule
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'Hausbetriebsart: '.($report['houseMode']['mode']??'Zeitprofil (kein Zentralmodul)').' – '.($report['houseMode']['reason']??'')],
             ['type'=>'Label','caption'=>'Tag/Nacht-Übergang: '.($transitions['handover']['reason']??'Noch keine Messung')],
-            ['type'=>'List','name'=>'SceneRecoveryResults','caption'=>'Szenenrückkehr (Analyse, keine Freigabe)','rowCount'=>8,'add'=>false,'delete'=>false,'values'=>$transitionRows,'columns'=>[
+            ['type'=>'List','name'=>'SceneRecoveryResults','caption'=>'Szenenrückkehr (Analyse, keine Freigabe)','rowCount'=>16,'add'=>false,'delete'=>false,'values'=>$transitionRows,'columns'=>[
                 ['name'=>'name','caption'=>'Raum','width'=>'180px','save'=>false],
                 ['name'=>'state','caption'=>'Zustand','width'=>'150px','save'=>false],
                 ['name'=>'quietSeconds','caption'=>'Ruhe s','width'=>'90px','save'=>false],

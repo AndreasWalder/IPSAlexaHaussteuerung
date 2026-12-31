@@ -4,7 +4,7 @@ require_once __DIR__.'/../../libs/LightingCatalog.php';
 require_once __DIR__.'/../../libs/LightingBindings.php';
 require_once __DIR__.'/../../libs/HuePowerTopology.php';
 require_once __DIR__.'/../../libs/AdaptiveLightingCore.php';
-require_once __DIR__.'/../../libs/LightingMigration103.php';
+require_once __DIR__.'/../../libs/LightingMigration104.php';
 
 trait RCCLightingEditorTrait
 {
@@ -140,7 +140,7 @@ trait RCCLightingEditorTrait
                 ['type'=>'Label','caption'=>'KNX-gespeiste Hue: Im bestehenden KNX-Schalteintrag Hue-Instanz-IDs kommagetrennt eintragen; optional Instanz-ID:Online-ID. Zigbee Connectivity wird über Hue-DeviceID und Bridge zugeordnet; deren Statusvariable muss aktiviert sein. Der Lampenstatus ist keine Erreichbarkeit. Einzelprofile sind optionales JSON je Instanz-ID mit dayBrightness, nightBrightness, dayColor, nightColor. Keine neue Geräteliste.'],
                 ['type'=>'Label','caption'=>'Szenensätze: Tageslicht, ruhig/warm, farbig, Tagesverlauf oder Orientierungslicht. Zentrale Hausbetriebsart hat Vorrang vor lokalen Zeitgrenzen. Tag und Nacht separat wählen; Zufallswechsel vermeidet direkte Wiederholung. Eigene JSON-Szenen mit name, brightness, color (#RRGGBB), alternativ temperature (mired), optional WLED effect oder allein preset. Bad/Dusche/Whirlpool immer vor automatischem AUS geschützt.'],
                 ['type'=>'Label','caption'=>'WLED im vorhandenen Licht-Katalogeintrag auswählen. Nativ = dauerhaft versorgt; KNX = zu diesem Eintrag gehört die bestätigte separate physische Stromversorgung. Aktionslose Status-Spiegel entstehen in Lichtstatus; separate Smart Status-GA nur nach ETS-Prüfung.'],
-                ['type'=>'List','name'=>'UnassignedSmartLights','caption'=>'Gefundene Hue/WLED-Geräte ohne bestätigte Zuordnung (nur Fundliste)','rowCount'=>5,'add'=>false,'delete'=>false,'columns'=>[
+                ['type'=>'List','name'=>'UnassignedSmartLights','caption'=>'Gefundene Hue/WLED-Geräte ohne bestätigte Zuordnung (nur Fundliste)','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>[
                     ['name'=>'name','caption'=>'Gerät','width'=>'auto','save'=>false],['name'=>'module','caption'=>'Typ','width'=>'150px','save'=>false],['name'=>'instance','caption'=>'Instanz-ID','width'=>'100px','save'=>false],['name'=>'status','caption'=>'Status-ID','width'=>'100px','save'=>false]],'values'=>$unassigned],
                 ['type'=>'Button','caption'=>'Wintergarten – Glasschrank Gesamtstatus in EDIT einrichten',
                     'confirm'=>'Eigene lokale Statusvariable anlegen und EDIT sichern? EIN nur wenn oben und unten EIN sind. PROD bleibt unverändert.',
@@ -159,16 +159,25 @@ trait RCCLightingEditorTrait
                         ['name'=>'token','caption'=>'Referenz','width'=>'0px','save'=>false],
                     ],'values'=>[],'onEdit'=>'if (($LightingProposals["accept"] ?? false) === true) RCC_ApplyLightingProposal($id, (string)($LightingProposals["token"] ?? ""));'],
                 ['type'=>'Button','caption'=>'Nicht zugeordnete Hue-/WLED-Instanzen anzeigen','onClick'=>'RCC_PreviewSmartLightingInventory($id);'],
-                ['type'=>'List','name'=>'SmartLightingInventory','caption'=>'Smart-Licht-Inventar (lesend; physisch prüfen, danach im bestehenden Lichteintrag auswählen)','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>[
+                ['type'=>'List','name'=>'SmartLightingInventory','caption'=>'Smart-Licht-Inventar (lesend; physisch prüfen, danach im bestehenden Lichteintrag auswählen)','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>[
                     ['name'=>'instance','caption'=>'Instanz','width'=>'85px','save'=>false],
                     ['name'=>'name','caption'=>'Gerät','width'=>'200px','save'=>false],
                     ['name'=>'module','caption'=>'Typ','width'=>'130px','save'=>false],
                     ['name'=>'properties','caption'=>'Rückmeldungen','width'=>'auto','save'=>false]],'values'=>[]],
-                ['type'=>'Button','caption'=>'Neue ETS-Lichtstatus 1/4/65–81 prüfen','onClick'=>'RCC_PrepareETSStatus103($id, false);'],
-                ['type'=>'Button','caption'=>'Geprüfte ETS-Lichtstatus in EDIT vorbereiten','onClick'=>'RCC_PrepareETSStatus103($id, true);',
-                    'confirm'=>'Nur geprüfte Lesezuordnungen und getrennte lokale Gesamtstatus in EDIT speichern. Keine Geräteaktion; PROD bleibt unverändert.'],
-                ['type'=>'Label','name'=>'ETSStatus103Notice','caption'=>'1/4/80 und 1/4/81 bleiben wegen falscher ETS-Aktorzuordnung ausgeschlossen.'],
-                ['type'=>'List','name'=>'ETSStatus103Inventory','caption'=>'Neue Rückmeldungen – Liveprüfung','rowCount'=>17,'add'=>false,'delete'=>false,'values'=>[],'columns'=>[
+                ['type'=>'Button','caption'=>'Hue / WLED: Versorgung und nativen Status vergleichen','onClick'=>'RCC_PreviewSmartSupply104($id);'],
+                ['type'=>'List','name'=>'SmartSupply104','caption'=>'Smart-Licht und separate Versorgung (Kandidaten, nur lesend)','rowCount'=>21,'add'=>false,'delete'=>false,'values'=>[],'columns'=>[
+                    ['name'=>'instance','caption'=>'Instanz','width'=>'85px','save'=>false],
+                    ['name'=>'name','caption'=>'Gerät','width'=>'200px','save'=>false],
+                    ['name'=>'nativeId','caption'=>'Native ID','width'=>'90px','save'=>false],
+                    ['name'=>'native','caption'=>'Licht','width'=>'110px','save'=>false],
+                    ['name'=>'supplyId','caption'=>'Versorgung ID','width'=>'100px','save'=>false],
+                    ['name'=>'supply','caption'=>'Versorgung','width'=>'110px','save'=>false],
+                    ['name'=>'note','caption'=>'Prüfung','width'=>'auto','save'=>false]]],
+                ['type'=>'Button','caption'=>'Build 104 – ETS-Lichtstatus 1/4/65–85 prüfen','onClick'=>'RCC_PrepareETSStatus103($id, false);'],
+                ['type'=>'Button','caption'=>'Geprüfte ETS-Lichtstatus übernehmen (EDIT + PROD wenn synchron)','onClick'=>'RCC_PrepareETSStatus103($id, true);',
+                    'confirm'=>'Geprüfte Lesezuordnungen und Archivierung übernehmen. PROD wird nur bei vorher identischem EDIT/PROD aktualisiert und gesichert. Keine Geräteaktion.'],
+                ['type'=>'Label','name'=>'ETSStatus103Notice','caption'=>'ETS 31.12.: 1/4/80–85 am Aktor 1.1.78 bestätigt; neue Einträge zunächst nur lesend.'],
+                ['type'=>'List','name'=>'ETSStatus103Inventory','caption'=>'Neue Rückmeldungen – Liveprüfung','rowCount'=>21,'add'=>false,'delete'=>false,'values'=>[],'columns'=>[
                     ['name'=>'ga','caption'=>'GA','width'=>'85px','save'=>false],
                     ['name'=>'id','caption'=>'Variable','width'=>'80px','save'=>false],
                     ['name'=>'name','caption'=>'Rückmeldung','width'=>'220px','save'=>false],
@@ -486,6 +495,15 @@ trait RCCLightingEditorTrait
         finally { IPS_SemaphoreLeave($lock); }
     }
 
+    public function PreviewSmartSupply104(): void
+    {
+        try{
+            $rows=IAHLightingMigration104::smartReview(IAHLightingBindings::inventory(),[IAHLightingCatalog::class,'value']);
+            $this->UpdateFormField('SmartSupply104','values',IAHLightingCatalog::json($rows));
+            echo count($rows).' native Lichtmeldungen verglichen; Versorgungskandidaten ohne automatische Schaltzuordnung.';
+        }catch(Throwable $e){echo $e->getMessage();}
+    }
+
     public function PrepareETSStatus103(bool $apply=false): void
     {
         $lock='RCCETSStatusMigration';
@@ -495,13 +513,10 @@ trait RCCLightingEditorTrait
             if($edit===$prod||!IPS_ScriptExists($edit)||!IPS_ScriptExists($prod))throw new RuntimeException('EDIT und PROD getrennt konfigurieren.');
             $raw=IPS_GetScriptContent($edit);[$catalog,$hash]=IAHLightingCatalog::read($edit);
             if(hash('sha256',$raw)!==$hash)throw new RuntimeException('EDIT geändert.');
-            $inventory=IAHLightingMigration103::inventory();
+            $prodRaw=IPS_GetScriptContent($prod);
+            $inventory=IAHLightingMigration104::inventory();
             $this->UpdateFormField('ETSStatus103Inventory','values',IAHLightingCatalog::json($inventory));
-            $valid=static function(int $id,string $ga):bool{
-                $suffix=(int)substr($ga,4);$new=IAHLightingMigration103::SOURCES[$suffix]??null;
-                if($suffix>=80)return false;
-                return IAHLightingMigration103::checkSource($id,$ga,$new[1]??null);
-            };
+            $valid=[IAHLightingMigration104::class,'valid'];
             $parent=IPS_GetParent($edit);
             $resolveLocal=static function(string $ident,string $title,int $existing)use($parent,$apply):int{
                 $id=(int)@IPS_GetObjectIDByIdent($ident,$parent);
@@ -524,8 +539,8 @@ trait RCCLightingEditorTrait
             if($apply&&IPS_GetScriptContent($edit)!==$raw)throw new RuntimeException('EDIT gleichzeitig geändert.');
             $backup=$apply?$this->catalogBackupCurrentEdit($edit,$raw,'before_ets_light_status'):0;
             if($apply&&$backup<=0)throw new RuntimeException('Backup nicht erstellt.');
-            $plan=IAHLightingMigration103::plan($catalog,$valid,$resolveLocal);
-            $message=($apply?'EDIT vorbereitet':'Vorschau').': '.implode('; ',$plan['changes']).'. '.implode('; ',$plan['notes']).'. PROD unverändert. Keine Geräteaktion.';
+            $plan=IAHLightingMigration104::plan($catalog,$valid,[IAHLightingMigration104::class,'command'],$resolveLocal);
+            $message=($apply?'EDIT vorbereitet':'Vorschau').': '.implode('; ',$plan['changes']).'. '.implode('; ',$plan['notes']).'. Keine Geräteaktion.';
             if($apply&&$catalog!==$plan['catalog']){
                 $next=IAHLightingCatalog::encode($plan['catalog']);
                 if(IPS_GetScriptContent($edit)!==$raw)throw new RuntimeException('EDIT geändert; neue lokale Statusvariablen prüfen.');
@@ -537,6 +552,16 @@ trait RCCLightingEditorTrait
                 $message=$this->refreshLightingView($message.' Backup #'.$backup.'.');
                 $this->SetBuffer('ETSStatus103Hash','');
             }elseif(!$apply)$this->SetBuffer('ETSStatus103Hash',$hash);
+            if($apply){
+                $archive=IAHLightingMigration104::archive();
+                $message.=' Archiv neu aktiviert: '.$archive['enabled'].'. '.implode('; ',$archive['errors']);
+                if($prodRaw===$raw&&IPS_GetScriptContent($prod)===$prodRaw&&IPS_GetScriptContent($edit)===IAHLightingCatalog::encode($plan['catalog'])&&$catalog!==$plan['catalog']){
+                    // Existing backup/verification workflow, only when no unrelated EDIT changes existed.
+                    $this->SaveEditToProd();
+                    $message.=IPS_GetScriptContent($prod)===IPS_GetScriptContent($edit)?' PROD synchron übernommen.':' PROD nicht übernommen; Meldung prüfen.';
+                }elseif($prodRaw!==$raw)$message.=' EDIT hatte weitere Änderungen: PROD bewusst nicht automatisch übernommen.';
+                $inventory=IAHLightingMigration104::inventory();
+            }
             $this->UpdateFormField('ETSStatus103Notice','caption',$message);
             $this->UpdateFormField('ETSStatus103Inventory','values',IAHLightingCatalog::json($inventory));
             echo $message;

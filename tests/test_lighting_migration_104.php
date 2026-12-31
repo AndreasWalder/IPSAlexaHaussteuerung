@@ -1,0 +1,30 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/../libs/LightingMigration104.php';
+function ensure104(bool $v,string $reason):void{if(!$v)throw new RuntimeException($reason);}
+$rooms=[];
+foreach(['stiegenhaus','wohnzimmer','og_gang','bad'] as $room)$rooms[$room]=['domains'=>['licht'=>['switches'=>[]]]];
+$rooms['bad']['domains']['licht']['switches']['alle']=['title'=>'Bad Licht alle','state'=>50009,'toggle'=>50009,'ai'=>['variables'=>['control'=>50009,'status'=>50009,'power'=>50009]]];
+$valid=static fn($id,$ga)=>true;
+$command=static fn($id,$ga)=>str_starts_with($ga,'1/1/');
+$local=static fn($ident,$title,$existing)=>$existing?:9001;
+$p=IAHLightingMigration104::plan($rooms,$valid,$command,$local);
+ensure104(count($p['changes'])===12,'11 read-only entries plus bathroom aggregate');
+$stairs=$p['catalog']['stiegenhaus']['domains']['licht']['switches'];
+ensure104(count($stairs)===6,'six stair feedbacks');
+foreach($stairs as $x)ensure104($x['toggle']===0&&$x['kiReadOnly']===true&&$x['lighting']['statusOnly']===true,'no motion writes');
+$bad=$p['catalog']['bad']['domains']['licht']['switches']['alle'];
+ensure104($bad['toggle']===50009&&$bad['state']===9001&&$bad['lighting']['statusSources']==='55110,43879,15083','bathroom physical group, preserve command');
+ensure104(IAHLightingMigration104::plan($p['catalog'],$valid,$command,$local)['changes']===[],'idempotent');
+$q=IAHLightingMigration104::plan($rooms,static fn()=>false,$command,$local);
+ensure104($q['catalog']===$rooms,'unverified sources untouched');
+$collision=$rooms;
+$collision['wohnzimmer']['domains']['licht']['switches']['existing']=['title'=>'Existiert','state'=>56790,'toggle'=>0];
+$q=IAHLightingMigration104::plan($collision,$valid,$command,$local);
+ensure104(!isset($q['catalog']['stiegenhaus']['domains']['licht']['switches']['treppe_eg_unten']),'avoid duplicate ownership');
+$states=[56790=>['available'=>true,'value'=>false,'updated'=>0]];
+$read=static fn($id)=>$states[$id]??['available'=>false];
+$r=IAHLightingMigration104::feedbackReview(IAHLightingCatalog::rows($p['catalog']),$read);
+$match=array_values(array_filter($r,static fn($x)=>$x['statusId']===56790));
+ensure104(count($match)===1&&$match[0]['value']==='Unbekannt','never-updated status unknown');
+echo "Build 104 lighting migration tests passed.\n";
