@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../IPSAlexaHaussteuerung/src/VoiceRuleLiteralReader.php';
+require_once __DIR__.'/LightingPriority.php';
 
 /** Read current PROD or explicitly selected EDIT, never execute a catalog script. */
 final class IAHLightingCatalog
@@ -153,7 +154,10 @@ final class IAHLightingCatalog
         $mode=(string)($rule['statusMode']??'direct');
         $unknown=['available'=>false,'quality'=>'unknown','mode'=>$mode,'reason'=>'Statusquellen nicht vollständig initialisiert'];
         try {$ids=self::statusSourceIds($rule);} catch(Throwable $e) {return array_replace($unknown,['reason'=>$e->getMessage()]);}
-        if(!$ids) return $read((int)($row['ids']['status']??0));
+        if(!$ids) {
+            $id=(int)($row['ids']['status']??0);
+            return IAHLightingPriority::status($id,$read)??$read($id);
+        }
         $command=(int)($row['ids']['command']??0);
         $shared=($rule['statusSharedValue']??false)===true;
         $threshold=$rule['statusThreshold']??0;

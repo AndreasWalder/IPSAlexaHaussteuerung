@@ -4,7 +4,7 @@ require_once __DIR__.'/../../libs/LightingCatalog.php';
 require_once __DIR__.'/../../libs/LightingBindings.php';
 require_once __DIR__.'/../../libs/HuePowerTopology.php';
 require_once __DIR__.'/../../libs/AdaptiveLightingCore.php';
-require_once __DIR__.'/../../libs/LightingMigration104.php';
+require_once __DIR__.'/../../libs/LightingMigration105.php';
 
 trait RCCLightingEditorTrait
 {
@@ -173,10 +173,10 @@ trait RCCLightingEditorTrait
                     ['name'=>'supplyId','caption'=>'Versorgung ID','width'=>'100px','save'=>false],
                     ['name'=>'supply','caption'=>'Versorgung','width'=>'110px','save'=>false],
                     ['name'=>'note','caption'=>'Prüfung','width'=>'auto','save'=>false]]],
-                ['type'=>'Button','caption'=>'Build 104 – ETS-Lichtstatus 1/4/65–85 prüfen','onClick'=>'RCC_PrepareETSStatus103($id, false);'],
-                ['type'=>'Button','caption'=>'Geprüfte ETS-Lichtstatus übernehmen (EDIT + PROD wenn synchron)','onClick'=>'RCC_PrepareETSStatus103($id, true);',
-                    'confirm'=>'Geprüfte Lesezuordnungen und Archivierung übernehmen. PROD wird nur bei vorher identischem EDIT/PROD aktualisiert und gesichert. Keine Geräteaktion.'],
-                ['type'=>'Label','name'=>'ETSStatus103Notice','caption'=>'ETS 31.12.: 1/4/80–85 am Aktor 1.1.78 bestätigt; neue Einträge zunächst nur lesend.'],
+                ['type'=>'Button','caption'=>'Build 105 – ETS-Lichtstatus prüfen','onClick'=>'RCC_PrepareETSStatus103($id, false);'],
+                ['type'=>'Button','caption'=>'Build 105 – ETS-Lichtstatus jetzt übernehmen (EDIT + PROD wenn synchron)','onClick'=>'RCC_PrepareETSStatus103($id, true);',
+                    'confirm'=>'Offene Formularänderungen zuerst speichern. Geprüfte Lesezuordnungen und Archivierung übernehmen. PROD nur bei vorher identischem EDIT/PROD. Backups werden erstellt. Keine Geräteaktion.'],
+                ['type'=>'Label','name'=>'ETSStatus103Notice','caption'=>'Build 105: Übernahme direkt möglich, Vorschau optional. Neue Verbraucher zunächst nur lesend.'],
                 ['type'=>'List','name'=>'ETSStatus103Inventory','caption'=>'Neue Rückmeldungen – Liveprüfung','rowCount'=>21,'add'=>false,'delete'=>false,'values'=>[],'columns'=>[
                     ['name'=>'ga','caption'=>'GA','width'=>'85px','save'=>false],
                     ['name'=>'id','caption'=>'Variable','width'=>'80px','save'=>false],
@@ -522,12 +522,20 @@ trait RCCLightingEditorTrait
                 $id=(int)@IPS_GetObjectIDByIdent($ident,$parent);
                 if($id){
                     $v=IPS_GetVariable($id);
-                    if(($v['VariableType']??-1)!==0||($v['VariableAction']??-1)!==0||!in_array($v['VariableCustomAction']??-1,[0,1],true)
+                    if(IPS_InstanceExists(IPS_GetParent($id))||($v['VariableType']??-1)!==0||($v['VariableAction']??-1)!==0||!in_array($v['VariableCustomAction']??-1,[0,1],true)
                         ||($existing&&$existing!==$id)||IPS_GetName($id)!==$title.' – Gesamtstatus')
                         throw new RuntimeException('Lokaler Status kollidiert: '.$ident);
                     return $id;
                 }
-                if($existing)throw new RuntimeException('Bestehender Gesamtstatus nicht eindeutig: '.$title);
+                if($existing){
+                    // Previously configured local outputs can survive a renamed/moved ident.
+                    if(!IPS_VariableExists($existing)||IPS_InstanceExists(IPS_GetParent($existing)))throw new RuntimeException('Bestehender Gesamtstatus nicht lokal: '.$title);
+                    $v=IPS_GetVariable($existing);
+                    if(($v['VariableType']??-1)!==0||($v['VariableAction']??-1)!==0||!in_array($v['VariableCustomAction']??-1,[0,1],true)
+                        ||IPS_GetName($existing)!==$title.' – Gesamtstatus')
+                        throw new RuntimeException('Bestehender Gesamtstatus nicht eindeutig: '.$title);
+                    return $existing;
+                }
                 if(!$apply)return 1; // only an in-memory preview, never stored
                 $id=IPS_CreateVariable(0);
                 if(!$id)throw new RuntimeException('Variable konnte nicht angelegt werden: '.$title);
@@ -535,12 +543,12 @@ trait RCCLightingEditorTrait
                 if((int)IPS_GetObjectIDByIdent($ident,$parent)!==$id)throw new RuntimeException('Neue Variable prüfen: #'.$id);
                 return $id;
             };
-            if($apply&&$this->GetBuffer('ETSStatus103Hash')!==$hash)throw new RuntimeException('Zuerst ETS-Lichtstatus prüfen; EDIT hat sich geändert.');
+            // The apply click validates a fresh snapshot; a preview is optional.
             if($apply&&IPS_GetScriptContent($edit)!==$raw)throw new RuntimeException('EDIT gleichzeitig geändert.');
             $backup=$apply?$this->catalogBackupCurrentEdit($edit,$raw,'before_ets_light_status'):0;
             if($apply&&$backup<=0)throw new RuntimeException('Backup nicht erstellt.');
-            $plan=IAHLightingMigration104::plan($catalog,$valid,[IAHLightingMigration104::class,'command'],$resolveLocal);
-            $message=($apply?'EDIT vorbereitet':'Vorschau').': '.implode('; ',$plan['changes']).'. '.implode('; ',$plan['notes']).'. Keine Geräteaktion.';
+            $plan=IAHLightingMigration105::plan($catalog,$valid,[IAHLightingMigration104::class,'command'],$resolveLocal);
+            $message=($apply?'EDIT geprüft':'Vorschau').': '.count($plan['changes']).' Änderungen. '.implode('; ',$plan['changes']).'. '.implode('; ',$plan['notes']).'. Keine Geräteaktion.';
             if($apply&&$catalog!==$plan['catalog']){
                 $next=IAHLightingCatalog::encode($plan['catalog']);
                 if(IPS_GetScriptContent($edit)!==$raw)throw new RuntimeException('EDIT geändert; neue lokale Statusvariablen prüfen.');
@@ -560,12 +568,13 @@ trait RCCLightingEditorTrait
                     $this->SaveEditToProd();
                     $message.=IPS_GetScriptContent($prod)===IPS_GetScriptContent($edit)?' PROD synchron übernommen.':' PROD nicht übernommen; Meldung prüfen.';
                 }elseif($prodRaw!==$raw)$message.=' EDIT hatte weitere Änderungen: PROD bewusst nicht automatisch übernommen.';
+                else $message.=' EDIT und PROD bereits synchron; keine neue Katalogänderung.';
                 $inventory=IAHLightingMigration104::inventory();
             }
             $this->UpdateFormField('ETSStatus103Notice','caption',$message);
             $this->UpdateFormField('ETSStatus103Inventory','values',IAHLightingCatalog::json($inventory));
             echo $message;
-        }catch(Throwable $e){echo 'ETS-Lichtstatus: '.$e->getMessage();}
+        }catch(Throwable $e){$message='ETS-Lichtstatus: '.$e->getMessage();$this->UpdateFormField('ETSStatus103Notice','caption',$message);echo $message;}
         finally{IPS_SemaphoreLeave($lock);}
     }
 

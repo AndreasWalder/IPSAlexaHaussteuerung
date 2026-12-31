@@ -139,12 +139,16 @@ final class IAHLightingMigration104
             $derived=($state['quality']??'')==='derived_feedback';
             $value=$known?($state['value']??null):null;
             $note=!$known?'Keine initialisierte Rückmeldung':($id===$cmd&&!$derived?'Schaltwert, keine unabhängige Rückmeldung':(($state['quality']??'')==='command_estimate'?'Nur Schätzwert':'Rückmeldung vorhanden'));
-            if($known&&!$derived&&$cmd&&$id&&$cmd!==$id){
-                $c=$read($cmd);
-                if(IAHLightingCatalog::initialized($c)&&is_bool($value)&&is_bool($c['value']??null)&&$c['value']!==$value)
-                    $note='Schaltwert und Rückmeldung unterschiedlich – Ursache prüfen';
+            $c=$cmd?$read($cmd):[];$commandAt=(int)($c['updated']??0);$statusAt=(int)($state['updated']??0);
+            if($known&&$cmd&&$id&&$cmd!==$id&&IAHLightingCatalog::initialized($c)&&is_bool($value)&&is_bool($c['value']??null)&&$c['value']!==$value){
+                $note=($derived||($row['rule']['statusCommandReliable']??true)===false)
+                    ?'Gruppen-/Schaltwert weicht ab; Teilzustand oder anderer Schaltweg möglich'
+                    :($commandAt>$statusAt?'Schaltwert neuer als abweichende Rückmeldung – Aktor/Telegramm prüfen':'Schaltwert und Rückmeldung unterschiedlich – Ursache prüfen');
             }
-            $out[]=['room'=>$row['roomLabel'],'title'=>$row['title'],'statusId'=>$id,'commandId'=>$cmd,'value'=>!$known?'Unbekannt':(is_bool($value)?($value?'EIN':'AUS'):(string)$value),'result'=>$note];
+            if(($state['quality']??'')==='priority_feedback'||isset($state['priorityId']))$note.=' · '.($state['reason']??'');
+            $out[]=['room'=>$row['roomLabel'],'title'=>$row['title'],'statusId'=>$id,'commandId'=>$cmd,'value'=>!$known?'Unbekannt':(is_bool($value)?($value?'EIN':'AUS'):(string)$value),
+                'statusAt'=>$statusAt,'commandAt'=>$commandAt,'statusTime'=>$statusAt?date('d.m. H:i:s',$statusAt):'Nie','commandTime'=>$commandAt?date('d.m. H:i:s',$commandAt):'Nie',
+                'priority'=>($state['priority']??null)===true?'Zwang':((($state['priority']??null)===false)?'Normal':'–'),'result'=>$note];
         }
         return $out;
     }

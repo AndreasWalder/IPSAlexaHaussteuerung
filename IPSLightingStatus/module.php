@@ -202,7 +202,7 @@ class IPSLightingStatus extends IPSModule
             }
             $this->WriteAttributeString('SmartVariables',IAHLightingCatalog::json($activeVariables+$oldVariables));
             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($next));
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
@@ -243,6 +243,9 @@ class IPSLightingStatus extends IPSModule
                     ['name'=>'statusId','caption'=>'Status-ID','width'=>'90px','save'=>false],
                     ['name'=>'commandId','caption'=>'Schalt-ID','width'=>'90px','save'=>false],
                     ['name'=>'value','caption'=>'Wert','width'=>'120px','save'=>false],
+                    ['name'=>'statusTime','caption'=>'Letzte Rückmeldung','width'=>'145px','save'=>false],
+                    ['name'=>'commandTime','caption'=>'Letzter Schaltwert','width'=>'145px','save'=>false],
+                    ['name'=>'priority','caption'=>'DPT2 Priorität','width'=>'100px','save'=>false],
                     ['name'=>'result','caption'=>'Befund','width'=>'auto','save'=>false]]]
         ]],'ILS',true));
     }

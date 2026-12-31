@@ -139,6 +139,7 @@ final class IAHAdaptiveLightingCore
             if (!empty($row['rule']['groupRef'])) {$action='unknown';$reason='Lichtgruppenzuordnung ungueltig; neu pruefen';}
             elseif (!empty($row['rule']['statusOnly'])) {$action='observe';$reason='Nur Statusgruppe; keine Automatikaktion';}
             elseif (empty($r['enabled'])) {$action='disabled';$reason='Noch nicht freigegeben';}
+            elseif (($status['quality']??'')==='priority_feedback'&&($status['priority']??null)!==false) {$action='blocked';$reason=($status['priority']??null)===true?'KNX Zwangsführung aktiv':'KNX Priorität nicht eindeutig bestätigt';}
             elseif ($hue!==null&&(!$hue['valid']||!empty($hue['legacyMappings']))) {$reason='Hue-Stromversorgung oder vorhandene Katalogzuordnung prüfen';}
             elseif ($logical!==null&&(($logical['protocol']??'')==='conflict'||($logical['protocol']??'')==='WLED'&&empty($logical['devices']))) {$reason='Smart-Lichtzuordnung prüfen';}
             elseif ($period==='unknown') {$reason=$houseMode!==null?'Zentrale Hausbetriebsart nicht eindeutig':'Ungueltige Zeitgrenzen';}
