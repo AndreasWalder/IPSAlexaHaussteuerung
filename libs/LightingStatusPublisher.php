@@ -112,7 +112,32 @@ final class IAHLightingStatusPublisher
         if(($last['ga']??null)!==$target['ga']||($last['id']??null)!==$target['id'])return true;
         if(($last['value']??null)===$value&&!empty($last['ok']))return false;
         // Don't spam retries or rapid changes on the bus.
-        return $now-(int)($last['at']??0)>=(!empty($last['ok'])?2:30);
+        $failures=max(1,min(4,(int)($last['failures']??1)));
+        return $now-(int)($last['at']??0)>=(!empty($last['ok'])?2:30*(2**($failures-1)));
     }
+    /** Convert synchronous bus warnings to an item result, keeping the outer reload handler intact. */
+    public static function send(array $target,bool $value,?callable $action=null): void
+    {
+        $prior=null;
+        $prior=set_error_handler(static function(int $level,string $message,string $file,int $line)use(&$prior):bool{
+            if(str_contains($message,'InstanceInterface is not available')){
+                if(class_exists('ILSInterfaceUnavailable',false))throw new ILSInterfaceUnavailable();
+                if($prior!==null)$prior($level,$message,$file,$line);
+                throw new RuntimeException($message);
+            }
+            throw new RuntimeException('KNX-Statusübertragung: '.$message);
+        },E_WARNING|E_USER_WARNING);
+        try{
+            $action??=static fn(int $instance,bool $v)=>IPS_RequestAction($instance,'Value',$v);
+            if(!$action((int)$target['instance'],$value))throw new RuntimeException('KNX-Statusübertragung nicht akzeptiert.');
+        }finally{restore_error_handler();}
+    }
+
+    public static function started(array $target,bool $value,array $last,int $now): array
+    {
+        $same=($last['ga']??null)===$target['ga']&&($last['id']??null)===$target['id']&&empty($last['ok']);
+        return ['id'=>$target['id'],'ga'=>$target['ga'],'value'=>$value,'at'=>$now,'ok'=>false,'failures'=>$same?min(4,(int)($last['failures']??1)+1):1];
+    }
+
 }
 

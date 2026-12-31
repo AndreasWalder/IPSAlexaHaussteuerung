@@ -5,6 +5,7 @@ require_once __DIR__.'/../libs/AdaptiveLightingCore.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 require_once __DIR__.'/../libs/LightingTransition.php';
 require_once __DIR__.'/../libs/LightingRecovery106.php';
+require_once __DIR__.'/../libs/LightingReview107.php';
 
 class IPSAdaptiveLighting extends IPSModule
 {
@@ -91,6 +92,9 @@ class IPSAdaptiveLighting extends IPSModule
             $memory['scenes'][$key]=$result['memory'];unset($result['memory']);
             $scenes[]=['name'=>$name,'lockId'=>$lock,'motionId'=>$motion]+$result;
         }
+        $badLock=IPS_VariableExists(44*1000+270)&&IPS_GetName(44*1000+270)==='Bewegungsmelder sperren'?$read(44*1000+270):['available'=>false];
+        $bad=IAHLightingReview107::bad($badLock,$this->verifiedMotion([36*1000+449=>'6/1/15']),$previous['bad107']??[],$now,max(15,3*$this->ReadPropertyInteger('Interval')));
+        $memory['bad107']=$bad['memory'];unset($bad['memory']);$scenes[]=$bad;
         $actions=0;
         $kitchenSensors=$this->verifiedMotion([15*1000+252=>'6/1/28',28*1000+759=>'6/1/17',46*1000+292=>'6/1/16']);
         $lock=$this->kitchenLock();
@@ -117,7 +121,7 @@ class IPSAdaptiveLighting extends IPSModule
                 $c['result']=$this->attemptRecovery('corridor',(int)$c['token'],$command,$actions);
             else $c['result']='Live-Prüfung verhindert Ausschalten';
         }
-        return ['handover'=>$handover,'corridorCorrection'=>$c,'scenes'=>$scenes,'memory'=>$memory,'deviceActions'=>$actions,'lastRecoveryAttempts'=>json_decode($this->ReadAttributeString('RecoveryAttempts'),true)?:[]];
+        return ['handover'=>$handover,'corridorCorrection'=>$c,'badNoCycle'=>$bad+['route'=>IAHLightingReview107::badRoute()],'scenes'=>$scenes,'memory'=>$memory,'deviceActions'=>$actions,'lastRecoveryAttempts'=>json_decode($this->ReadAttributeString('RecoveryAttempts'),true)?:[]];
     }
 
 
@@ -204,14 +208,14 @@ class IPSAdaptiveLighting extends IPSModule
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
         return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
-            ['type'=>'Label','caption'=>'Standard: Analyse. Zwei separate optionale Bestandsaktionen bleiben nach Update deaktiviert. Lichtregeln im RoomsCatalog (EDIT).'],
+            ['type'=>'Label','caption'=>'Standard: Analyse. Zwei separate optionale Bestandsaktionen behalten ihre konfigurierte Freigabe. Lichtregeln im RoomsCatalog (EDIT).'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>5,'maximum'=>60],
             ['type'=>'NumberSpinner','name'=>'HandoverGraceSeconds','caption'=>'Tag/Nacht: Nachlauf bis Diagnose (Sekunden)','minimum'=>60,'maximum'=>600],
             ['type'=>'CheckBox','name'=>'KitchenSceneReturn','caption'=>'EG Küche: geprüfte vorhandene Szenenaktion nach 15 Minuten Ruhe erlauben (kann Licht einschalten)'],
             ['type'=>'CheckBox','name'=>'CorridorHandoverCorrection','caption'=>'OG Gang vorne: verbliebenes Taglicht nach Tag/Nacht-Wechsel bei bestätigtem AUS beider Melder einmal ausschalten'],
-            ['type'=>'Label','caption'=>'OG Bad bleibt geschützt: vorhandene Rückkehr kann Licht AUS/EIN schalten. Keine automatische Rückkehr für Bad.'],
+            ['type'=>'Label','caption'=>'OG Bad: neue 20-Minuten-Rückkehrprüfung ohne Geräteaktion. Alte Rückkehr kann Licht AUS/EIN schalten und wird nicht automatisch aufgerufen.'],
             ['type'=>'Label','caption'=>'Empfohlene Ruhezeiten: Bad 20, WC 5, Küche 15, Büro 20, Wohnzimmer und Wintergarten 30 Minuten. Sperrwunsch und unabhängige Bewegung pro Raum auswählen. Die frei konfigurierbaren Regeln sind nur Vorschau.'],
             ['type'=>'List','name'=>'SceneRecoveryRules','caption'=>'Szenenrückkehr (nur Vorschau; leer = OG Bad automatisch)','rowCount'=>16,'add'=>true,'delete'=>true,'columns'=>[
                 ['name'=>'name','caption'=>'Raum / Szene','width'=>'auto','add'=>'','edit'=>['type'=>'ValidationTextBox']],

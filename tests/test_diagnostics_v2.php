@@ -59,6 +59,8 @@ function IPS_GetModule(string $id):array{return ['ModuleName'=>'Utils','LibraryI
 function IPS_GetLibraryList():array{return ['mock-library'];}
 function IPS_GetLibrary(string $id):array{return ['Name'=>'Test library'];}
 function IPS_GetName(int $id):string{return 'Test instance';}
+function IPS_SemaphoreEnter(string $name,int $timeout):bool{return true;}
+function IPS_SemaphoreLeave(string $name):void{}
 function IPS_GetKernelDir():string{return $GLOBALS['dir'];}
 $j=new IAHDiagnosticJournal(7);
 try {

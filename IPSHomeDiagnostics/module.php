@@ -6,6 +6,8 @@ require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
+require_once __DIR__.'/../libs/DiagnosticSnapshot107.php';
+require_once __DIR__.'/../libs/LightingReview107.php';
 require_once __DIR__.'/../libs/BlindTelegramWindow.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
 require_once __DIR__.'/../libs/HouseHealth.php';
@@ -328,7 +330,7 @@ class IPSHomeDiagnostics extends IPSModule
             $this->WriteAttributeString('AggregateState',IAHLightingCatalog::json(['hash'=>$scopeHash,'state'=>$state]));
             $result['statistics']=IAHDiagnosticJournal::statistics($state,time());
             $result['knxTrafficHotspots']=IAHUnifiedHouseDiagnostics::trafficHotspots($result['statistics'],$samples['knx'],$now);
-            $this->SetValue('Statistics',IAHLightingCatalog::json($result['statistics']));
+            $this->storeDiagnostic('Statistics',$result['statistics']);
             $feedback=IAHHomeDiagnosticsCore::feedback($result['items'],$knx['instances'],$samples['knx']);
             $result['feedback']=$feedback['byRef'];
             $result['periodicTelegramPatterns']=IAHHomeDiagnosticsCore::recurringTelegrams($samples['knx']);
@@ -355,17 +357,49 @@ class IPSHomeDiagnostics extends IPSModule
             $reviewState=IAHUnifiedHouseDiagnostics::observe(json_decode($this->ReadAttributeString('ReviewExportState'),true)?:[],$result['findings'],time(),$hash);
             $this->WriteAttributeString('ReviewExportState',IAHLightingCatalog::json($reviewState));
             $result['reviewChanges']=IAHUnifiedHouseDiagnostics::changes($reviewState);
-            $this->SetValue('Report',IAHLightingCatalog::json($result));
+            $this->storeDiagnostic('Report',$result);
             $this->SetValue('Summary',count($result['items']).' Licht/Sensor-Katalogeinträge, '.($result['jalousien']['counts']['devices']??0).' Jalousien, '.($result['findingCounts']['review']??0).' zu prüfen, '.($result['findingCounts']['info']??0).' Informationen, '.count($recent).' Ereignisse. Keine Geraeteaktionen.');
             $this->WriteAttributeString('CatalogHash',$hash);
         } catch(Throwable $e) {
             if(self::lostInterface($e))throw $e;
+            if($e instanceof IAHDiagnosticStorageUnavailable){$this->SetValue('Summary','Diagnosespeicher: '.$e->getMessage().' – letzter Bericht bleibt erhalten.');return;}
             $this->subscribe([]);
             $this->SetValue('Summary','Diagnose unvollstaendig: '.$e->getMessage());
             $this->SetValue('Report','{}');
             $this->SetValue('RoomReport','{}');
             $this->SetValue('Statistics','{}');
         }
+    }
+
+
+    private function storeDiagnostic(string $kind,array $data): void
+    {
+        $lock='IAHHomeDiagnosticsStore'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,1000))throw new IAHDiagnosticStorageUnavailable('Diagnosespeicher beschäftigt.');
+        try{
+            $snapshot=new IAHDiagnosticSnapshot107($this->InstanceID);
+            $payload=$snapshot->encode($kind,$data,(string)$this->GetValue($kind));
+            $this->SetValue($kind,$payload);
+            if((string)$this->GetValue($kind)!==$payload)throw new RuntimeException('Diagnosemanifest Schreibprüfung fehlgeschlagen.');
+        }catch(Throwable $e){if(self::lostInterface($e))throw $e;throw new IAHDiagnosticStorageUnavailable($e->getMessage(),0,$e);}finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    private function readDiagnostic(string $kind): array
+    {
+        $snapshot=new IAHDiagnosticSnapshot107($this->InstanceID);
+        $raw=(string)$this->GetValue($kind);
+        try{return $snapshot->decode($kind,$raw);}
+        catch(Throwable $e){
+            // A second timer may have published and rotated the old slot; retry only with a new manifest.
+            $next=(string)$this->GetValue($kind);
+            if($next!==$raw)return $snapshot->decode($kind,$next);
+            throw $e;
+        }
+    }
+
+    public function GetReport(): string
+    {
+        return IAHLightingCatalog::json($this->readDiagnostic('Report'));
     }
 
     /** Read cached module reports only. Never invoke a timer or action on another instance. */
@@ -387,7 +421,7 @@ class IPSHomeDiagnostics extends IPSModule
     {
         try {
             if(!$this->ReadPropertyBoolean('Active'))throw new RuntimeException('Hausdiagnose aktivieren.');
-            $report=json_decode((string)$this->GetValue('Report'),true)?:[];
+            $report=$this->readDiagnostic('Report');
             $catalogId=(int)($report['catalogId']??0);
             if(!$catalogId||time()-(int)($report['at']??0)>max(180,$this->ReadPropertyInteger('Interval')*3))
                 throw new RuntimeException('Bitte Diagnose + Inventar aktualisieren und anschließend erneut exportieren.');
@@ -479,6 +513,9 @@ class IPSHomeDiagnostics extends IPSModule
             $report['smartLegacyReview']=IAHLightingEvidence106::legacyReview(IAHLightingCatalog::rows($catalog),IAHLightingBindings::inventory(),[IAHLightingCatalog::class,'value']);
             $report['glastasterFeedbackReview']=IAHLightingEvidence106::keypadReview($report['lightingStatus']??[],$report['etsLightEvidence24h']??[]);
             $report['legacyLightScripts']=IAHLightingEvidence106::scripts();
+            $report['legacyLightReview107']=IAHLightingReview107::legacy();
+            $report['smartPairs107']=IAHLightingReview107::pairs(time());
+            $report['badReturnRoute107']=IAHLightingReview107::badRoute();
             $houseMode=IAHHouseMode::current();
             $report['houseMode']=$houseMode;
             if(isset($houseMode['instance'])){
@@ -511,7 +548,7 @@ class IPSHomeDiagnostics extends IPSModule
     public function GetVoiceSummary(int $catalogId): string
     {
         if (!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('AllowVoiceSummary')) return '{}';
-        $report=json_decode((string)$this->GetValue('Report'),true)?:[];
+        try{$report=$this->readDiagnostic('Report');}catch(Throwable $e){return '{}';}
         if (($report['catalogId']??0)!==$catalogId || time()-(int)($report['at']??0)>max(180,$this->ReadPropertyInteger('Interval')*3)) return '{}';
         // A report from before a PROD catalog edit is not evidence for the current inventory.
         try { [, $hash]=IAHLightingCatalog::read($catalogId); }
@@ -620,7 +657,7 @@ class IPSHomeDiagnostics extends IPSModule
     public function ExportRoom(string $room): string
     {
         if(!$this->ReadPropertyBoolean('Active')) return '{}';
-        $report=json_decode((string)$this->GetValue('Report'),true)?:[];
+        $report=$this->readDiagnostic('Report');
         if(time()-(int)($report['at']??0)>max(180,$this->ReadPropertyInteger('Interval')*3)) throw new RuntimeException('Bitte Diagnose aktualisieren.');
         $items=array_values(array_filter($report['items']??[],static fn($r)=>($r['room']??'')===$room));
         $blinds=array_values(array_filter($report['jalousien']['items']??[],static fn($r)=>($r['room']??'')===$room));
@@ -662,13 +699,13 @@ class IPSHomeDiagnostics extends IPSModule
             'periodicTelegramPatterns'=>IAHHomeDiagnosticsCore::recurringTelegrams($samples['knx']),'events'=>$events,'analysisSampleCounts'=>array_map('count',$samples),'exportSampleCounts'=>array_count_values(array_column($events,'kind')),
             'statistics'=>IAHDiagnosticJournal::statistics($aggregate['state']??[],time(),$keys),
             'coverage'=>['eventExportLimit'=>1000,'eventSourceLimits'=>['knx'=>450,'variable'=>450,'trace'=>100],'filter'=>'catalog_room_ids_ga_and_name_candidates','note'=>'Katalogvariablen und zugeordnete KNX-Adressen plus bereits erfasste KNX-Namenskandidaten. Namenskandidaten sind keine bestätigten Zuordnungen; weitere Adressen können fehlen. Gemeinsam genutzte Adressen können mehreren Räumen gehören.']];
-        $json=IAHLightingCatalog::json($data);$this->SetValue('RoomReport',$json);
+        $json=IAHLightingCatalog::json($data);$this->storeDiagnostic('RoomReport',$data);
         return $json;
     }
 
     public function GetConfigurationForm(): string
     {
-        $report=json_decode((string)$this->GetValue('Report'),true)?:[];
+        try{$report=$this->readDiagnostic('Report');}catch(Throwable $e){$report=[];$snapshotError=$e->getMessage();}
         $titles=[];$rooms=[];$itemsByRef=[];$idRooms=[];
         foreach(array_merge($report['items']??[],$report['jalousien']['items']??[]) as $item) {
             $titles[$item['ref']]=$item['title'];$itemsByRef[$item['ref']]=$item;
@@ -770,7 +807,7 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); IHD_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Gesamte Hausanalyse als Datei erstellen','onClick'=>'echo IHD_ExportComplete($id);'],
             ['type'=>'Button','caption'=>'JSON für ausgewählten Raum erzeugen','onClick'=>'echo IHD_ExportSelectedRoom($id);'],
-            ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
+            ['type'=>'Label','caption'=>(string)$this->GetValue('Summary').(isset($snapshotError)?' – '.$snapshotError:'')],
             ['type'=>'Label','caption'=>'KNX: '.($report['coverage']['knx']??'unbekannt').' | Trace: '.($report['coverage']['trace']??'unbekannt').' | ETS: '.($report['discovery']['ets']['coverage']??'unbekannt')],
             ['type'=>'Label','caption'=>'KNX-Quellenprüfung: '.$knxStatus.' | Letztes Telegramm: '.(!empty($knxHealth['lastSampleAt'])?date('d.m. H:i:s',(int)$knxHealth['lastSampleAt']):'keines').' | Dateistand: '.(!empty($knxHealth['fileMtime'])?date('d.m. H:i:s',(int)$knxHealth['fileMtime']):'unbekannt').' | Restbytes: '.($knxHealth['pendingBytes']??0)],
             ['type'=>'Label','caption'=>'KNX-Filter: '.($knxHealth['lastFilterRead']['acceptedRows']??0).' von '.($knxHealth['lastFilterRead']['rawRowsRead']??0).' Zeilen übernommen | Kein passender GA-Eintrag: '.($knxHealth['lastFilterRead']['rejectedReasons']['ga_outside_scope']??0).' | GA-Format/Typ: '.(($knxHealth['lastFilterRead']['rejectedReasons']['ga_invalid_format']??0)+($knxHealth['lastFilterRead']['rejectedReasons']['ga_not_string']??0)).' | GA fehlt: '.($knxHealth['lastFilterRead']['rejectedReasons']['ga_missing']??0).' | Systemzeilen: '.($knxHealth['lastFilterRead']['systemRows']??0)],

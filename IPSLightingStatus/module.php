@@ -4,6 +4,7 @@ require_once __DIR__.'/../libs/LightingMigration104.php';
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
+require_once __DIR__.'/../libs/LightingReview107.php';
 
 final class ILSInterfaceUnavailable extends RuntimeException {}
 
@@ -115,7 +116,7 @@ class IPSLightingStatus extends IPSModule
                     if(IPS_VariableExists($parent))$triggers[$parent]=true;
                 }
             }
-            $next=[];$items=[];$writes=0;$local=0;
+            $next=[];$items=[];$writes=0;$local=0;$busBudget=1;
             $publish=$this->ReadPropertyBoolean('PublishKNX');
             foreach($rows as $ref=>$row) {
                 if(empty($row['rule']['statusOutputId']))continue;
@@ -127,13 +128,13 @@ class IPSLightingStatus extends IPSModule
                     if($value===null)throw new RuntimeException('Keine eindeutige Statusquelle; Ausgabe bleibt unverändert.');
                     $sent=$last[$ref]??[];
                     if($publish&&$target['ga']!=='') {
-                        if(IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)) {
+                        if($busBudget>0&&IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)) {
                             // Persist failed/attempted send first, so repeated failures are rate limited even on an exception.
-                            $next[$ref]=['id'=>$target['id'],'ga'=>$target['ga'],'value'=>$value,'at'=>time(),'ok'=>false];
+                            $busBudget--;
+                            $next[$ref]=IAHLightingStatusPublisher::started($target,$value,$sent,time());
                             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
-                            $ok=IPS_RequestAction($target['instance'],'Value',$value);
-                            if(!$ok)throw new RuntimeException('KNX-Statusübertragung nicht akzeptiert.');
-                            $next[$ref]['ok']=true;$writes++;
+                            IAHLightingStatusPublisher::send($target,$value);
+                            $next[$ref]['ok']=true;$next[$ref]['failures']=0;$writes++;
                             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
                         } else $next[$ref]=$sent;
                         $item['knx']=!empty($next[$ref]['ok'])&&($next[$ref]['value']??null)===$value?'Status gesendet':'Wartet / Wiederholung begrenzt';
@@ -142,7 +143,7 @@ class IPSLightingStatus extends IPSModule
                     // Only the owning KNX module updates its cache via the explicit status action.
                     if(IAHLightingStatusPublisher::updateLocal($target,$value))$local++;
                     $item['actual']=IAHLightingCatalog::value($target['id']);
-                    $item['result']=$target['ga']!==''&&!$publish?'Vorschau (keine Änderung der KNX-Variable)':'OK';
+                    $item['result']=$target['ga']!==''?(!$publish?'Vorschau (keine Änderung der KNX-Variable)':($item['knx']==='Status gesendet'?'OK':'Ausstehend')):'OK';
                 } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
                     if(!isset($next[$ref])&&isset($last[$ref]))$next[$ref]=$last[$ref];
                     $item['result']=$e->getMessage();
@@ -181,11 +182,12 @@ class IPSLightingStatus extends IPSModule
                         elseif(!$publish)$item['knx']='Vorschau – KNX deaktiviert';
                         else{
                             $key='smart:'.$ref;$sent=$last[$key]??[];
-                            if(IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)){
-                                $next[$key]=['id'=>$target['id'],'ga'=>$target['ga'],'value'=>$value,'at'=>time(),'ok'=>false];
+                            if($busBudget>0&&IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)){
+                                $busBudget--;
+                                $next[$key]=IAHLightingStatusPublisher::started($target,$value,$sent,time());
                                 $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
-                                if(!IPS_RequestAction($target['instance'],'Value',$value))throw new RuntimeException('KNX-Statusübertragung nicht akzeptiert.');
-                                $next[$key]['ok']=true;$writes++;
+                                IAHLightingStatusPublisher::send($target,$value);
+                                $next[$key]['ok']=true;$next[$key]['failures']=0;$writes++;
                                 $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
                             }else $next[$key]=$sent;
                             $item['knx']=!empty($next[$key]['ok'])&&($next[$key]['value']??null)===$value?'Status gesendet':'Wartet / Wiederholung begrenzt';
@@ -205,7 +207,7 @@ class IPSLightingStatus extends IPSModule
             }
             $this->WriteAttributeString('SmartVariables',IAHLightingCatalog::json($activeVariables+$oldVariables));
             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($next));
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview107::pairs(time()),'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
@@ -239,6 +241,9 @@ class IPSLightingStatus extends IPSModule
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'List','name'=>'Outputs','caption'=>'Statusausgaben aus PROD','rowCount'=>18,'add'=>false,'delete'=>false, 'columns'=>$columns,'values'=>$values],
+            ['type'=>'List','name'=>'SmartPairs107','caption'=>'Hue/WLED – native Rückmeldung und KNX getrennt','rowCount'=>12,'add'=>false,'delete'=>false,'values'=>$report['smartPairs107']??[],
+                'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false],
+                    ['name','native','nativeTime','ga','relay','relayTime','result'],['Gerät','Nativ','Nativ aktualisiert','KNX GA','KNX','KNX aktualisiert','Befund'])],
             ['type'=>'List','name'=>'Feedback104','caption'=>'Alle Licht-Rückmeldungen – Prüfbefunde','rowCount'=>24,'add'=>false,'delete'=>false,
                 'values'=>$report['feedbackReview']??[],'columns'=>[
                     ['name'=>'room','caption'=>'Raum','width'=>'120px','save'=>false],
