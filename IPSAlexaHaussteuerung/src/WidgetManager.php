@@ -128,9 +128,7 @@ final class IAHWidgetManager
             $labels[]=self::closeLabel($item,(int)round($value),time());
             if(empty($item['reviewed'])||in_array('mapping_not_confirmed_or_changed',$item['activationBlockers']??[],true))$candidate=true;
         }
-        $hall=$kind==='lights'&&in_array($floor,['ALL','OG'],true)?self::hallText110():null;
-        $extra=$hall!==null?' · WLED Gang: '.$hall:'';
-        if(!$values)return ($unknown?'Status unbekannt':'Keine Rückmeldung').$extra;
+        if(!$values)return $unknown?'Status unbekannt':'Keine Rückmeldung';
         if(!$unknown&&!$candidate&&($summary=self::closeSummary($labels))!=='')return $summary;
         return round(array_sum($values)/count($values)).' % Ø Position'.($candidate?' (ungeprüft)':'').($unknown?' · '.$unknown.' unbekannt':'');
     }
