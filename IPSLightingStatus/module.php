@@ -4,7 +4,7 @@ require_once __DIR__.'/../libs/LightingMigration104.php';
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
-require_once __DIR__.'/../libs/LightingReview108.php';
+require_once __DIR__.'/../libs/LightingReview109.php';
 
 final class ILSInterfaceUnavailable extends RuntimeException {}
 
@@ -21,6 +21,7 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterPropertyInteger('Interval',2);
         $this->RegisterAttributeString('LastSent','{}');
         $this->RegisterAttributeString('SmartVariables','{}');
+        $this->RegisterVariableString('WledHallStatus','OG Gang WLED – Lichtstatus (E/F)','',2);
         $this->RegisterVariableString('Summary','Status Zusammenfassung','',0);
         $this->RegisterVariableString('Report','Status JSON','',1);
         $this->RegisterTimer('Status',0,'ILS_Tick($_IPS["TARGET"]);');
@@ -30,8 +31,9 @@ class IPSLightingStatus extends IPSModule
     {
         parent::ApplyChanges();
         $active=$this->ReadPropertyBoolean('Active');
+        $this->publishHallText('Unbekannt');
         $this->SetTimerInterval('Status',$active?max(1,min(30,$this->ReadPropertyInteger('Interval')))*1000:0);
-        if(!$active) { $this->WriteAttributeString('LastSent','{}'); $this->invalidateSmartMirrors(); $this->SetValue('Report','{}'); $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.'); }
+        if(!$active) { $this->WriteAttributeString('LastSent','{}'); $this->invalidateSmartMirrors(); $this->SetValue('Report','{}'); $this->publishHallText('Unbekannt'); $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.'); }
     }
 
     private function updateMirror(int $id,bool $value): bool
@@ -209,13 +211,32 @@ class IPSLightingStatus extends IPSModule
             }
             $this->WriteAttributeString('SmartVariables',IAHLightingCatalog::json($activeVariables+$oldVariables));
             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($next));
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview108::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply'),57*1000+965=>$this->ReadPropertyInteger('WledHallSupply')],time()),'groupReview108'=>IAHLightingReview108::groups($rows),'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
+            $hall=IAHLightingReview109::hall(time());
+            $this->publishHallText($hall['state'],$triggers);
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),'groupReview108'=>IAHLightingReview109::groups($rows),'wledHall109'=>$hall,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
+            $this->publishHallText('Unbekannt');
             $this->SetValue('Report','{}');
             $this->SetValue('Summary','Lichtstatus: '.$e->getMessage());
         } finally {IPS_SemaphoreLeave('IAHLightingStatusPublisher');}
+    }
+
+    private function publishHallText(string $state,?array $triggers=null):void
+    {
+        $id=(int)$this->GetIDForIdent('WledHallStatus');
+        if($id<=0||!IPS_VariableExists($id)||IPS_GetParent($id)!==$this->InstanceID)return;
+        $meta=IPS_GetVariable($id);
+        if(($meta['VariableType']??-1)!==3||($meta['VariableAction']??-1)!==0||!in_array((int)($meta['VariableCustomAction']??-1),[0,1],true))return;
+        if($triggers===null){
+            $triggers=[];
+            foreach(IPS_GetEventList() as $eventId){
+                $event=IPS_GetEvent($eventId);
+                if(!empty($event['EventActive'])){$triggers[(int)($event['TriggerVariableID']??0)]=true;$triggers[IPS_GetParent($eventId)]=true;}
+            }
+        }
+        if(!isset($triggers[$id])&&$this->GetValue('WledHallStatus')!==$state)$this->SetValue('WledHallStatus',$state);
     }
 
     public function GetConfigurationForm(): string
@@ -239,9 +260,8 @@ class IPSLightingStatus extends IPSModule
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus berechnen / lokale Ausgaben aktualisieren'],
             ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Explizit konfigurierte KNX-Status-GA senden (ETS-Zuordnung vorher prüfen)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30],
-            ['type'=>'Label','caption'=>'WLED Elternzimmer und Gang haben geschaltete Stromversorgung. Nur tatsächlich zugehörige KNX-Statusvariable auswählen (0 = unbekannt). Keine KNX-Schaltfreigabe.'],
+            ['type'=>'Label','caption'=>'WLED Gang: zwei feste bestätigte KNX-Quellen E/F (1/4/80 und 1/4/81), ein gemeinsamer WLED-Controller. Elternzimmer separat. Keine KNX-Schaltfreigabe.'],
             ['type'=>'SelectVariable','name'=>'WledBedroomSupply','caption'=>'WLED Elternzimmer – bestätigter KNX-Versorgungsstatus'],
-            ['type'=>'SelectVariable','name'=>'WledHallSupply','caption'=>'WLED Gang – bestätigter KNX-Versorgungsstatus'],
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
@@ -249,9 +269,12 @@ class IPSLightingStatus extends IPSModule
             ['type'=>'List','name'=>'SmartPairs107','caption'=>'Hue/WLED – native Rückmeldung und KNX getrennt','rowCount'=>12,'add'=>false,'delete'=>false,'values'=>$report['smartPairs107']??[],
                 'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false],
                     ['name','native','nativeTime','ga','relay','relayTime','logical','candidateText','result'],['Gerät','Nativ','Nativ aktualisiert','KNX GA','KNX','KNX aktualisiert','Lichtzustand','Versorgungskandidaten','Befund'])],
+            ['type'=>'List','name'=>'WledHallControls109','caption'=>'OG Gang WLED – existierende native Steuerung (keine neue Schaltfreigabe)','rowCount'=>5,'add'=>false,'delete'=>false,'values'=>$report['wledHall109']['controls']??[],
+                'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false],
+                    ['role','id','ident','result'],['Funktion','Variable','Ident','Befund'])],
             ['type'=>'List','name'=>'GroupReview108','caption'=>'Gruppenstatus – Einzelrückmeldungen und offene Mitgliedschaft','rowCount'=>12,'add'=>false,'delete'=>false,'values'=>$report['groupReview108']??[],
                 'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false],
-                    ['title','sources','candidates','state','result'],['Gruppe','Bestätigte IDs','Kandidaten (nicht bestätigt)','Status','Befund'])],
+                    ['title','ga','sources','candidates','state','evidence','result'],['Gruppe','Schalt-GA','Bestätigte IDs','Kandidaten (nicht bestätigt)','Status','ETS / Symcon Befund','Ergebnis'])],
             ['type'=>'List','name'=>'Feedback104','caption'=>'Alle Licht-Rückmeldungen – Prüfbefunde','rowCount'=>24,'add'=>false,'delete'=>false,
                 'values'=>$report['feedbackReview']??[],'columns'=>[
                     ['name'=>'room','caption'=>'Raum','width'=>'120px','save'=>false],

@@ -7,7 +7,7 @@ require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
 require_once __DIR__.'/../libs/DiagnosticSnapshot107.php';
-require_once __DIR__.'/../libs/LightingReview108.php';
+require_once __DIR__.'/../libs/LightingReview109.php';
 require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 require_once __DIR__.'/../libs/BlindTelegramWindow.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
@@ -515,8 +515,11 @@ class IPSHomeDiagnostics extends IPSModule
             $report['glastasterFeedbackReview']=IAHLightingEvidence106::keypadReview($report['lightingStatus']??[],$report['etsLightEvidence24h']??[]);
             $report['legacyLightScripts']=IAHLightingEvidence106::scripts();
             $report['legacyLightReview107']=IAHLightingReview107::legacy();
-            $report['smartPairs107']=$report['lightingStatus']['smartPairs107']??IAHLightingReview108::switches([],time());
-            $report['groupReview108']=IAHLightingReview108::groups(IAHLightingCatalog::rows($catalog));
+            $report['wledHall109']=IAHLightingReview109::hall(time());
+            $pairs109=IAHLightingReview109::switches([],time(),$report['wledHall109']);
+            $report['smartPairs107']=$report['lightingStatus']['smartPairs107']??$pairs109;
+            $report['smartPairs107']=array_values(array_merge(array_filter($report['smartPairs107'],static fn($v)=>($v['instance']??0)!==IAHLightingReview109::INSTANCE),array_filter($pairs109,static fn($v)=>($v['instance']??0)===IAHLightingReview109::INSTANCE)));
+            $report['groupReview108']=IAHLightingReview109::groups(IAHLightingCatalog::rows($catalog));
             try{$report['legacyDependencies108']=IAHLightingReview108::legacyDependencies();}catch(Throwable $e){$report['legacyDependencies108']=['error'=>$e->getMessage()];}
             $report['badReturnRoute107']=IAHLightingReview107::badRoute();
             $report['legacyPatches108']=['bad'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD),'heating'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::HEATING)];

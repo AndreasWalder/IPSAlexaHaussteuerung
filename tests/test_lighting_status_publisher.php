@@ -70,6 +70,7 @@ class IPSModule
     public function ReadPropertyBoolean($key){return true;}
     public function ReadAttributeString($key){return $key===$this->failAt?false:'{}';}
     public function SetValue($key,$value){$this->writes[$key]=$value;}
+    public function GetIDForIdent($key){return 0;}
 }
 function IPS_SemaphoreEnter($name,$timeout){++$GLOBALS['locks'];return true;}
 function IPS_SemaphoreLeave($name){--$GLOBALS['locks'];}

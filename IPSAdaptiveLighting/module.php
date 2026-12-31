@@ -100,7 +100,11 @@ class IPSAdaptiveLighting extends IPSModule
         $actions=0;
         $bad['enabled']=$this->ReadPropertyBoolean('BadSceneReturn108');
         $bad['patch']=IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD);
-        $bad['result']=$bad['patch']['state']==='installed'?'Sichere Route installiert; keine Netzschaltung':'Sichere Route muss einmal installiert werden';
+        $bad['result']=match($bad['patch']['state']){
+            'installed'=>$bad['enabled']?'Sichere Route installiert; keine Netzschaltung':'Sichere Route installiert; Rückkehrfreigabe deaktiviert',
+            'ready'=>'Sichere Route muss einmal installiert werden',
+            default=>'Bestandsskript fehlt oder wurde geändert; automatische Rückkehr gesperrt'
+        };
         if($bad['state']==='return_candidate'){
             $bad['reason']='20 Minuten Ruhe mit beobachteter AUS-Flanke; Rückkehr nur über verifizierte Route';
             if($bad['enabled']&&$allowActions)$bad['result']=$this->attemptBadReturn($memory['bad107'],$actions);
@@ -264,7 +268,7 @@ class IPSAdaptiveLighting extends IPSModule
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options],
         ],'actions'=>[
             ['type'=>'Label','name'=>'BadPatch108','caption'=>'OG Bad Rückkehrroute: '.IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD)['state']],
-            ['type'=>'Button','caption'=>'OG Bad – sichere Rückkehrroute installieren (mit Backup, keine Testfahrt)','confirm'=>'Geprüftes Bestandsskript mit neuer Rückkehrroute ergänzen und Original sichern?','onClick'=>'echo IAL_InstallBadReturn108($id); IAL_RefreshConfigurationResults($id);'],
+            ['type'=>'Button','caption'=>'OG Bad – sichere Rückkehrroute installieren (mit Backup, keine Testfahrt)','confirm'=>'Geprüftes Bestandsskript mit neuer Rückkehrroute ergänzen und Original sichern?','onClick'=>'echo IAL_InstallBadReturn108($id); IAL_Tick($id, false); IAL_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id, false); IAL_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'Hausbetriebsart: '.($report['houseMode']['mode']??'Zeitprofil (kein Zentralmodul)').' – '.($report['houseMode']['reason']??'')],

@@ -156,6 +156,8 @@ final class IAHLightingCatalog
         try {$ids=self::statusSourceIds($rule);} catch(Throwable $e) {return array_replace($unknown,['reason'=>$e->getMessage()]);}
         if(!$ids) {
             $id=(int)($row['ids']['status']??0);
+            if(($rule['statusCommandReliable']??true)===false&&$id>0&&$id===($row['ids']['command']??0))
+                return array_replace($unknown,['reason'=>'Schaltwert ist keine bestätigte Rückmeldung; Gruppenmitgliedschaft prüfen']);
             return IAHLightingPriority::status($id,$read)??$read($id);
         }
         $command=(int)($row['ids']['command']??0);
