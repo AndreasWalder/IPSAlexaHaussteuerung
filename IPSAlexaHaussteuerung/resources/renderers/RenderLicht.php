@@ -276,6 +276,19 @@ foreach ($CATALOG as $roomKey => $def) {
     }
 }
 
+// Read-only WLED aggregate; no entityId, toggle or action is registered.
+$hallText110=null;
+if(function_exists('ILS_HallPresentation110')){
+    try{
+        $hallInstances=IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}');
+        if(count($hallInstances)===1)$hallText110=(string)ILS_HallPresentation110($hallInstances[0]);
+    }catch(Throwable $e){$hallText110='Unbekannt';}
+}
+if($hallText110!==null)$statusRowsByFloor['OG'][]=[
+    'title'=>'OG Gang WLED – Gesamtstatus','value'=>$hallText110,'valueText'=>$hallText110,
+    'unit'=>'','icon'=>'','order'=>9999,'roomKey'=>'og_gang','room'=>'OG Gang'
+];
+
 /* =========================
    Scenes mapping (global->licht->scenes)
    ========================= */
@@ -348,11 +361,11 @@ if ($isTabNavigation) {
 $focusEntity = '';
 $emitLight = static function(string $speech = '', array $actionStatus = []) use (
     $aplSupported, $JFLAGS, $compose, &$activeTab, &$switchRowsByFloor, &$dimRowsByFloor,
-    &$statusRowsByFloor, &$sceneItems, &$focusEntity
+    &$statusRowsByFloor, &$sceneItems, &$focusEntity, $hallText110
 ): void {
     $ds = ['imageListData'=>[
         'title'=>'LICHT',
-        'subtitle'=>(string)($actionStatus['message'] ?? 'Schalten · Dimmen · Helligkeit'),
+        'subtitle'=>(string)($actionStatus['message'] ?? ('Schalten · Dimmen · Helligkeit'.($hallText110!==null?' · WLED Gang: '.$hallText110:''))),
         'activeTab'=>$activeTab,
         'switchItems'=>$compose($switchRowsByFloor),
         'dimItems'=>$compose($dimRowsByFloor),

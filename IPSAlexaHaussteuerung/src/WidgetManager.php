@@ -128,7 +128,9 @@ final class IAHWidgetManager
             $labels[]=self::closeLabel($item,(int)round($value),time());
             if(empty($item['reviewed'])||in_array('mapping_not_confirmed_or_changed',$item['activationBlockers']??[],true))$candidate=true;
         }
-        if(!$values)return $unknown?'Status unbekannt':'Keine Rückmeldung';
+        $hall=$kind==='lights'&&in_array($floor,['ALL','OG'],true)?self::hallText110():null;
+        $extra=$hall!==null?' · WLED Gang: '.$hall:'';
+        if(!$values)return ($unknown?'Status unbekannt':'Keine Rückmeldung').$extra;
         if(!$unknown&&!$candidate&&($summary=self::closeSummary($labels))!=='')return $summary;
         return round(array_sum($values)/count($values)).' % Ø Position'.($candidate?' (ungeprüft)':'').($unknown?' · '.$unknown.' unbekannt':'');
     }
@@ -174,6 +176,15 @@ final class IAHWidgetManager
         return $ids;
     }
 
+    public static function hallText110(): ?string
+    {
+        if(!function_exists('ILS_HallPresentation110')||!function_exists('IPS_GetInstanceListByModuleID'))return null;
+        try{
+            $ids=IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}');
+            return count($ids)===1?(string)ILS_HallPresentation110($ids[0]):null;
+        }catch(Throwable $e){return 'Unbekannt';}
+    }
+
     public static function summary(array $ids,string $kind,string $floor,callable $read): string
     {
         $values=[];$unknown=0;
@@ -184,10 +195,12 @@ final class IAHWidgetManager
             elseif($kind==='blinds' && (is_int($v)||is_float($v)) && $v>=0 && $v<=100)$values[]=(float)$v;
             else ++$unknown;
         }
-        if(!$values)return $unknown?'Status unbekannt':'Keine Rückmeldung';
+        $hall=$kind==='lights'&&in_array($floor,['ALL','OG'],true)?self::hallText110():null;
+        $extra=$hall!==null?' · WLED Gang: '.$hall:'';
+        if(!$values)return ($unknown?'Status unbekannt':'Keine Rückmeldung').$extra;
         if($kind==='lights')$label=count(array_filter($values)).'/'.count($values).' an';
         else $label=round(array_sum($values)/count($values)).' % Ø Position';
-        return $label.($unknown?' · '.$unknown.' unbekannt':'');
+        return $label.($unknown?' · '.$unknown.' unbekannt':'').$extra;
     }
 
     /** Project only real PROD blind entries. Fixed navigation pages carry no actuator IDs.

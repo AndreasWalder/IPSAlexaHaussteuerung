@@ -223,6 +223,14 @@ class IPSLightingStatus extends IPSModule
         } finally {IPS_SemaphoreLeave('IAHLightingStatusPublisher');}
     }
 
+    /** Read-only presentation, evaluated against current physical sources. */
+    public function HallPresentation110(): string
+    {
+        if(!$this->ReadPropertyBoolean('Active'))return 'Unbekannt';
+        $hall=IAHLightingReview109::hall(time());
+        return $hall['state'].(($hall['quality']??'')==='cached_feedback'?' (nativ)':'');
+    }
+
     private function publishHallText(string $state,?array $triggers=null):void
     {
         $id=(int)$this->GetIDForIdent('WledHallStatus');

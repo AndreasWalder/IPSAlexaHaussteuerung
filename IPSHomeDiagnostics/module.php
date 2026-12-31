@@ -9,6 +9,7 @@ require_once __DIR__.'/../libs/DiagnosticJournal.php';
 require_once __DIR__.'/../libs/DiagnosticSnapshot107.php';
 require_once __DIR__.'/../libs/LightingReview109.php';
 require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
+require_once __DIR__.'/../libs/LegacyMaintenance110.php';
 require_once __DIR__.'/../libs/BlindTelegramWindow.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
 require_once __DIR__.'/../libs/HouseHealth.php';
@@ -511,6 +512,7 @@ class IPSHomeDiagnostics extends IPSModule
             $warnings=IAHUnifiedHouseDiagnostics::blindCleanupContext($warnings,$report['jalousieController']??[]);
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
             $report['lightingGatewayReview']=IAHLightingMigration105::gatewayReview($warnings['incidents']??[]);
+            $report['maintenance110']=['actor158'=>IAHLegacyMaintenance110::actor158(),'patches'=>IAHLegacyMaintenance110::statuses(),'glastaster'=>IAHLegacyMaintenance110::gateway($warnings['incidents']??[])];
             $report['smartLegacyReview']=IAHLightingEvidence106::legacyReview(IAHLightingCatalog::rows($catalog),IAHLightingBindings::inventory(),[IAHLightingCatalog::class,'value']);
             $report['glastasterFeedbackReview']=IAHLightingEvidence106::keypadReview($report['lightingStatus']??[],$report['etsLightEvidence24h']??[]);
             $report['legacyLightScripts']=IAHLightingEvidence106::scripts();
@@ -520,7 +522,7 @@ class IPSHomeDiagnostics extends IPSModule
             $report['smartPairs107']=$report['lightingStatus']['smartPairs107']??$pairs109;
             $report['smartPairs107']=array_values(array_merge(array_filter($report['smartPairs107'],static fn($v)=>($v['instance']??0)!==IAHLightingReview109::INSTANCE),array_filter($pairs109,static fn($v)=>($v['instance']??0)===IAHLightingReview109::INSTANCE)));
             $report['groupReview108']=IAHLightingReview109::groups(IAHLightingCatalog::rows($catalog));
-            try{$report['legacyDependencies108']=IAHLightingReview108::legacyDependencies();}catch(Throwable $e){$report['legacyDependencies108']=['error'=>$e->getMessage()];}
+            try{$report['legacyDependencies108']=IAHLegacyMaintenance110::cleanup();}catch(Throwable $e){$report['legacyDependencies108']=['error'=>$e->getMessage()];}
             $report['badReturnRoute107']=IAHLightingReview107::badRoute();
             $report['legacyPatches108']=['bad'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD),'heating'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::HEATING)];
             $houseMode=IAHHouseMode::current();
@@ -628,6 +630,20 @@ class IPSHomeDiagnostics extends IPSModule
             'coverage'=>$report['coverage'],'registration'=>['active'=>$sub['active']??null,'expected'=>$sub['expected']??null],
             'knxFilter'=>['accepted'=>$filter['acceptedRows']??null,'read'=>$filter['rawRowsRead']??null],
             'at'=>$report['at']]);
+    }
+
+    public function InstallMaintenance110(): string
+    {
+        return IAHLegacyMaintenance110::install();
+    }
+
+    public function PreviewLightCleanup110(): string
+    {
+        $rows=IAHLegacyMaintenance110::cleanup();$values=[];
+        foreach($rows as $row)$values[]=['id'=>$row['id'],'name'=>$row['name'],'refs'=>implode(', ',array_merge($row['scriptRefs']??[],$row['links']??[],$row['actions']??[])),
+            'events'=>implode(', ',array_map(static fn($v)=>$v['id'].(!empty($v['active'])?' (aktiv)':''),$row['events']??[])),'result'=>$row['result']];
+        $this->UpdateFormField('Cleanup110','values',json_encode($values,JSON_UNESCAPED_UNICODE));
+        return 'Abhängigkeiten geprüft. Keine Löschung oder Deaktivierung.';
     }
 
     public function InstallHeatingDisplay108(): string
@@ -817,6 +833,15 @@ class IPSHomeDiagnostics extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); IHD_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); IHD_RefreshConfigurationResults($id);'],
+            ['type'=>'Label','caption'=>'Build 110 – Energieverbrauch und Huawei-PV: drei gesicherte Quellstand-Korrekturen. Keine Skriptausführung.'],
+            ['type'=>'List','name'=>'Maintenance110','caption'=>'Geprüfte Skriptkorrekturen','rowCount'=>5,'add'=>false,'delete'=>false,
+                'columns'=>$columns(['id'=>'ID','name'=>'Skript','state'=>'Quellstand']),'values'=>IAHLegacyMaintenance110::statuses()],
+            ['type'=>'Button','caption'=>'Energie und Huawei-PV korrigieren (Backup)','confirm'=>'Nur exakt geprüfte Quellstände sichern und ändern? Keine Skriptausführung.','onClick'=>'echo IHD_InstallMaintenance110($id); IHD_RefreshConfigurationResults($id);'],
+            ['type'=>'List','name'=>'Actor158_110','caption'=>'ETS Berker 1.1.58 – installierte Applikation ohne separate Statusobjekte','rowCount'=>12,'add'=>false,'delete'=>false,
+                'columns'=>$columns(['channel'=>'Ausgang','ga'=>'Schalt-GA','result'=>'Befund']),'values'=>IAHLegacyMaintenance110::actor158()],
+            ['type'=>'List','name'=>'Cleanup110','caption'=>'Altlicht – kontrollierte Bereinigung (Vorschau)','rowCount'=>8,'add'=>false,'delete'=>false,
+                'columns'=>$columns(['id'=>'ID','name'=>'Objekt','refs'=>'Skript/Link/Aktion','events'=>'Ereignisse','result'=>'Entscheidung']),'values'=>[]],
+            ['type'=>'Button','caption'=>'Alte Lichtstatus-Skripte – Abhängigkeiten prüfen (nur Vorschau)','onClick'=>'echo IHD_PreviewLightCleanup110($id);'],
             ['type'=>'Label','name'=>'HeatingPatch108','caption'=>'Alte Heizungsvisualisierung: '.IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::HEATING)['state']],
             ['type'=>'Button','caption'=>'Heizungs-Statusanzeige korrigieren (Backup, keine Schaltung)','confirm'=>'Zwei zyklische KNX-Schreibzugriffe im geprüften Anzeigeskript entfernen und Original sichern?','onClick'=>'echo IHD_InstallHeatingDisplay108($id); IHD_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Gesamte Hausanalyse als Datei erstellen','onClick'=>'echo IHD_ExportComplete($id);'],

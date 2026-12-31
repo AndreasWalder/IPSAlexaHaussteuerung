@@ -58,13 +58,19 @@ final class IAHSmartLightingStatus
     {
         if(empty($topology['valid'])||!empty($topology['legacyMappings']))return self::group([],$mode,null,'unknown','Hue-Zuordnung prüfen');
         $s=IAHHuePowerTopology::observe($topology,$read,$now);
-        $since=(int)($s['supplyStatus']['changed']??0);$values=[];
+        $since=(int)($s['supplyStatus']['changed']??0);$values=[];$estimated=false;
         foreach($s['devices'] as $d){
             $status=$d['states']['status']??[];
             $value=$s['power']===false?false:($d['state']==='online'&&self::known($status,$now,$since)?$status['value']:null);
+            // A fresh native report after startup is useful locally, but never proves connectivity.
+            if($s['power']===true&&$d['state']==='unknown_online'&&$since>0&&
+                $now-$since>=($topology['startupSeconds']??45)&&self::known($status,$now,$since+1)&&
+                $now-(int)$status['updated']<=300&&($d['states']['online']['value']??null)!==false){
+                $value=$status['value'];$estimated=true;
+            }
             $values[]=['instance'=>$d['instance'],'name'=>$d['name'],'statusId'=>$d['ids']['status'],'value'=>$value,'onlineState'=>$d['state'],'updated'=>$status['updated']??0,'reportedValue'=>self::known($status,$now,$since)?$status['value']:null,'onlineUpdated'=>$d['states']['online']['updated']??0,'onlineReported'=>$d['states']['online']['value']??null];
         }
-        $result=self::group($values,$mode,$s['power'],'derived_feedback',$s['power']===false?'KNX AUS: alle Verbraucher stromlos':'KNX-Versorgung und aktuelle Hue-Rückmeldungen seit Einschalten');
+        $result=self::group($values,$mode,$s['power'],$estimated?'cached_feedback':'derived_feedback',$s['power']===false?'KNX AUS: alle Verbraucher stromlos':($estimated?'Aktueller Hue-Lichtwert nach Einschalten; Erreichbarkeit nicht separat bestätigt (nur lokal)':'KNX-Versorgung und aktuelle Hue-Rückmeldungen seit Einschalten'));
         if($s['power']===true&&!$result['available']){
             $reported=array_column($values,'reportedValue');
             $result['candidateValue']=$reported&&count(array_filter($reported,'is_bool'))===count($values)?($mode==='any_on'?in_array(true,$reported,true):!in_array(false,$reported,true)):null;
