@@ -109,7 +109,8 @@ final class IAHLightingStatusPublisher
     public static function shouldSend(array $target,bool $value,array $last,int $now,bool $enabled): bool
     {
         if(!$enabled||$target['ga']==='')return false;
-        if(($last['ga']??null)===$target['ga']&&($last['id']??null)===$target['id']&&($last['value']??null)===$value&&!empty($last['ok']))return false;
+        if(($last['ga']??null)!==$target['ga']||($last['id']??null)!==$target['id'])return true;
+        if(($last['value']??null)===$value&&!empty($last['ok']))return false;
         // Don't spam retries or rapid changes on the bus.
         return $now-(int)($last['at']??0)>=(!empty($last['ok'])?2:30);
     }

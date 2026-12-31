@@ -4,7 +4,7 @@ require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/AdaptiveLightingCore.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 require_once __DIR__.'/../libs/LightingTransition.php';
-require_once __DIR__.'/../libs/LightingMigration103.php';
+require_once __DIR__.'/../libs/LightingRecovery106.php';
 
 class IPSAdaptiveLighting extends IPSModule
 {
@@ -18,10 +18,13 @@ class IPSAdaptiveLighting extends IPSModule
         $this->RegisterPropertyString('ReportRoom','');
         $this->RegisterPropertyInteger('HandoverGraceSeconds',90);
         $this->RegisterPropertyString('SceneRecoveryRules','[]');
+        $this->RegisterPropertyBoolean('KitchenSceneReturn',false);
+        $this->RegisterPropertyBoolean('CorridorHandoverCorrection',false);
+        $this->RegisterAttributeString('RecoveryAttempts','{}');
         $this->RegisterAttributeString('Memory','{}');
         $this->RegisterVariableString('Summary','Zusammenfassung','',0);
         $this->RegisterVariableString('Analysis','Lichtanalyse JSON','',1);
-        $this->RegisterTimer('Analyse',0,'IAL_Tick($_IPS["TARGET"]);');
+        $this->RegisterTimer('Analyse',0,'IAL_Tick($_IPS["TARGET"], true);');
     }
 
     public function ApplyChanges()
@@ -35,7 +38,7 @@ class IPSAdaptiveLighting extends IPSModule
         }
     }
 
-    public function Tick(): void
+    public function Tick(bool $allowActions=false): void
     {
         if (!$this->ReadPropertyBoolean('Active')) return;
         try {
@@ -47,14 +50,15 @@ class IPSAdaptiveLighting extends IPSModule
             $result=IAHAdaptiveLightingCore::evaluate($rows,
                 [IAHLightingCatalog::class,'value'],time(),($stored['hash']??'')===$hash?($stored['memory']??[]):[],$houseMode);
             $previous=($stored['hash']??'')===$hash?($stored['transition']??[]):[];
-            $diag=$this->transitionDiagnostics($rows,$houseMode??[],$previous);
+            $diag=$this->transitionDiagnostics($rows,$houseMode??[],$previous,$allowActions);
             $this->WriteAttributeString('Memory',IAHLightingCatalog::json(['hash'=>$hash,'memory'=>$result['memory'],'transition'=>$diag['memory']]));
             unset($diag['memory']);
             $result['transitions']=$diag;
+            $result['deviceActions']=$diag['deviceActions']??0;
             unset($result['memory']);
             $counts=array_count_values(array_column($result['items'],'proposal'));
-            $result+=['schema'=>1,'mode'=>'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'counts'=>$counts];
-            $summary=(count($result['items'])-($counts['linked']??0)).' selbststaendige Lichtregeln, '.($counts['linked']??0).' verknuepfte Eintraege; '.($counts['would_on']??0).' Einschaltvorschlaege; '.($counts['disabled']??0).' noch nicht konfiguriert. Keine Geraeteaktionen.';
+            $result+=['schema'=>1,'mode'=>($this->ReadPropertyBoolean('KitchenSceneReturn')||$this->ReadPropertyBoolean('CorridorHandoverCorrection'))?'analysis_with_opt_in_recovery':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'counts'=>$counts];
+            $summary=(count($result['items'])-($counts['linked']??0)).' selbststaendige Lichtregeln, '.($counts['linked']??0).' verknuepfte Eintraege; '.($counts['would_on']??0).' Einschaltvorschlaege; '.($counts['disabled']??0).' noch nicht konfiguriert. '.($result['deviceActions']??0).' gesondert freigegebene Rückkehr-/Übergangsaktionen.';
             $this->SetValue('Analysis',IAHLightingCatalog::json($result));
             $this->SetValue('Summary',$summary);
         } catch(Throwable $e) {
@@ -63,7 +67,7 @@ class IPSAdaptiveLighting extends IPSModule
         }
     }
 
-    private function transitionDiagnostics(array $rows,array $mode,array $previous): array
+    private function transitionDiagnostics(array $rows,array $mode,array $previous,bool $allowActions): array
     {
         $now=time();$read=[IAHLightingCatalog::class,'value'];
         $lights=[];
@@ -87,7 +91,79 @@ class IPSAdaptiveLighting extends IPSModule
             $memory['scenes'][$key]=$result['memory'];unset($result['memory']);
             $scenes[]=['name'=>$name,'lockId'=>$lock,'motionId'=>$motion]+$result;
         }
-        return ['handover'=>$handover,'scenes'=>$scenes,'memory'=>$memory,'deviceActions'=>0];
+        $actions=0;
+        $kitchenSensors=$this->verifiedMotion([15*1000+252=>'6/1/28',28*1000+759=>'6/1/17',46*1000+292=>'6/1/16']);
+        $lock=$this->kitchenLock();
+        $k=IAHLightingRecovery106::quiet($lock,$kitchenSensors,$previous['kitchen']??[],$now,15*60,max(15,3*$this->ReadPropertyInteger('Interval')));
+        $memory['kitchen']=$k['memory'];unset($k['memory']);
+        $k['name']='EG Küche (3 Melder)';$k['lockId']=35*1000+189;
+        $k['enabled']=$this->ReadPropertyBoolean('KitchenSceneReturn');
+        if($k['state']==='return_candidate'&&$k['enabled']&&$allowActions){
+            $id=IAHLightingRecovery106::kitchenAction();
+            // Re-read the motion states immediately before invoking the existing, hash-verified scene action.
+            $last=IAHLightingRecovery106::quiet($this->kitchenLock(),$this->verifiedMotion([15*1000+252=>'6/1/28',28*1000+759=>'6/1/17',46*1000+292=>'6/1/16']),$memory['kitchen'],time(),15*60,max(15,3*$this->ReadPropertyInteger('Interval')));
+            if($id&&$last['state']==='return_candidate'&&($last['memory']['token']??0)===($lock['changed']??0)&&IAHLightingRecovery106::kitchenAction()===$id){
+                $k['result']=$this->attemptRecovery('kitchen',(int)($lock['changed']??0),$id,$actions);
+            }else $k['result']='Bestehende Szenenaktion/Modus nicht eindeutig oder neue Bewegung; keine Aktion';
+        }
+        $scenes[]=$k;
+        $m=$this->verifiedMotion([28*1000+997=>'6/1/7',50*1000+645=>'6/1/30']);
+        $command=57*1000+559;
+        $c=IAHLightingRecovery106::corridor($handover,$mode,$lights['OG Gang Deckenlicht']??[],$this->corridorCommandState(),$m,$now);
+        $c['enabled']=$this->ReadPropertyBoolean('CorridorHandoverCorrection');
+        if($c['state']==='ready'&&$c['enabled']&&$allowActions){
+            $latest=IAHLightingRecovery106::corridor($handover,IAHHouseMode::current()??[],$read(55*1000+908),$this->corridorCommandState(),$this->verifiedMotion([28*1000+997=>'6/1/7',50*1000+645=>'6/1/30']),time());
+            if($latest['state']==='ready'&&IAHLightingRecovery106::corridorCommandValid($command)&&IAHLightingMigration106::checkBoolean(55*1000+908,'1/4/10'))
+                $c['result']=$this->attemptRecovery('corridor',(int)$c['token'],$command,$actions);
+            else $c['result']='Live-Prüfung verhindert Ausschalten';
+        }
+        return ['handover'=>$handover,'corridorCorrection'=>$c,'scenes'=>$scenes,'memory'=>$memory,'deviceActions'=>$actions,'lastRecoveryAttempts'=>json_decode($this->ReadAttributeString('RecoveryAttempts'),true)?:[]];
+    }
+
+
+
+    private function corridorCommandState(): array
+    {
+        $single=IAHLightingCatalog::value(57*1000+559);
+        $group=IAHLightingCatalog::value(51*1000+727);
+        if(!IAHLightingCatalog::initialized($single)||!IAHLightingCatalog::initialized($group)||!IAHLightingMigration106::checkBoolean(51*1000+727,'1/1/66'))return ['available'=>false];
+        $single['updated']=max((int)$single['updated'],(int)$group['updated']);
+        return $single;
+    }
+
+    private function kitchenLock(): array
+    {
+        $lock=IAHLightingCatalog::value(35*1000+189);
+        foreach([41*1000+775,47*1000+751,26*1000+242] as $id){
+            $s=IAHLightingCatalog::value($id);
+            if(!IAHLightingCatalog::initialized($s)||!is_bool($s['value']??null))return ['available'=>false];
+            $lock['changed']=max((int)($lock['changed']??0),(int)($s['changed']??0));
+        }
+        return $lock;
+    }
+
+    private function verifiedMotion(array $sources): array
+    {
+        $out=[];foreach($sources as $id=>$ga)$out[$id]=IAHLightingMigration106::checkBoolean($id,$ga)?IAHLightingCatalog::value($id):['available'=>false];
+        return $out;
+    }
+
+    private function attemptRecovery(string $key,int $token,int $id,int &$actions): string
+    {
+        if(!$token||!IPS_SemaphoreEnter('IAHLightingRecovery106',0))return 'Rückkehr bereits in Bearbeitung';
+        try{
+            $active=0;foreach(IPS_GetInstanceListByModuleID('{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}') as $instance)
+                if(IPS_GetProperty($instance,'Active'))$active++;
+            if($active!==1)return 'Nur eine aktive Lichtanalyse zulässig';
+            $attempts=json_decode($this->ReadAttributeString('RecoveryAttempts'),true)?:[];
+            if((int)($attempts[$key]['token']??0)===$token)return 'Für diesen Übergang bereits versucht; keine Wiederholung';
+            $attempts[$key]=['token'=>$token,'at'=>time(),'target'=>$id,'result'=>'attempt'];$this->WriteAttributeString('RecoveryAttempts',IAHLightingCatalog::json($attempts));
+            $actions++;
+            try{RequestAction($id,false);$attempts[$key]['result']='requested';}
+            catch(Throwable $e){$attempts[$key]['result']='error';}
+            $this->WriteAttributeString('RecoveryAttempts',IAHLightingCatalog::json($attempts));
+            return 'Einmaliger Befehl: '.$attempts[$key]['result'].'; Rückmeldung prüfen';
+        }finally{IPS_SemaphoreLeave('IAHLightingRecovery106');}
     }
 
     public function GetReport(): string
@@ -128,12 +204,15 @@ class IPSAdaptiveLighting extends IPSModule
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'120px','save'=>false];
         return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
-            ['type'=>'Label','caption'=>'Ausschliesslich Analyse. Regeln werden nur im RoomsCatalog-Konfigurator (EDIT) gepflegt.'],
+            ['type'=>'Label','caption'=>'Standard: Analyse. Zwei separate optionale Bestandsaktionen bleiben nach Update deaktiviert. Lichtregeln im RoomsCatalog (EDIT).'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>5,'maximum'=>60],
             ['type'=>'NumberSpinner','name'=>'HandoverGraceSeconds','caption'=>'Tag/Nacht: Nachlauf bis Diagnose (Sekunden)','minimum'=>60,'maximum'=>600],
-            ['type'=>'Label','caption'=>'Empfohlene Ruhezeiten: Bad 20, WC 5, Küche 15, Büro 20, Wohnzimmer und Wintergarten 30 Minuten. Sperrwunsch und unabhängige Bewegung pro Raum auswählen. Keine automatische Sperraufhebung im Analysemodus.'],
+            ['type'=>'CheckBox','name'=>'KitchenSceneReturn','caption'=>'EG Küche: geprüfte vorhandene Szenenaktion nach 15 Minuten Ruhe erlauben (kann Licht einschalten)'],
+            ['type'=>'CheckBox','name'=>'CorridorHandoverCorrection','caption'=>'OG Gang vorne: verbliebenes Taglicht nach Tag/Nacht-Wechsel bei bestätigtem AUS beider Melder einmal ausschalten'],
+            ['type'=>'Label','caption'=>'OG Bad bleibt geschützt: vorhandene Rückkehr kann Licht AUS/EIN schalten. Keine automatische Rückkehr für Bad.'],
+            ['type'=>'Label','caption'=>'Empfohlene Ruhezeiten: Bad 20, WC 5, Küche 15, Büro 20, Wohnzimmer und Wintergarten 30 Minuten. Sperrwunsch und unabhängige Bewegung pro Raum auswählen. Die frei konfigurierbaren Regeln sind nur Vorschau.'],
             ['type'=>'List','name'=>'SceneRecoveryRules','caption'=>'Szenenrückkehr (nur Vorschau; leer = OG Bad automatisch)','rowCount'=>16,'add'=>true,'delete'=>true,'columns'=>[
                 ['name'=>'name','caption'=>'Raum / Szene','width'=>'auto','add'=>'','edit'=>['type'=>'ValidationTextBox']],
                 ['name'=>'lock','caption'=>'Sperrwunsch (Boolean)','width'=>'180px','add'=>0,'edit'=>['type'=>'SelectVariable']],
@@ -141,15 +220,16 @@ class IPSAdaptiveLighting extends IPSModule
                 ['name'=>'idle','caption'=>'Ruhezeit (Min.)','width'=>'120px','add'=>30,'edit'=>['type'=>'NumberSpinner','minimum'=>5,'maximum'=>180]]]],
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options],
         ],'actions'=>[
-            ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id); IAL_RefreshConfigurationResults($id);'],
+            ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id, false); IAL_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
             ['type'=>'Label','caption'=>'Hausbetriebsart: '.($report['houseMode']['mode']??'Zeitprofil (kein Zentralmodul)').' – '.($report['houseMode']['reason']??'')],
             ['type'=>'Label','caption'=>'Tag/Nacht-Übergang: '.($transitions['handover']['reason']??'Noch keine Messung')],
-            ['type'=>'List','name'=>'SceneRecoveryResults','caption'=>'Szenenrückkehr (Analyse, keine Freigabe)','rowCount'=>16,'add'=>false,'delete'=>false,'values'=>$transitionRows,'columns'=>[
+            ['type'=>'Label','caption'=>'OG Gang Korrektur: '.($transitions['corridorCorrection']['reason']??'Noch keine Messung').' '.($transitions['corridorCorrection']['result']??'')],
+            ['type'=>'List','name'=>'SceneRecoveryResults','caption'=>'Szenenrückkehr und Freigabe','rowCount'=>16,'add'=>false,'delete'=>false,'values'=>$transitionRows,'columns'=>[
                 ['name'=>'name','caption'=>'Raum','width'=>'180px','save'=>false],
                 ['name'=>'state','caption'=>'Zustand','width'=>'150px','save'=>false],
                 ['name'=>'quietSeconds','caption'=>'Ruhe s','width'=>'90px','save'=>false],
-                ['name'=>'reason','caption'=>'Befund','width'=>'auto','save'=>false]]],
+                ['name'=>'reason','caption'=>'Befund','width'=>'auto','save'=>false],['name'=>'result','caption'=>'Aktion','width'=>'auto','save'=>false]]],
             ['type'=>'List','name'=>'LightingAnalysisRows','caption'=>'Lichtanalyse','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>$columns,'values'=>$values]
         ]],'IAL',true));
     }

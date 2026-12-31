@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../libs/LightingMigration105.php';
+require_once __DIR__.'/../libs/LightingMigration106.php';
+require_once __DIR__.'/../libs/LightingEvidence106.php';
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
@@ -30,6 +31,7 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterAttributeString('AggregateState','{}');
         $this->RegisterAttributeString('Subscribed','[]');
         $this->RegisterAttributeString('KnxCursor','{}');
+        $this->RegisterAttributeString('LightEvidence106','{}');
         $this->RegisterAttributeString('TraceSeen','[]');
         $this->RegisterAttributeInteger('TraceCursor',0);
         $this->RegisterAttributeInteger('TraceBoot',0);
@@ -260,7 +262,7 @@ class IPSHomeDiagnostics extends IPSModule
                 $this->WriteAttributeString('Inventory',IAHLightingCatalog::json($inventory));
             }
             $mappedAddresses=$knx['addresses'];
-            $knx['addresses']=array_values(array_unique(array_merge($mappedAddresses,$inventory['addresses']??[],$inventory['ets']['addresses']??[])));
+            $knx['addresses']=array_values(array_unique(array_merge($mappedAddresses,$inventory['addresses']??[],$inventory['ets']['addresses']??[],IAHLightingEvidence106::addresses())));
             $result['discovery']=$inventory;
             $result['mappedAddresses']=$mappedAddresses;
             $bindings=IAHLightingBindings::reviewBindings($rows,$inventory['lightingSources']??[]);
@@ -300,6 +302,9 @@ class IPSHomeDiagnostics extends IPSModule
             $fresh=static fn(array $e):bool=>$scope($e)&&($e['time']??0)>=$now-(($e['kind']??'')==='trace'?15*60:3600);
             $samples=$journal->recentByKind(['knx'=>1200,'variable'=>1200,'trace'=>100],$fresh);
             $recent=IAHDiagnosticJournal::exportByKind($samples,['knx'=>220,'variable'=>220,'trace'=>60]);
+            $lightEvidence=IAHLightingEvidence106::collect($samples['knx'],json_decode($this->ReadAttributeString('LightEvidence106'),true)?:[],time(),(bool)($knxData['gap']??false));
+            $this->WriteAttributeString('LightEvidence106',IAHLightingCatalog::json($lightEvidence));
+            $result['etsLightEvidence24h']=$lightEvidence;
             $result['analysisSampleCounts']=array_map('count',$samples);
             $result['exportSampleCounts']=array_count_values(array_column($recent,'kind'));
             // Enrich only existing status proposals; no new subscriptions or bus reads.
@@ -374,7 +379,7 @@ class IPSHomeDiagnostics extends IPSModule
                 $items[]=['instance'=>$instance,'active'=>($c['Active']??false)===true,'publishKNX'=>$c['PublishKNX']??null,'report'=>is_string($raw)?(json_decode($raw,true)?:[]):[]];
             }catch(Throwable $e){$items[]=['instance'=>$instance,'active'=>false];}
         }
-        return IAHUnifiedHouseDiagnostics::snapshot($items,$catalogId,$hash,time(),$maxAge,$controller)+['report'=>null];
+        return IAHUnifiedHouseDiagnostics::snapshot($items,$catalogId,$hash,time(),$maxAge,$controller,$module==='{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}')+['report'=>null];
     }
 
     /** Create or overwrite precisely one local, hidden document owned by this diagnostic instance. */
@@ -392,7 +397,7 @@ class IPSHomeDiagnostics extends IPSModule
             $adapt=$this->cachedModule('{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}','Analysis',$catalogId,$hash,180);
             $status=$this->cachedModule('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}','Report',$catalogId,$hash,90);
             $report['adaptiveLighting']=$adapt['report'];$report['lightingStatus']=$status['report'];
-            try{$report['etsLightStatus']=IAHLightingMigration104::inventory();$report['etsLightTelegramReview']=IAHLightingMigration105::telegramReview($report['events']??[]);$report['priorityFeedback']=IAHLightingPriority::review([IAHLightingCatalog::class,'value']);}catch(Throwable $e){$report['etsLightStatus']=['error'=>$e->getMessage()];}
+            try{$report['etsLightStatus']=IAHLightingMigration104::inventory();$report['etsLightTelegramReview']=array_values($report['etsLightEvidence24h']['rows']??[]);$report['priorityFeedback']=IAHLightingPriority::review([IAHLightingCatalog::class,'value']);}catch(Throwable $e){$report['etsLightStatus']=['error'=>$e->getMessage()];}
             $blindController=$this->cachedModule(IAHJalousieCore::MODULE,'Report',$catalogId,$hash,180,true);
             $report['jalousieController']=$blindController['report']??null;
             $report['blindKnx']=IJSBlindTelegramWindow::evidence(json_decode($this->GetBuffer('BlindKnx'),true)?:[],
@@ -471,6 +476,9 @@ class IPSHomeDiagnostics extends IPSModule
             $warnings=IAHUnifiedHouseDiagnostics::blindCleanupContext($warnings,$report['jalousieController']??[]);
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
             $report['lightingGatewayReview']=IAHLightingMigration105::gatewayReview($warnings['incidents']??[]);
+            $report['smartLegacyReview']=IAHLightingEvidence106::legacyReview(IAHLightingCatalog::rows($catalog),IAHLightingBindings::inventory(),[IAHLightingCatalog::class,'value']);
+            $report['glastasterFeedbackReview']=IAHLightingEvidence106::keypadReview($report['lightingStatus']??[],$report['etsLightEvidence24h']??[]);
+            $report['legacyLightScripts']=IAHLightingEvidence106::scripts();
             $houseMode=IAHHouseMode::current();
             $report['houseMode']=$houseMode;
             if(isset($houseMode['instance'])){

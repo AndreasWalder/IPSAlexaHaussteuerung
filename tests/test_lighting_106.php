@@ -1,0 +1,45 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/../libs/LightingRecovery106.php';
+require __DIR__.'/../libs/LightingEvidence106.php';
+require __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
+function check106(bool $v,string $why):void {if(!$v)throw new RuntimeException($why);}
+$eis='{D62B95D3-0C5E-406E-B1D9-8D102E50F64B}';
+$c=['GroupAddress1'=>1,'GroupAddress2'=>1,'GroupAddress3'=>7,'GroupCapabilityReceive'=>true,'GroupCapabilityWrite'=>true,'GroupFunction'=>'Switch','GroupInterpretation'=>'Standard'];
+check106(IAHLightingMigration106::checkConfiguration($eis,$c,'1/1/7',true),'legacy EIS command');
+check106(!IAHLightingMigration106::checkConfiguration($eis,$c,'1/4/7',true),'reject wrong GA');
+$c['GroupCapabilityWrite']=false;check106(!IAHLightingMigration106::checkConfiguration($eis,$c,'1/1/7',true),'reject no write');check106(IAHLightingMigration106::checkConfiguration($eis,$c,'1/1/7',false),'read allowed');
+$c['GroupFunction']='Dim';check106(!IAHLightingMigration106::checkConfiguration($eis,$c,'1/1/7',false),'reject nonboolean');
+$cat=['hobbyraum'=>['domains'=>['licht'=>['switches'=>['tuer_decke'=>['title'=>'Hobbyraum Tür Deckenlicht','state'=>51419,'toggle'=>51419,'ai'=>['variables'=>['control'=>51419,'status'=>51419,'power'=>51419]]]]]]],
+'kinder_klein'=>['domains'=>['licht'=>['dimmers'=>['deckenlicht_dimmen_wert'=>['title'=>'Kinderzimmer klein Deckenlicht','ai'=>['variables'=>['control'=>29328,'brightness'=>29328,'power'=>29328]]]]]]]];
+$p=IAHLightingMigration106::plan($cat,fn()=>true,fn()=>true,fn()=>0,fn()=>true);
+check106(count($p['changes'])===2,'two status corrections');
+$d=$p['catalog']['kinder_klein']['domains']['licht']['dimmers']['deckenlicht_dimmen_wert'];
+check106($d['ai']['variables']['control']===29328&&$d['ai']['variables']['brightness']===29328&&$d['lighting']['statusFeedbackId']===10517,'independent DPT2 power, keep percent control');
+check106(IAHLightingMigration106::plan($p['catalog'],fn()=>true,fn()=>true,fn()=>0,fn()=>true)['changes']===[],'idempotent');
+$q=IAHLightingMigration106::plan($cat,fn()=>false,fn()=>false,fn()=>0,fn()=>false);
+check106($q['catalog']===$cat,'unverified mapping untouched');
+$r=IAHLightingEvidence106::collect([['kind'=>'knx','time'=>100,'ga'=>'1/4/10','pa'=>'1.1.16','apci'=>'write','payload'=>'81'],['kind'=>'knx','time'=>101,'ga'=>'1/4/10','pa'=>'1.1.77','apci'=>'write','payload'=>'80']],[],102,false);
+check106($r['rows']['1/4/10']['onAt']===100&&$r['rows']['1/4/10']['offAt']===0,'reject wrong actor');
+$r=IAHLightingEvidence106::collect([], $r,200,false);check106($r['rows']['1/4/10']['onAt']===100&&$r['rows']['1/4/10']['sampleCount']===0,'retain evidence across empty windows');
+$r=IAHLightingEvidence106::collect([],$r,86501,false);check106($r['rows']['1/4/10']['onAt']===0,'expire after 24h');
+$v=static fn(bool $x,int $u,int $c)=>['available'=>true,'value'=>$x,'updated'=>$u,'changed'=>$c];
+$lock=$v(true,100,100);
+$s=[$v(false,100,90),$v(false,100,90),$v(false,100,90)];
+$a=IAHLightingRecovery106::quiet($lock,$s,[],110,60,30);
+check106($a['state']==='scene_hold','startup false does not release');
+$s[0]=$v(false,120,120);$a=IAHLightingRecovery106::quiet($lock,$s,$a['memory'],120,60,30);
+foreach([140,160,180] as $t)$a=IAHLightingRecovery106::quiet($lock,$s,$a['memory'],$t,60,30);
+check106($a['state']==='return_candidate','quiet after fresh falling edge');
+$s[1]=$v(true,181,181);check106(IAHLightingRecovery106::quiet($lock,$s,$a['memory'],181,60,30)['state']==='scene_hold','any motion cancels');
+check106(IAHLightingRecovery106::quiet($lock,$s,$a['memory'],250,60,30)['state']==='scene_hold','observation interruption resets evidence');
+$h=['state'=>'day_light_still_on','at'=>100];$m=['known'=>true,'mode'=>'night'];
+$motion=[$v(false,110,110),$v(false,120,120)];
+check106(IAHLightingRecovery106::corridor($h,$m,$v(true,99,70),$v(true,90,90),$motion,181)['state']==='ready','confirmed handover correction');
+check106(IAHLightingRecovery106::corridor($h,$m,$v(true,99,70),$v(true,101,101),$motion,181)['state']==='blocked','manual command after transition blocks');
+check106(IAHLightingRecovery106::corridor($h,$m,$v(true,99,70),$v(true,90,90),[$v(true,170,170),$motion[1]],181)['state']==='blocked','occupied blocks correction');
+$report=['at'=>100,'catalogId'=>1,'catalogHash'=>'hash','deviceActions'=>1,'mode'=>'analysis_with_opt_in_recovery','transitions'=>['deviceActions'=>1]];
+$inputs=[['active'=>true,'instance'=>2,'report'=>$report]];
+check106(IAHUnifiedHouseDiagnostics::snapshot($inputs,1,'hash',101,90,false,true)['state']==='current','opt-in authorized recovery snapshot');
+check106(IAHUnifiedHouseDiagnostics::snapshot($inputs,1,'hash',101,90)['state']==='unexpected_actions','other passive modules still reject actions');
+echo "Build 106 migration, retained evidence and recovery safeguards passed.\n";

@@ -6,16 +6,19 @@ require_once __DIR__.'/LightingCatalog.php';
 final class IAHUnifiedHouseDiagnostics
 {
     /** Strictly select current, explicitly matched cached reports; never tick another module. */
-    public static function snapshot(array $candidates,int $catalogId,string $hash,int $now,int $maxAge,bool $controller=false): array
+    public static function snapshot(array $candidates,int $catalogId,string $hash,int $now,int $maxAge,bool $controller=false,bool $lightRecovery=false): array
     {
         $active=array_values(array_filter($candidates,static fn($c)=>($c['active']??false)===true));
         if(count($active)!==1)return ['state'=>!$candidates?'missing':(!$active?'disabled':'ambiguous'),'instances'=>array_column($candidates,'instance')];
         $candidate=$active[0];$r=$candidate['report']??[];$at=(int)($r['at']??0);
+        $actions=$r['deviceActions']??-1;
+        $allowedRecovery=$lightRecovery&&($r['mode']??'')==='analysis_with_opt_in_recovery'&&is_int($actions)&&$actions>=0&&$actions<=2
+            &&($r['transitions']['deviceActions']??-1)===$actions;
         $state=match(true){
             !$at=>'unavailable',
             ($r['catalogId']??0)!==$catalogId||($r['catalogHash']??'')!==$hash=>'catalog_mismatch',
             $at>$now+60||$now-$at>$maxAge=>'stale',
-            ($r['deviceActions']??-1)!==0&&(!$controller||($r['mode']??'')!=='manual'||!is_int($r['deviceActions']??null)||$r['deviceActions']<0)=>'unexpected_actions',
+            ($r['deviceActions']??-1)!==0&&!$allowedRecovery&&(!$controller||($r['mode']??'')!=='manual'||!is_int($r['deviceActions']??null)||$r['deviceActions']<0)=>'unexpected_actions',
             default=>'current'
         };
         return ['state'=>$state,'instance'=>$candidate['instance'],'at'=>$at,'publishKNX'=>$candidate['publishKNX']??null,'report'=>$state==='current'?$r:null];

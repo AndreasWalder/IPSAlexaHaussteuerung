@@ -26,10 +26,9 @@ class IPSLightingStatus extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
-        $this->WriteAttributeString('LastSent','{}');
         $active=$this->ReadPropertyBoolean('Active');
         $this->SetTimerInterval('Status',$active?max(1,min(30,$this->ReadPropertyInteger('Interval')))*1000:0);
-        if(!$active) { $this->invalidateSmartMirrors(); $this->SetValue('Report','{}'); $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.'); }
+        if(!$active) { $this->WriteAttributeString('LastSent','{}'); $this->invalidateSmartMirrors(); $this->SetValue('Report','{}'); $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.'); }
     }
 
     private function updateMirror(int $id,bool $value): bool
@@ -131,9 +130,11 @@ class IPSLightingStatus extends IPSModule
                         if(IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)) {
                             // Persist failed/attempted send first, so repeated failures are rate limited even on an exception.
                             $next[$ref]=['id'=>$target['id'],'ga'=>$target['ga'],'value'=>$value,'at'=>time(),'ok'=>false];
+                            $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
                             $ok=IPS_RequestAction($target['instance'],'Value',$value);
                             if(!$ok)throw new RuntimeException('KNX-Statusübertragung nicht akzeptiert.');
                             $next[$ref]['ok']=true;$writes++;
+                            $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
                         } else $next[$ref]=$sent;
                         $item['knx']=!empty($next[$ref]['ok'])&&($next[$ref]['value']??null)===$value?'Status gesendet':'Wartet / Wiederholung begrenzt';
                     } else $item['knx']=$target['ga']===''?'Nur lokal':'Vorschau – KNX deaktiviert';
@@ -182,8 +183,10 @@ class IPSLightingStatus extends IPSModule
                             $key='smart:'.$ref;$sent=$last[$key]??[];
                             if(IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)){
                                 $next[$key]=['id'=>$target['id'],'ga'=>$target['ga'],'value'=>$value,'at'=>time(),'ok'=>false];
+                                $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
                                 if(!IPS_RequestAction($target['instance'],'Value',$value))throw new RuntimeException('KNX-Statusübertragung nicht akzeptiert.');
                                 $next[$key]['ok']=true;$writes++;
+                                $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
                             }else $next[$key]=$sent;
                             $item['knx']=!empty($next[$key]['ok'])&&($next[$key]['value']??null)===$value?'Status gesendet':'Wartet / Wiederholung begrenzt';
                         }
