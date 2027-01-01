@@ -17,6 +17,7 @@ final class IAHHomeDiagnosticsVoice
         $q=preg_replace('/^frage(?: die haussteuerung)? /','',$q)??$q;
         if(!preg_match('/^(?:gibt es|wie|was|welche|wo|warum|ist|sind)\b/',$q))return null;
         if(preg_match('/^(?:welche hausbetriebsart ist aktiv|wie ist die hausbetriebsart|ist tag oder nacht|ist nachtmodus aktiv|ist tagmodus aktiv|was ist die hausbetriebsart)$/D',$q))return 'houseMode';
+        if(preg_match('/\b(?:timerueberwachung|timerdiagnose|timerfehler|timerpool)\b/',$q)||preg_match('/\b(?:timer)\b.*\b(?:abgestuerzt|auffaellig|aktiv|fehler|probleme)\b/',$q)||preg_match('/\b(?:fehler|probleme|abgestuerzt)\b.*\btimer\b/',$q))return 'timers';
         if(preg_match('/\b(?:adaptive heizungsanalyse|heizungsanalyse|heizungsdiagnose|heizkurvenanalyse|heizkurvenempfehlung|heizkurvenstudie|danfoss analyse|danfoss diagnose)\b/',$q))return 'heating';
         // Narrow, observed Alexa DE transcription; never use fuzzy device/action matching.
         if(preg_match('/^was meldet (?:die )?(?:allergie fuer )?lichtsteuerung$/D',$q))return 'lighting';
@@ -168,6 +169,20 @@ final class IAHHomeDiagnosticsVoice
                 }catch(Throwable $e){continue;}
             }
             if(count($matches)===1)$summary=$matches[0];
+        }
+        if($kind==='timers'){
+            $title='Timerüberwachung';$r=$summary['timerMonitoring']??[];
+            if(!in_array($r['state']??'',['observed','partial'],true)||empty($r['at'])||time()-(int)$r['at']>15*60)
+                return self::reply($title,'Es liegt keine aktuelle, freigegebene Timerdiagnose vor.',[],'partial');
+            $c=$r['counts']??[];
+            $answer=(int)($r['sampled']??0).' Timer wurden beobachtet. '.(int)($c['issues']??0).' aktuelle Prüfhinweise und '
+                .(int)($c['logErrors']??0).' erfasste TimerPool-Meldungen in der begrenzten Historie. Keine Timer werden verändert.';
+            if(empty($r['complete']))$answer.=' Die Stichprobe ist unvollständig.';
+            if(($r['logState']??'')!=='bounded_local_log')$answer.=' Das lokale Fehlerprotokoll ist nicht verfügbar.';
+            $rows=[];
+            foreach(['active'=>'Aktive Timer','inactive'=>'Inaktive Timer','fast'=>'Intervall bis 10 Sekunden','issues'=>'Aktuelle Prüfhinweise','logErrors'=>'Erfasste TimerPool-Meldungen','removedActive'=>'Aktive Abgänge','replaced'=>'ID-Wechsel'] as $k=>$label)
+                $rows[]=['label'=>$label,'value'=>(string)(int)($c[$k]??0)];
+            return self::reply($title,$answer,$rows,empty($r['complete'])||($r['logState']??'')!=='bounded_local_log'?'partial':'observed');
         }
         $title=$kind==='lighting'?'Lichtautomatik':'Lichtdiagnose';
         if(!$summary)return self::reply($title,'Es liegt keine aktuelle, freigegebene Lichtdiagnose vor.',[],'partial');

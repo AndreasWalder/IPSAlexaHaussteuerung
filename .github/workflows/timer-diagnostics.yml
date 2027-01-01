@@ -1,0 +1,30 @@
+name: Passive timer diagnostics
+on:
+  push:
+    paths:
+      - 'libs/TimerDiagnostics125.php'
+      - 'IPSHomeDiagnostics/module.php'
+      - 'IPSAlexaHaussteuerung/src/HomeDiagnosticsVoice.php'
+      - 'tests/test_timer_diagnostics_125.php'
+      - '.github/workflows/timer-diagnostics.yml'
+  pull_request:
+    paths:
+      - 'libs/TimerDiagnostics125.php'
+      - 'IPSHomeDiagnostics/module.php'
+      - 'IPSAlexaHaussteuerung/src/HomeDiagnosticsVoice.php'
+      - 'tests/test_timer_diagnostics_125.php'
+      - '.github/workflows/timer-diagnostics.yml'
+jobs:
+  timer-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring
+      - run: |
+          php -l libs/TimerDiagnostics125.php
+          php -l IPSHomeDiagnostics/module.php
+          php -l IPSAlexaHaussteuerung/src/HomeDiagnosticsVoice.php
+          php tests/test_timer_diagnostics_125.php

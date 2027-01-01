@@ -18,6 +18,7 @@ require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 require_once __DIR__.'/../libs/LegacyMaintenance110.php';
 require_once __DIR__.'/../libs/BlindTelegramWindow.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
+require_once __DIR__.'/../libs/TimerDiagnostics125.php';
 require_once __DIR__.'/../libs/HouseHealth.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 require_once __DIR__.'/../libs/JalousieRuntime.php';
@@ -34,6 +35,9 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterPropertyBoolean('UseTrace',true);
         $this->RegisterPropertyBoolean('AllowVoiceSummary',false);
         $this->RegisterPropertyInteger('Interval',20);
+        $this->RegisterPropertyBoolean('TimerMonitoring',true);
+        $this->RegisterPropertyInteger('TimerMonitorInterval',60);
+        $this->RegisterAttributeString('TimerMonitorState125','{}');
         $this->RegisterPropertyInteger('KnxLightingMainGroup',1);
         $this->RegisterPropertyString('ReportRoom','');
         $this->RegisterAttributeString('ObservedBuilds','{}');
@@ -53,6 +57,8 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterVariableString('Report','Diagnose JSON Export','',1);
         $this->RegisterVariableString('RoomReport','Raumdiagnose JSON Export','',2);
         $this->RegisterVariableString('Statistics','24h Statistik JSON','',3);
+        $this->RegisterVariableString('TimerSummary','Timerüberwachung Zusammenfassung','',4);
+        $this->RegisterVariableString('TimerReport','Timerüberwachung JSON','',5);
         $this->RegisterTimer('Observe',0,'IHD_Tick($_IPS["TARGET"]);');
     }
 
@@ -60,6 +66,10 @@ class IPSHomeDiagnostics extends IPSModule
     {
         parent::ApplyChanges();
         $this->captureBuilds();
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('TimerMonitoring')){
+            $this->SetValue('TimerSummary','Timerüberwachung deaktiviert – Historie bleibt erhalten.');
+            $this->SetValue('TimerReport','{}');
+        }
         $this->SetTimerInterval('Observe',$this->ReadPropertyBoolean('Active')?max(10,min(120,$this->ReadPropertyInteger('Interval')))*1000:0);
         if (!$this->ReadPropertyBoolean('Active')) {
             $this->subscribe([]);
@@ -202,6 +212,82 @@ class IPSHomeDiagnostics extends IPSModule
         }
     }
 
+    /** System infrastructure: no RoomsCatalog device mappings and no timer actions. */
+    private function timerReport125(bool $full=false):array
+    {
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('TimerMonitoring')){
+            $r=IAHTimerDiagnostics125::report([],$full);$r['state']='disabled';return $r;
+        }
+        $r=IAHTimerDiagnostics125::report(json_decode($this->ReadAttributeString('TimerMonitorState125'),true)?:[],$full);
+        if($r['at']&&time()-$r['at']>max(180,3*$this->ReadPropertyInteger('TimerMonitorInterval')))$r['state']='stale';
+        return $r;
+    }
+
+    private function monitorTimers125(bool $force):void
+    {
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('TimerMonitoring'))return;
+        if(!function_exists('IPS_GetTimerList')||!function_exists('IPS_GetTimer'))return;
+        $interval=max(60,min(300,$this->ReadPropertyInteger('TimerMonitorInterval')));
+        if(!$force&&time()-(int)$this->GetBuffer('TimerScan125')<$interval)return;
+        $lock='IHDTimerMonitor'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,0))return;
+        try{
+            $old=json_decode($this->ReadAttributeString('TimerMonitorState125'),true)?:[];
+            // Independent observations; repeated button clicks cannot manufacture warnings.
+            if(time()-(int)($old['at']??0)<($force?30:$interval)){
+                $this->SetBuffer('TimerScan125',(string)($old['at']??0));return;
+            }
+            $sample=IAHTimerDiagnostics125::sample();
+            $logs=function_exists('IPS_GetLogDir')?IAHTimerDiagnostics125::logs(IPS_GetLogDir(),$sample['at']):[];
+            $state=IAHTimerDiagnostics125::analyze($old,$sample,$logs);
+            $this->WriteAttributeString('TimerMonitorState125',IAHLightingCatalog::json($state));
+            $report=IAHTimerDiagnostics125::report($state);
+            $this->SetValue('TimerSummary',IAHTimerDiagnostics125::summary($report));
+            $this->SetValue('TimerReport',IAHLightingCatalog::json($report));
+            $this->SetBuffer('TimerScan125',(string)$sample['at']);
+        }finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    public function RefreshTimerMonitoring():string
+    {
+        $this->monitorTimers125(true);
+        $r=$this->timerReport125();
+        $this->UpdateFormField('TimerSummary125','caption',IAHTimerDiagnostics125::summary($r));
+        $this->UpdateFormField('TimerCoverage125','caption',$this->timerCoverage125($r));
+        $this->UpdateFormField('TimerIssues125','values',IAHLightingCatalog::json($this->timerRows125($r['issues'])));
+        $this->UpdateFormField('TimerFast125','values',IAHLightingCatalog::json($this->timerRows125($r['fast'])));
+        $this->UpdateFormField('TimerHistory125','values',IAHLightingCatalog::json($this->timerHistoryRows125($r['history'])));
+        $this->UpdateFormField('TimerLog125','values',IAHLightingCatalog::json($this->timerHistoryRows125($r['logEvents'])));
+        $this->UpdateFormField('TimerOwners125','values',IAHLightingCatalog::json($r['owners']));
+        return IAHTimerDiagnostics125::summary($r);
+    }
+
+    public function GetTimerReport():string
+    {
+        return IAHLightingCatalog::json($this->timerReport125(true));
+    }
+
+    private function timerCoverage125(array $r):string
+    {
+        return 'TimerPool-Protokoll: '.$r['logState'].' | Wiederholt beobachtete Auffälligkeiten, keine Laufzeitmessung. '
+            .'Historie: maximal 7 Tage/400 Ereignisse, bis 200 TimerPool-Meldungen; vollständiges erfasstes Inventar im Gesamtexport. Keine Timeraktionen.';
+    }
+
+    private function timerRows125(array $rows):array
+    {
+        return array_map(static fn($r)=>['id'=>$r['id'],'instance'=>$r['instance'],'owner'=>$r['owner'],'module'=>$r['module'],'name'=>$r['name'],
+            'interval'=>($r['interval']/1000).' s','lastRun'=>$r['lastRun']?date('d.m. H:i:s',$r['lastRun']):'—',
+            'nextRun'=>$r['nextRun']?date('d.m. H:i:s',$r['nextRun']):'—','note'=>IAHTimerDiagnostics125::label($r['status'])],$rows);
+    }
+
+    private function timerHistoryRows125(array $rows):array
+    {
+        return array_map(static fn($r)=>['at'=>date('d.m. H:i:s',$r['at']),'id'=>$r['id']?:'—','instance'=>$r['instance']??'—',
+            'owner'=>$r['owner']??'Nicht zugeordnet','name'=>$r['name']??'—','note'=>IAHTimerDiagnostics125::label($r['kind'])
+                .(isset($r['newId'])?' → #'.$r['newId']:'').(isset($r['association'])?match($r['association']){
+                    'historical_candidate'=>' (historischer Kandidat)','ambiguous'=>' (mehrdeutig)',default=>' (Zuordnung unbekannt)'}:'')],$rows);
+    }
+
     private function collectIntegrity():array
     {
         $current=IAHHouseHealth::integrity();
@@ -222,6 +308,9 @@ class IPSHomeDiagnostics extends IPSModule
     private function observeOnce(): void
     {
         if (!$this->ReadPropertyBoolean('Active')) return;
+        try{$this->monitorTimers125(false);}catch(Throwable $e){if(self::lostInterface($e))throw $e;
+            $this->SetValue('TimerSummary','Timerüberwachung: Stichprobe fehlgeschlagen; letzter Bericht bleibt erhalten.');
+            $this->SetBuffer('TimerScan125',(string)time());}
         $interval=$this->ReadPropertyInteger('Interval');
         if(time()-(int)$this->GetBuffer('BuildCheckAt')>=60){
             $this->captureBuilds();
@@ -376,6 +465,7 @@ class IPSHomeDiagnostics extends IPSModule
             $reviewState=IAHUnifiedHouseDiagnostics::observe(json_decode($this->ReadAttributeString('ReviewExportState'),true)?:[],$result['findings'],time(),$hash);
             $this->WriteAttributeString('ReviewExportState',IAHLightingCatalog::json($reviewState));
             $result['reviewChanges']=IAHUnifiedHouseDiagnostics::changes($reviewState);
+            $result['timerMonitoring']=$this->timerReport125();
             $this->storeDiagnostic('Report',$result);
             $this->SetValue('Summary',count($result['items']).' Licht/Sensor-Katalogeinträge, '.($result['jalousien']['counts']['devices']??0).' Jalousien, '.($result['findingCounts']['review']??0).' zu prüfen, '.($result['findingCounts']['info']??0).' Informationen, '.count($recent).' Ereignisse. Keine Geraeteaktionen.');
             $this->WriteAttributeString('CatalogHash',$hash);
@@ -528,6 +618,7 @@ class IPSHomeDiagnostics extends IPSModule
                 $builds,(int)($state['baselineAt']??0),time(),$lib['id']);
             $warnings=IAHUnifiedHouseDiagnostics::blindCleanupContext($warnings,$report['jalousieController']??[]);
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
+            $report['timerMonitoring']=$this->timerReport125();
             $report['lightingGatewayReview']=IAHLightingMigration105::gatewayReview($warnings['incidents']??[]);
             $report['knxTraffic121']=['timeouts'=>IAHKnxTraffic121::timeouts($warnings['incidents']??[]),'maintenance'=>IAHKnxMaintenance121::statuses(),'deviceActions'=>0];
             $report['irrigation']['archiveHistory121']=IAHIrrigationHistory121::collect($catalog,$report['irrigation']['rows']??[],time());
@@ -561,7 +652,7 @@ class IPSHomeDiagnostics extends IPSModule
                 'roomsCatalog'=>['prod'=>['id'=>$catalogId,'hash'=>$hash,'catalog'=>IAHUnifiedHouseDiagnostics::redact($catalog)],
                     'edit'=>$edit,'sameContent'=>isset($edit['hash'])?$edit['hash']===$hash:null,'bindings'=>IAHUnifiedHouseDiagnostics::catalogVariables($catalog)],
                 'alexaHaussteuerung'=>$alexa,'adaptiveHeating'=>$heating,
-                'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health,'installedLibraries'=>$builds,'houseBuild'=>$lib['build']];
+                'timerMonitoring'=>$this->timerReport125(true),'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health,'installedLibraries'=>$builds,'houseBuild'=>$lib['build']];
             $json=json_encode(IAHUnifiedHouseDiagnostics::redact($result),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
             $media=IAHUnifiedHouseDiagnostics::child($this->InstanceID,'CompleteDiagnosticFile');
             $file='media/Hausanalyse-'.$this->InstanceID.'.txt';
@@ -648,7 +739,8 @@ class IPSHomeDiagnostics extends IPSModule
         }
         $sub=$report['variableObservation']['subscription']??[];
         $filter=$report['knxObservation']['lastFilterRead']??[];
-        return IAHLightingCatalog::json(['count'=>count($report['items']??[]),
+        $timer=$this->timerReport125();
+        return IAHLightingCatalog::json(['timerMonitoring'=>array_intersect_key($timer,array_flip(['at','state','complete','total','sampled','counts','logState'])),'count'=>count($report['items']??[]),
             'findings'=>$report['findingCounts']['review']??count($report['findings']??[]),
             'information'=>$report['findingCounts']['info']??0,'codes'=>$codes,'rooms'=>$rooms,
             'events'=>count($report['events']??[]),'smartStatus'=>$smartStatus,'huePower'=>$huePower,'statusQuality'=>$statusQuality,'statusDetails'=>$statusDetails,'lighting'=>$report['adaptiveLighting']['counts']??null,'lightingReadiness'=>$readiness,'reviewChanges'=>['new'=>count($report['reviewChanges']['newSinceLastExport']??[])],
@@ -875,6 +967,8 @@ class IPSHomeDiagnostics extends IPSModule
             'registrations_missing'=>'Registrierungen fehlen','metadata_ahead_of_observations'=>'Live-Werte neuer als Aufzeichnung',
             'callback_without_journal'=>'Nachrichten empfangen, Journal hinkt nach','recent_observation'=>'Aktuelle Beobachtungen',
             'no_recent_observation'=>'Keine aktuelle Beobachtung',default=>'Noch unbekannt'};
+        $timers=$this->timerReport125();
+        $timerColumns=$columns(['id'=>'Timer-ID','instance'=>'Instanz-ID','owner'=>'Instanz','module'=>'Modul','name'=>'Timer','interval'=>'Intervall','lastRun'=>'Letzter Lauf','nextRun'=>'Nächster Lauf','note'=>'Beobachtung']);
         return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Passiv: keine KNX-Lese-/Schreibtelegramme, keine Schaltbefehle. Lokal, maximal 5 Journaldateien.'],
@@ -885,9 +979,24 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'CheckBox','name'=>'UseTrace','caption'=>'Insight-Traces nutzen falls verfügbar'],
             ['type'=>'CheckBox','name'=>'AllowVoiceSummary','caption'=>'Alexa aggregierte Diagnose erlauben (nur lesend)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>10,'maximum'=>120],
+            ['type'=>'CheckBox','name'=>'TimerMonitoring','caption'=>'Zentrale Timerüberwachung (nur lesen)'],
+            ['type'=>'NumberSpinner','name'=>'TimerMonitorInterval','caption'=>'Timer-Stichprobe (Sekunden)','minimum'=>60,'maximum'=>300],
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options]
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); IHD_RefreshConfigurationResults($id);'],
+            ['type'=>'ExpansionPanel','caption'=>'Zentrale Timerüberwachung (passiv)','expanded'=>false,'items'=>[
+                ['type'=>'Label','name'=>'TimerSummary125','caption'=>IAHTimerDiagnostics125::summary($timers)],
+                ['type'=>'Label','name'=>'TimerCoverage125','caption'=>$this->timerCoverage125($timers)],
+                ['type'=>'Button','caption'=>'Timer jetzt prüfen','onClick'=>'echo IHD_RefreshTimerMonitoring($id);'],
+                ['type'=>'List','name'=>'TimerIssues125','caption'=>'Aktuelle Prüfhinweise','rowCount'=>10,'add'=>false,'delete'=>false,'columns'=>$timerColumns,'values'=>$this->timerRows125($timers['issues'])],
+                ['type'=>'List','name'=>'TimerLog125','caption'=>'TimerPool-Fehlermeldungen mit historischer Zuordnung (letzte 100)','rowCount'=>12,'add'=>false,'delete'=>false,
+                    'columns'=>$columns(['at'=>'Zeitpunkt','id'=>'Timer-ID','instance'=>'Instanz-ID','owner'=>'Instanz','name'=>'Timer','note'=>'Meldung/Zuordnung']),'values'=>$this->timerHistoryRows125($timers['logEvents'])],
+                ['type'=>'List','name'=>'TimerHistory125','caption'=>'Timeränderungen und Meldungen (letzte 100)','rowCount'=>16,'add'=>false,'delete'=>false,
+                    'columns'=>$columns(['at'=>'Zeitpunkt','id'=>'Timer-ID','instance'=>'Instanz-ID','owner'=>'Instanz','name'=>'Timer','note'=>'Ereignis/Zuordnung']),'values'=>$this->timerHistoryRows125($timers['history'])],
+                ['type'=>'List','name'=>'TimerFast125','caption'=>'Timer mit Intervall ≤ 10 s (max. 100)','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>$timerColumns,'values'=>$this->timerRows125($timers['fast'])],
+                ['type'=>'List','name'=>'TimerOwners125','caption'=>'Instanzen nach Auffälligkeiten und schnellen Timern (max. 100)','rowCount'=>16,'add'=>false,'delete'=>false,
+                    'columns'=>$columns(['instance'=>'Instanz-ID','owner'=>'Instanz','module'=>'Modul','total'=>'Timer','active'=>'Aktiv','fast'=>'≤10 s','issues'=>'Prüfen']),'values'=>$timers['owners']]
+            ]],
             ['type'=>'Button','caption'=>'Variablenbeobachtung neu verbinden','onClick'=>'IHD_ReconnectVariableObservation($id); IHD_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>'Build 110 – Energieverbrauch und Huawei-PV: drei gesicherte Quellstand-Korrekturen. Keine Skriptausführung.'],
             ['type'=>'List','name'=>'Maintenance110','caption'=>'Geprüfte Skriptkorrekturen','rowCount'=>5,'add'=>false,'delete'=>false,
