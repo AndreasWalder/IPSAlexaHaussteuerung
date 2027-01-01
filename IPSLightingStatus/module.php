@@ -497,16 +497,11 @@ class IPSLightingStatus extends IPSModule
             $confirmation=[];foreach(IAHLightingOverview112::PAIRS as $key=>$p)$confirmation[$key]=$this->ReadPropertyBoolean($key);
             $pair112=IAHLightingOverview112::pairs($confirmation,[IAHLightingCatalog::class,'value'],time());
             $now122=time();$read122=[IAHLightingCatalog::class,'value'];
-            $livingNative=IAHLightingOverview112::livingGroup($this->ReadPropertyBoolean('ConfirmLivingHueGroup112'),$read122,$now122);
-            $livingPair=$pair112[IAHLightPresentation122::RELAY]??[];
-            $power122=!empty($livingPair['confirmed'])&&!empty($livingPair['verified'])?$read122(IAHLightPresentation122::RELAY):[];
-            $complete122=$this->ReadPropertyBoolean('ConfirmLivingHueGroup112')&&$this->ReadPropertyBoolean('ConfirmLivingHueAllOnRelay122')&&
-                !empty($livingPair['confirmed'])&&!empty($livingPair['verified'])&&
-                ($livingNative['reason']??'')!=='Native Gruppenidentität abweichend';
-            $living122=IAHLightPresentation122::hue($livingNative,$power122,$now122,$complete122);
+            $living124=IAHLivingRoomHue124::collect($rows,$read122,$now122);
+            $living122=$living124['hue'];
             $special122=IAHLightPresentation122::report($rows,$read122,$now122,$living122);
             $overview112=IAHLightingOverview112::build($rows,$smart['items'],$hall,$pair112,$read122,
-                static fn(int $id)=>IPS_VariableExists($id)?IPS_GetName(IPS_GetParent($id)):'',$living122,$special122);
+                static fn(int $id)=>IPS_VariableExists($id)?IPS_GetName(IPS_GetParent($id)):'',$living122,$special122,$living124);
             $this->publishOverview112($overview112,$triggers);
             try{$smartOff117=$this->smartOffReport117($rows,$hash);}
             catch(ILSInterfaceUnavailable $e){throw $e;}
@@ -520,7 +515,7 @@ class IPSLightingStatus extends IPSModule
                     'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),
                     'groupReview108'=>IAHLightingReview109::groups($rows,$special122)];
             }
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'wledHall109'=>$hall,'overview112'=>$overview112,'pairs112'=>$pair112,'officeFeedback114'=>$officeFeedback,'smartOff117'=>$smartOff117,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]+$details));
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'wledHall109'=>$hall,'overview112'=>$overview112,'livingRoom124'=>$living124,'pairs112'=>$pair112,'officeFeedback114'=>$officeFeedback,'smartOff117'=>$smartOff117,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]+$details));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Separate native AUS-Synchronisierung: '.($this->smartOffEnabled117()?'aktiv':'deaktiviert').'.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
@@ -719,8 +714,7 @@ class IPSLightingStatus extends IPSModule
             ['type'=>'Label','caption'=>'WLED Gang: zwei feste bestätigte KNX-Quellen E/F (1/4/80 und 1/4/81), ein gemeinsamer WLED-Controller. Elternzimmer separat. Keine KNX-Schaltfreigabe.'],
             ['type'=>'SelectVariable','name'=>'WledBedroomSupply','caption'=>'WLED Elternzimmer – bestätigter KNX-Versorgungsstatus'],
             ...$confirmFields,
-            ['type'=>'CheckBox','name'=>'ConfirmLivingHueGroup112','caption'=>'Wohnzimmer Hue – native Gruppe als Gruppenanzeige bestätigen (keine Schaltfreigabe)'],
-            ['type'=>'CheckBox','name'=>'ConfirmLivingHueAllOnRelay122','caption'=>'Nur wenn ALLE Wohnzimmer-Hue-Gruppenmitglieder ausschließlich über 1/4/72 versorgt werden: vollständige Versorgung bestätigen (nur Anzeige)'],
+            ['type'=>'Label','caption'=>'Wohnzimmer: automatische ETS-geprüfte Auswertung der sieben Deckenrückmeldungen und der separaten LED-Schlange. Keine zusätzliche Schaltfreigabe.'],
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
@@ -729,6 +723,11 @@ class IPSLightingStatus extends IPSModule
                     ['name','ga','power','native','result','last'],['Gerät','KNX Status-GA','Versorgung','Nativ','Ergebnis','Letzter Versuch'])],
             ['type'=>'Label','name'=>'OfficeFeedback114Result','caption'=>'Büro alle (MDT 1.1.70): '.$officeText],
             ['type'=>'Button','caption'=>'Büro alle – beide Statuswerte neu senden','confirm'=>'Nur bestätigte Status-GAs 1/3/5 und 1/4/32 aktualisieren? Keine Lampen-Schaltbefehle.','onClick'=>'echo ILS_ResendOfficeFeedback114($id); ILS_RefreshConfigurationResults($id);'],
+            ['type'=>'Label','name'=>'LivingRoom124State','caption'=>'Wohnzimmer · KNX Decke: '.($report['livingRoom124']['ceiling']['state']??'Unbekannt').' · Hue: '.($report['livingRoom124']['hue']['state']??'Unbekannt').' · Schlange: '.($report['livingRoom124']['strip']['state']??'Unbekannt').' · Hue gesamt: '.($report['livingRoom124']['combined']['state']??'Unbekannt')],
+            ['type'=>'List','name'=>'LivingRoom124Sources','caption'=>'Wohnzimmer – KNX-Versorgungsrückmeldungen','rowCount'=>8,'add'=>false,'delete'=>false,
+                'values'=>array_values($report['livingRoom124']['sources']??[]),
+                'columns'=>array_map(static fn($n,$c)=>['name'=>$n,'caption'=>$c,'width'=>$n==='name'?'auto':'110px','save'=>false],
+                    ['actor','ga','id','name','state'],['Aktor','Status-GA','ID','Lichtkreis','Versorgung'])],
             ['type'=>'Label','name'=>'Overview112Text','caption'=>'Zentrale Lichtkreise (keine physische Lampenzahl): '.($all['text']??'Noch keine Auswertung')],
             ['type'=>'List','name'=>'Overview112','caption'=>'Ganzes Haus – zentrale Lichtstatusliste','rowCount'=>26,'add'=>false,'delete'=>false,
                 'values'=>array_merge($overview['items']??[],$overview['details']??[]),

@@ -392,7 +392,16 @@ $emitLight = static function(string $speech = '', array $actionStatus = []) use 
     foreach($ds['imageListData']['switchItems'] as &$item122){
         $command122=(int)($item122['toggleVarId']??0);
         $special122=$overview112['special122'][$command122]??null;
-        if(!is_array($special122))continue;
+        if(!is_array($special122)){
+            $living124=$overview112['livingRoom124']??[];
+            if(($item122['roomKey']??'')==='wohnzimmer'&&$living124){
+                $statusId=(int)($item122['stateVarId']??0);
+                if($statusId===16292)$item122['statusText']=$living124['strip']['state'];
+                elseif($statusId===23381)$item122['statusText']=$living124['ceiling']['state'];
+                elseif(isset($living124['sources'][$statusId])&&$statusId!==55702)$item122['statusText']='Versorgung '.$living124['sources'][$statusId]['state'];
+            }
+            continue;
+        }
         $item122['title'].=match($special122['kind']??''){'tv'=>' · Modus','auto'=>' · Freigabe',default=>' · Schaltbefehl'};
         $item122['statusText']=$special122['state'];
     }unset($item122);

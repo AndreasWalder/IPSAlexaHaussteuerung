@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/LightingReview109.php';
 require_once __DIR__.'/LightPresentation122.php';
+require_once __DIR__.'/LivingRoomHue124.php';
 
 /** Logical light circuits, not a count of physical bulbs. No action or bus write. */
 final class IAHLightingOverview112
@@ -78,7 +79,7 @@ final class IAHLightingOverview112
 
     /** Only explicit group sources are flattened, and their IDs are deduplicated.
      * Unresolved aggregate controls are listed separately, not counted as duplicate circuits. */
-    public static function build(array $rows,array $smart,array $hall,array $pairs,callable $read,callable $sourceName,array $livingGroup=[],?array $special122=null):array
+    public static function build(array $rows,array $smart,array $hall,array $pairs,callable $read,callable $sourceName,array $livingGroup=[],?array $special122=null,array $living124=[]):array
     {
         $units=[];$details=[];$groups=[];$hallAdded=false;
         $special122??=IAHLightPresentation122::report($rows,$read,time(),$livingGroup);
@@ -102,6 +103,18 @@ final class IAHLightingOverview112
                 if(IAHLightingCatalog::groupTarget($rows,$ref)===null)$details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>'Alias','state'=>'Unbekannt','reason'=>'Verknüpfung prüfen'];
                 continue;
             }
+            // KNX feeds of Hue lamps are separate from logical light states.
+            if(($r['room']??'')==='wohnzimmer'&&!empty($living124)){
+                $branch=IAHLivingRoomHue124::branch($living124,$id);
+                if($branch!==null){
+                    $src=$living124['sources'][$id];
+                    $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>'Hue-Versorgung','state'=>$src['state'],'reason'=>$branch['reason']];
+                    continue;
+                }
+                if($id===IAHLivingRoomHue124::STRIP){
+                    $r['title']='Wohnzimmer LED Schlange';$add('v:'.$id,$r,$living124['strip']);continue;
+                }
+            }
             if(isset($special122[$cmd])){
                 $v=$special122[$cmd];
                 if($v['kind']==='balcony'){
@@ -109,6 +122,7 @@ final class IAHLightingOverview112
                     $s=['available'=>is_bool($v['estimateValue']??null),'value'=>$v['estimateValue']??null,'quality'=>$v['quality'],'reason'=>$v['reason']];
                     $add('v:'.$id,$r,$s);continue;
                 }
+                if(($v['kind']??'')==='hue'&&!empty($living124)){$add('hue-living',$r,$v,'Hue-Gruppe');continue;}
                 $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>$v['type'],'state'=>$v['state'],'reason'=>$v['reason']];
                 continue;
             }
@@ -147,12 +161,23 @@ final class IAHLightingOverview112
         // Pass 2: group listing and missing independent component sources (e.g. keyboard A/D).
         foreach($groups as $ref=>$r){
             try{$ids=IAHLightingCatalog::statusSourceIds($r['rule']);}catch(Throwable $e){continue;}
+            if(($r['room']??'')==='wohnzimmer'&&!empty($living124['catalogVerified'])&&$ids!==[]&&!array_diff($ids,array_keys($living124['sources']))){
+                $p=IAHLivingRoomHue124::power(array_intersect_key($living124['sources'],array_flip($ids)));
+                // Actual KNX group status is still independently published by the existing all_on rule.
+                $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>'Gruppe','state'=>$p['state'],'reason'=>'KNX-Versorgung, kein Hue-Leuchtzustand'];
+                // Preserve genuine non-Hue front output in the logical count if absent.
+                if(in_array(IAHLivingRoomHue124::FRONT,$ids,true)&&!isset($units['v:'.IAHLivingRoomHue124::FRONT])){
+                    $id=IAHLivingRoomHue124::FRONT;$child=$r;$child['title']=$sourceName($id)?:'Wohnzimmer vorne';
+                    $add('v:'.$id,$child,$read($id));
+                }
+                continue;
+            }
             foreach($ids as $id){
                 if(isset($units['v:'.$id]))continue;
                 if(isset(IAHLightingReview109::RELAYS[$id]))continue;
                 if($id===($r['ids']['command']??0))continue;
                 $child=$r;$child['title']=$sourceName($id)?:($r['title'].' – Quelle #'.$id);
-                $s=IAHLightingPriority::status($id,$read)??$read($id);
+                $s=(($r['room']??'')==='wohnzimmer'?IAHLivingRoomHue124::branch($living124,$id):null)??IAHLightingPriority::status($id,$read)??$read($id);
                 $add('v:'.$id,$child,$s);
             }
             $states=[];$estimated=false;
@@ -161,6 +186,9 @@ final class IAHLightingOverview112
             $state=!$known?'Unbekannt':(!in_array(true,$states,true)?'AUS':(!in_array(false,$states,true)?'EIN':'Teilweise EIN'));
             if($known&&$estimated)$state.=' (nativ geschätzt)';
             $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>'Gruppe','state'=>$state,'reason'=>'Einzelne logische Statusquellen; Gruppe wird nicht zusätzlich gezählt'];
+        }
+        if(!empty($living124)){
+            $details[]=['floor'=>'EG','room'=>'Wohnzimmer','title'=>'Wohnzimmer Hue gesamt inkl. LED-Schlange','type'=>'Gruppe','state'=>$living124['combined']['state'],'reason'=>$living124['combined']['reason']];
         }
         $items=array_values($units);$floors=[];
         foreach(['ALL','EG','OG','KG','DG','AUSSEN','SONSTIGE'] as $floor){
@@ -174,6 +202,6 @@ final class IAHLightingOverview112
                 'text'=>count($on).'/'.count($list).' an'.($unknown?' · '.$unknown.' unbestätigt'.($unconfirmed?' ('.$unconfirmed.' berechnet/geschätzt)':''):'').($estimated?' · '.$estimated.' geschätzt':'').($open?' · '.$open.' Gruppen offen':''),
                 'onList'=>array_map(static fn($r)=>$r['room'].' / '.$r['title'].($r['quality']==='cached_feedback'?' (geschätzt)':''),$on)];
         }
-        return ['items'=>$items,'details'=>$details,'floors'=>$floors,'special122'=>$special122,'deviceActions'=>0];
+        return ['items'=>$items,'details'=>$details,'floors'=>$floors,'special122'=>$special122,'livingRoom124'=>$living124,'deviceActions'=>0];
     }
 }

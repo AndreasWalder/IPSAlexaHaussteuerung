@@ -13,6 +13,7 @@ require_once __DIR__.'/../libs/KnxTraffic121.php';
 require_once __DIR__.'/../libs/KnxMaintenance121.php';
 require_once __DIR__.'/../libs/LightingReview109.php';
 require_once __DIR__.'/../libs/LightPresentation122.php';
+require_once __DIR__.'/../libs/LivingRoomHue124.php';
 require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 require_once __DIR__.'/../libs/LegacyMaintenance110.php';
 require_once __DIR__.'/../libs/BlindTelegramWindow.php';
@@ -354,14 +355,15 @@ class IPSHomeDiagnostics extends IPSModule
             $status=$this->cachedModule('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}','Report',$id,$hash,90);
             $result['adaptiveLighting']=$adaptive['report']??null;
             $result['lightingStatus']=$status['report']??null;
-            $result['statusAssociations122']=$result['lightingStatus']['overview112']['special122']??IAHLightPresentation122::report($rows,[IAHLightingCatalog::class,'value'],time());
+            $result['livingRoom124']=$result['lightingStatus']['livingRoom124']??IAHLivingRoomHue124::collect($rows,[IAHLightingCatalog::class,'value'],time());
+            $result['statusAssociations122']=$result['lightingStatus']['overview112']['special122']??IAHLightPresentation122::report($rows,[IAHLightingCatalog::class,'value'],time(),$result['livingRoom124']['hue']);
             $result['jalousieController']=$blindController['report']??null;
             $result['houseMode']=IAHHouseMode::current();
             unset($adaptive['report'],$status['report'],$blindController['report']);
             $result['moduleSnapshots']=['adaptiveLighting'=>$adaptive,'lightingStatus'=>$status,'jalousieSteuerung'=>$blindController,'irrigation'=>['systems'=>$result['irrigation']['systems']??[],'state'=>$result['irrigation']['state']??'observed']];
             if(!in_array($result['variableObservation']['state'],['registrations_missing','metadata_ahead_of_observations','callback_without_journal'],true))
                 $result['findings']=array_merge($result['findings'],IAHHomeDiagnosticsCore::correlations($rows,$samples['variable'],time(),$result['items']));
-            $result['items']=IAHLightPresentation122::diagnosticItems($result['items'],$result['statusAssociations122']);
+            $result['items']=IAHLivingRoomHue124::diagnosticItems(IAHLightPresentation122::diagnosticItems($result['items'],$result['statusAssociations122']),$result['livingRoom124']);
             $unmapped=[];
             foreach($samples['knx'] as $event) if(($event['kind']??'')==='knx'&&!in_array($event['ga'],$mappedAddresses,true)) $unmapped[$event['ga']]=true;
             $result['observedUnmappedKnxAddresses']=array_keys($unmapped);
@@ -540,9 +542,10 @@ class IPSHomeDiagnostics extends IPSModule
             $report['smartPairs107']=$report['lightingStatus']['smartPairs107']??$pairs109;
             $report['smartPairs107']=array_values(array_merge(array_filter($report['smartPairs107'],static fn($v)=>($v['instance']??0)!==IAHLightingReview109::INSTANCE),array_filter($pairs109,static fn($v)=>($v['instance']??0)===IAHLightingReview109::INSTANCE)));
             $rows122=IAHLightingCatalog::rows($catalog);
-            $report['statusAssociations122']=$report['lightingStatus']['overview112']['special122']??IAHLightPresentation122::report($rows122,[IAHLightingCatalog::class,'value'],time());
+            $report['livingRoom124']=$report['lightingStatus']['livingRoom124']??IAHLivingRoomHue124::collect($rows122,[IAHLightingCatalog::class,'value'],time());
+            $report['statusAssociations122']=$report['lightingStatus']['overview112']['special122']??IAHLightPresentation122::report($rows122,[IAHLightingCatalog::class,'value'],time(),$report['livingRoom124']['hue']);
             $report['groupReview108']=IAHLightingReview109::groups($rows122,$report['statusAssociations122']);
-            $report['items']=IAHLightPresentation122::diagnosticItems($report['items']??[],$report['statusAssociations122']);
+            $report['items']=IAHLivingRoomHue124::diagnosticItems(IAHLightPresentation122::diagnosticItems($report['items']??[],$report['statusAssociations122']),$report['livingRoom124']);
             try{$report['legacyDependencies108']=IAHLegacyMaintenance110::cleanup();}catch(Throwable $e){$report['legacyDependencies108']=['error'=>$e->getMessage()];}
             $report['badReturnRoute107']=IAHLightingReview107::badRoute();
             $report['legacyPatches108']=['bad'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD),'heating'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::HEATING)];

@@ -199,7 +199,10 @@ final class IAHWidgetManager
             $v=$ids['overview112']['floors'][$floor]['text']??'Lichtstatus nicht aktuell';
             if(in_array($floor,['ALL','OG'],true))foreach($ids['overview112']['items']??[] as $item)
                 if(($item['key']??'')==='wled-hall'){$v.=' · WLED Gang: '.$item['state'];break;}
-            if($floor==='EG')foreach($ids['overview112']['special122']??[] as $special){
+            if(in_array($floor,['ALL','EG'],true)&&isset($ids['overview112']['livingRoom124']['combined'])){
+                $l=$ids['overview112']['livingRoom124'];
+                $v.=' · Wohnzimmer Hue: '.$l['combined']['state'].' · KNX Decke: '.$l['ceiling']['state'];
+            }elseif($floor==='EG')foreach($ids['overview112']['special122']??[] as $special){
                 if(($special['kind']??'')!=='hue')continue;
                 $value=$special['value']??null;
                 $v.=' · Hue: '.(!is_bool($value)?'offen':($value?'EIN':'AUS').(($special['quality']??'')==='knx_power_off'?' (KNX)':' (nativ)'));
