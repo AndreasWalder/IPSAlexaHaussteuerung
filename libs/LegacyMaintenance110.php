@@ -103,14 +103,14 @@ final class IAHLegacyMaintenance110
         $routes=[21*1000+549=>'Glastaster-Zeit/Datum (zyklisch)',41*1000+184=>'Wind (Sicherheitsfunktion nicht verändern)',46*1000+420=>'Temperaturanzeige',36*1000+344=>'EIB Gateway KeepAlive'];
         $rows=[];
         foreach($routes as $id=>$name){
-            $matches=[];
+            $matches=[];$since=0;
             foreach($incidents as $i){
                 $message=(string)($i['message']??'');
                 if(!preg_match('/timeout|zeitüberschreitung|timed out|keepalive/i',$message))continue;
                 if((int)($i['origin']['scriptId']??$i['scriptId']??$i['id']??0)===$id||preg_match('/(?<![0-9])'.(string)$id.'(?![0-9])/',$message)||($id===36*1000+344&&stripos($message,'EIB Gateway (KeepAlive)')!==false))
-                    $matches[]=['at'=>$i['at']??'','message'=>$message];
+                    {$matches[]=['at'=>$i['at']??'','message'=>$message];if(!empty($i['sinceHouseBuildObserved']))$since++;}
             }
-            $rows[]=['id'=>$id,'route'=>$name,'count'=>count($matches),'incidents'=>array_slice($matches,-10)];
+            $rows[]=['id'=>$id,'route'=>$name,'count'=>count($matches),'sinceCurrentBuild'=>$since,'lastAt'=>$matches?end($matches)['at']:'','incidents'=>array_slice($matches,-10)];
         }
         return ['routes'=>$rows,'note'=>'Zeitliche Korrelation, kein Ursachennachweis. Keine Änderung der Sendefrequenz oder Sicherheit.'];
     }

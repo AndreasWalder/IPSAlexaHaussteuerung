@@ -183,8 +183,24 @@ final class IAHWidgetManager
         }catch(Throwable $e){return 'Unbekannt';}
     }
 
+    public static function overview112(string $catalogHash):?array
+    {
+        if(!function_exists('ILS_OverviewPresentation112')||!function_exists('IPS_GetInstanceListByModuleID'))return null;
+        try{
+            $ids=IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}');
+            if(count($ids)!==1||$catalogHash==='')return [];
+            return json_decode(ILS_OverviewPresentation112($ids[0],$catalogHash),true)?:[];
+        }catch(Throwable $e){return [];}
+    }
+
     public static function summary(array $ids,string $kind,string $floor,callable $read): string
     {
+        if($kind==='lights'&&array_key_exists('overview112',$ids)&&is_array($ids['overview112'])){
+            $v=$ids['overview112']['floors'][$floor]['text']??'Lichtstatus nicht aktuell';
+            if(in_array($floor,['ALL','OG'],true))foreach($ids['overview112']['items']??[] as $item)
+                if(($item['key']??'')==='wled-hall'){$v.=' · WLED Gang: '.$item['state'];break;}
+            return $v;
+        }
         $values=[];$unknown=0;
         foreach($ids[$kind]??[] as $id=>$f) {
             if($floor!=='ALL' && $f!==$floor)continue;

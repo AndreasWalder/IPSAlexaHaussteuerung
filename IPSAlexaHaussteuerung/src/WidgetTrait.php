@@ -668,6 +668,10 @@ trait IAHWidgetTrait
                 'playing'=>($s['status']??'')==='playing','hasTrack'=>$track!==[],'musicEnabled'=>$active];
         }
         $ids=IAHWidgetManager::statusIds((array)($ctx['catalog']??[]));
+        if(in_array($kind,['lights','general'],true)){
+            $overview=IAHWidgetManager::overview112((string)($ctx['catalogHash']??''));
+            if($overview!==null)$ids['overview112']=$overview;
+        }
         $read=static function(int $id) {
             try{return IPS_VariableExists($id)?GetValue($id):null;}catch(Throwable $e){return null;}
         };

@@ -289,6 +289,21 @@ if($hallText110!==null)$statusRowsByFloor['OG'][]=[
     'unit'=>'','icon'=>'','order'=>9999,'roomKey'=>'og_gang','room'=>'OG Gang'
 ];
 
+$overviewText112=null;
+if(function_exists('ILS_OverviewPresentation112')){
+    try{
+        $instances112=IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}');
+        $overview112=count($instances112)===1?json_decode(ILS_OverviewPresentation112($instances112[0],''),true):[];
+        $overviewText112=$overview112['floors']['ALL']['text']??'Lichtstatus nicht aktuell';
+        foreach(array_merge($overview112['items']??[],$overview112['details']??[]) as $item){
+            if(($item['key']??'')==='wled-hall')continue; // existing WLED status row
+            $floor=(string)($item['floor']??'');
+            $statusRowsByFloor[$floor][]=['title'=>$item['title'],'value'=>$item['state'],'valueText'=>$item['state'],
+                'unit'=>'','icon'=>'','order'=>9998,'roomKey'=>'','room'=>$item['room']];
+        }
+    }catch(Throwable $e){$overviewText112='Lichtstatus nicht aktuell';}
+}
+
 /* =========================
    Scenes mapping (global->licht->scenes)
    ========================= */
@@ -361,11 +376,11 @@ if ($isTabNavigation) {
 $focusEntity = '';
 $emitLight = static function(string $speech = '', array $actionStatus = []) use (
     $aplSupported, $JFLAGS, $compose, &$activeTab, &$switchRowsByFloor, &$dimRowsByFloor,
-    &$statusRowsByFloor, &$sceneItems, &$focusEntity, $hallText110
+    &$statusRowsByFloor, &$sceneItems, &$focusEntity, $hallText110, $overviewText112
 ): void {
     $ds = ['imageListData'=>[
         'title'=>'LICHT',
-        'subtitle'=>(string)($actionStatus['message'] ?? ('Schalten · Dimmen · Helligkeit'.($hallText110!==null?' · WLED Gang: '.$hallText110:''))),
+        'subtitle'=>(string)($actionStatus['message'] ?? (($overviewText112??'Schalten · Dimmen · Helligkeit').($hallText110!==null?' · WLED Gang: '.$hallText110:''))),
         'activeTab'=>$activeTab,
         'switchItems'=>$compose($switchRowsByFloor),
         'dimItems'=>$compose($dimRowsByFloor),

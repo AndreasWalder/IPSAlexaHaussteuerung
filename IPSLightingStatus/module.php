@@ -5,6 +5,8 @@ require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/LightingReview109.php';
+require_once __DIR__.'/../libs/LightingOverview112.php';
+require_once __DIR__.'/../libs/LegacyLight112.php';
 
 final class ILSInterfaceUnavailable extends RuntimeException {}
 
@@ -22,6 +24,13 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterAttributeString('LastSent','{}');
         $this->RegisterAttributeString('SmartVariables','{}');
         $this->RegisterVariableString('WledHallStatus','OG Gang WLED – Lichtstatus (E/F)','',2);
+        foreach(IAHLightingOverview112::PAIRS as $key=>$p)$this->RegisterPropertyBoolean($key,false);
+        $this->RegisterPropertyBoolean('ConfirmLivingHueGroup112',false);
+        $this->RegisterVariableString('HouseLightSummary','Licht – Ganzes Haus','',3);
+        $this->RegisterVariableString('HouseLightList','Licht – eingeschaltete Lichtkreise','',4);
+        $this->RegisterVariableInteger('HouseLightCount','Licht – Anzahl eingeschaltet','',5);
+        $this->RegisterVariableInteger('HouseLightUnknown','Licht – Anzahl unbekannt','',6);
+        $this->RegisterVariableString('HouseLightTable','Licht – Statusliste','~HTMLBox',7);
         $this->RegisterVariableString('Summary','Status Zusammenfassung','',0);
         $this->RegisterVariableString('Report','Status JSON','',1);
         $this->RegisterTimer('Status',0,'ILS_Tick($_IPS["TARGET"]);');
@@ -32,6 +41,7 @@ class IPSLightingStatus extends IPSModule
         parent::ApplyChanges();
         $active=$this->ReadPropertyBoolean('Active');
         $this->publishHallText('Unbekannt');
+        $this->publishOverview112([]);
         $this->SetTimerInterval('Status',$active?max(1,min(30,$this->ReadPropertyInteger('Interval')))*1000:0);
         if(!$active) { $this->WriteAttributeString('LastSent','{}'); $this->invalidateSmartMirrors(); $this->SetValue('Report','{}'); $this->publishHallText('Unbekannt'); $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.'); }
     }
@@ -213,14 +223,69 @@ class IPSLightingStatus extends IPSModule
             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($next));
             $hall=IAHLightingReview109::hall(time());
             $this->publishHallText($hall['state'],$triggers);
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),'groupReview108'=>IAHLightingReview109::groups($rows),'wledHall109'=>$hall,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
+            $confirmation=[];foreach(IAHLightingOverview112::PAIRS as $key=>$p)$confirmation[$key]=$this->ReadPropertyBoolean($key);
+            $pair112=IAHLightingOverview112::pairs($confirmation,[IAHLightingCatalog::class,'value'],time());
+            $overview112=IAHLightingOverview112::build($rows,$smart['items'],$hall,$pair112,[IAHLightingCatalog::class,'value'],
+                static fn(int $id)=>IPS_VariableExists($id)?IPS_GetName(IPS_GetParent($id)):'',
+                IAHLightingOverview112::livingGroup($this->ReadPropertyBoolean('ConfirmLivingHueGroup112'),[IAHLightingCatalog::class,'value'],time()));
+            $this->publishOverview112($overview112,$triggers);
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),'groupReview108'=>IAHLightingReview109::groups($rows),'wledHall109'=>$hall,'overview112'=>$overview112,'pairs112'=>$pair112,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
             $this->publishHallText('Unbekannt');
+            $this->publishOverview112([]);
             $this->SetValue('Report','{}');
             $this->SetValue('Summary','Lichtstatus: '.$e->getMessage());
         } finally {IPS_SemaphoreLeave('IAHLightingStatusPublisher');}
+    }
+
+    /** All consumers share a single, fresh PROD snapshot. No device action. */
+    public function OverviewPresentation112(string $catalogHash):string
+    {
+        if(!$this->ReadPropertyBoolean('Active'))return '{}';
+        try{
+            $r=json_decode((string)$this->GetValue('Report'),true)?:[];
+            $id=IAHLightingCatalog::resolve(0);
+            if(!$id||($r['catalogId']??0)!==$id||!is_int($r['at']??null)||$r['at']>time()||time()-$r['at']>90)return '{}';
+            $hash=hash('sha256',(string)IPS_GetScriptContent($id));
+            if(($r['catalogHash']??'')!==$hash||($catalogHash!==''&&$catalogHash!==$hash))return '{}';
+            if(count(array_filter(IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}'),static fn($i)=>IPS_GetProperty($i,'Active'))) !== 1)return '{}';
+            return IAHLightingCatalog::json($r['overview112']??[]);
+        }catch(Throwable $e){return '{}';}
+    }
+
+    private function publishOverview112(array $overview,?array $triggers=null):void
+    {
+        if($triggers===null){
+            if(!function_exists('IPS_GetEventList'))return;
+            $triggers=[];
+            foreach(IPS_GetEventList() as $id){$e=IPS_GetEvent($id);if(!empty($e['EventActive'])){$triggers[(int)($e['TriggerVariableID']??0)]=true;$triggers[IPS_GetParent($id)]=true;}}
+        }
+        $all=$overview['floors']['ALL']??[];
+        $text=$all['text']??'Lichtstatus nicht aktuell';
+        $list=implode("\n",$all['onList']??[]);
+        if(!$all)$list='Status nicht aktuell';
+        elseif($list==='')$list=!empty($all['unknown'])||!empty($all['openGroups'])?'Kein bestätigtes EIN; Rückmeldungen offen':'Kein Lichtkreis EIN';
+        $esc=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $html='<div style="font-family:system-ui"><p>'.$esc($text).'</p><table style="width:100%;border-collapse:collapse"><thead><tr><th>Raum</th><th>Licht</th><th>Typ</th><th>Status</th></tr></thead><tbody>';
+        foreach(array_merge($overview['items']??[],$overview['details']??[]) as $row){
+            $html.='<tr><td>'.$esc($row['room']).'</td><td>'.$esc($row['title']).'</td><td>'.$esc($row['type']).'</td><td>'.$esc($row['state']).'</td></tr>';
+        }
+        $html.='</tbody></table></div>';
+        foreach(['HouseLightSummary'=>[3,$text],'HouseLightList'=>[3,$list],'HouseLightCount'=>[1,$all['on']??-1],
+            'HouseLightUnknown'=>[1,$all['unknown']??-1],'HouseLightTable'=>[3,$html]] as $ident=>[$type,$value]){
+            $id=(int)$this->GetIDForIdent($ident);
+            if(!$id||isset($triggers[$id])||!IPS_VariableExists($id)||IPS_GetParent($id)!==$this->InstanceID)continue;
+            $m=IPS_GetVariable($id);
+            if(($m['VariableType']??-1)!==$type||($m['VariableAction']??-1)!==0||!in_array((int)($m['VariableCustomAction']??-1),[0,1],true))continue;
+            if($this->GetValue($ident)!==$value)$this->SetValue($ident,$value);
+        }
+    }
+
+    public function InstallLegacyLight112():string
+    {
+        return IAHLegacyLight112::install($this->OverviewPresentation112(''));
     }
 
     /** Read-only presentation, evaluated against current physical sources. */
@@ -262,6 +327,9 @@ class IPSLightingStatus extends IPSModule
         $columns=[];
         foreach(['room'=>'Raum','title'=>'Licht','value'=>'Berechneter Status','ga'=>'Status-GA','knx'=>'Übertragung','result'=>'Ergebnis'] as $name=>$caption)
             $columns[]=['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false];
+        $confirmFields=[];
+        foreach(IAHLightingOverview112::PAIRS as $key=>$p)$confirmFields[]=['type'=>'CheckBox','name'=>$key,'caption'=>$p[4].' – tatsächliche Versorgung '.$p[3].' bestätigen (nur Status)'];
+        $overview=$report['overview112']??[];$all=$overview['floors']['ALL']??[];
         return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine Schaltadressen, keine adaptive Steuerung.'],
@@ -270,9 +338,18 @@ class IPSLightingStatus extends IPSModule
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30],
             ['type'=>'Label','caption'=>'WLED Gang: zwei feste bestätigte KNX-Quellen E/F (1/4/80 und 1/4/81), ein gemeinsamer WLED-Controller. Elternzimmer separat. Keine KNX-Schaltfreigabe.'],
             ['type'=>'SelectVariable','name'=>'WledBedroomSupply','caption'=>'WLED Elternzimmer – bestätigter KNX-Versorgungsstatus'],
+            ...$confirmFields,
+            ['type'=>'CheckBox','name'=>'ConfirmLivingHueGroup112','caption'=>'Wohnzimmer Hue – native Gruppe als Gruppenanzeige bestätigen (keine Schaltfreigabe)'],
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
+            ['type'=>'Label','name'=>'Overview112Text','caption'=>'Zentrale Lichtkreise (keine physische Lampenzahl): '.($all['text']??'Noch keine Auswertung')],
+            ['type'=>'List','name'=>'Overview112','caption'=>'Ganzes Haus – zentrale Lichtstatusliste','rowCount'=>26,'add'=>false,'delete'=>false,
+                'values'=>array_merge($overview['items']??[],$overview['details']??[]),
+                'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'150px','save'=>false],
+                    ['floor','room','title','type','state','reason'],['Etage','Raum','Licht','Typ','Status','Befund'])],
+            ['type'=>'Label','name'=>'LegacyLight112State','caption'=>'Alte Status-Sammlung: '.IAHLegacyLight112::status()],
+            ['type'=>'Button','caption'=>'Alte globale Lichtstatus-Sammlung gesichert ablösen','confirm'=>'Vorhandene IDs und Zeitereignis behalten; nur geprüften Alt-Quelltext durch lesende Kompatibilitätsbrücke ersetzen?','onClick'=>'echo ILS_InstallLegacyLight112($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'List','name'=>'Outputs','caption'=>'Statusausgaben aus PROD','rowCount'=>18,'add'=>false,'delete'=>false, 'columns'=>$columns,'values'=>$values],
             ['type'=>'List','name'=>'SmartPairs107','caption'=>'Hue/WLED – native Rückmeldung und KNX getrennt','rowCount'=>12,'add'=>false,'delete'=>false,'values'=>$report['smartPairs107']??[],
                 'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false],
