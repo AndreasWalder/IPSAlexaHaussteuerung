@@ -10,7 +10,7 @@ trait IAHSceneRuntime126
     {
         $state=json_decode($this->ReadAttributeString('SceneState126'),true)?:[];
         if(($state['hash']??'')!==$hash)$state=['hash'=>$hash,'history'=>$state['history']??[]];
-        return $state+['previous'=>[],'history'=>[],'holds'=>[],'rotation'=>[],'pending'=>[],'verify'=>[]];
+        return $state+['previous'=>[],'history'=>[],'holds'=>[],'rotation'=>[],'pending'=>[],'verify'=>[],'follow129'=>[],'presetFeedback129'=>[]];
     }
     private function sceneEvent126(array &$state,string $name,string $source,string $result,array $data=[]):void
     {
@@ -38,7 +38,16 @@ trait IAHSceneRuntime126
 
     private function scenePendingTimer128(array $state):void
     {
-        $this->SetTimerInterval('ScenePending128',!empty($state['pending'])&&$this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('SceneActions126')?1000:0);
+        $ms=0;
+        if($this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('SceneActions126')){
+            if(!empty($state['pending']))$ms=1000;
+            foreach($state['follow129']??[] as $j){
+                $next=max(1,min(5,$j['due']-time()))*1000;
+                $ms=$ms?min($ms,$next):$next;
+            }
+        }
+        // Do not restart an unchanged interval on each full analysis cycle.
+        if($this->GetTimerInterval('ScenePending128')!==$ms)$this->SetTimerInterval('ScenePending128',$ms);
     }
 
     /** Fast local scene-only cycle. Never sends KNX read requests and never
@@ -75,7 +84,7 @@ trait IAHSceneRuntime126
         if(RequestAction($id,$value)===false)throw new RuntimeException('Aktion abgelehnt #'.$id);
         $sent[$id]=$value;
     }
-    private function sceneExecute126(string $key,array $scene,array $rows,array &$state,string $source,array $targets,bool $resume=false):string
+    private function sceneExecute126(string $key,array $scene,array $rows,array &$state,string $source,array $targets,bool $resume=false,array $editTest=[]):string
     {
         $auto=$source==='Automatik';$sent=[];$now=time();$name=$scene['name'];$plan=[];
         try{
@@ -84,6 +93,7 @@ trait IAHSceneRuntime126
             if($auto)IAHDynamicScenes126::check($this->ReadPropertyBoolean('SceneAuto126'),'Automatik gesperrt');
             $plan=IAHDynamicScenes126::plan($scene,$targets,$auto);
             $pending=$state['pending'][$key]??null;
+            $editTest=$resume?($pending['editTest']??[]):$editTest;
             if(!$resume)IAHDynamicScenes126::check(!$pending,'Versorgungswechsel läuft bereits');
             $busy=array_filter(array_merge(array_keys($plan['writes']),array_keys($plan['feeds']),array_values($plan['feeds'])));
             foreach($state['pending'] as $other=>$job)if($other!==$key&&array_intersect($busy,$job['busy']))throw new RuntimeException('Andere Szene wartet auf diese Versorgung');
@@ -103,6 +113,10 @@ trait IAHSceneRuntime126
                 $v=IAHLightingCatalog::value($id);
                 if(!IAHSmartOff117::known($v,$now)||!$v['value'])$ready=false;
             }
+            // The controller must actually respond after power-up before sending its preset.
+            if(!$need&&$ready)foreach($plan['follow'] as $j){
+                if($j['preset']!==null&&$j['address']!==''&&IAHSceneFollowup129::read($j['address'])===null){$ready=false;break;}
+            }
             if($resume){
                 IAHDynamicScenes126::check($now<=$pending['deadline'],'Zeitüberschreitung bei Versorgung/Erreichbarkeit');
                 if($need||!$ready||$now<$pending['after'])return 'Warten';
@@ -114,10 +128,23 @@ trait IAHSceneRuntime126
                 $this->sceneEvent126($state,$name,$source,$msg,['sent'=>$sent,'feeds'=>$plan['feeds']]);
                 return $msg;
             }
-            foreach($plan['writes'] as $id=>$v)$this->sceneSend126($id,$v,$sent);
+            // New scene owns the target, including an explicit OFF; cancel older timers.
+            foreach($state['follow129']??[] as $target=>$job)
+                if(array_intersect(array_values($job['ids']),array_keys($plan['writes'])))unset($state['follow129'][$target]);
+            foreach($plan['writes'] as $id=>$v){unset($state['presetFeedback129'][$id]);$this->sceneSend126($id,$v,$sent);}
+            foreach($plan['follow'] as $target=>$j){
+                $feed=IAHSceneFollowup129::feedSnapshot($j['feeds'],[IAHLightingCatalog::class,'value']);
+                if($feed===null)continue;
+                $phase=$j['preset']!==null&&$j['address']!==''?'preset':'settle';
+                if($phase==='settle'&&!$j['offAfter'])continue;
+                $state['follow129'][$target]=$j+['key'=>$key,'sceneName'=>$name,'source'=>$source,'editTest'=>$editTest,
+                    'feedSnapshot'=>$feed,'phase'=>$phase,'due'=>time()+2,'deadline'=>time()+30,
+                    'retries'=>0,'started'=>time(),'offAt'=>time()+$j['offAfter']];
+            }
             if(!$auto)foreach($busy as $id)if($id)$state['holds'][$id]=$now+$scene['hold']*60;
             $state['verify'][$key]=['at'=>$now,'checks'=>$plan['checks'],'writes'=>$plan['writes']];
             $msg=count($sent).' Aktionen angefordert';
+            foreach($plan['follow'] as $j)if($j['preset']!==null&&$j['address']==='')$msg.=' · '.$j['name'].': Preset ohne unabhängige Bestätigung';
         }catch(Throwable $e){
             if($resume)unset($state['pending'][$key]);
             $msg=($sent?'Teilweise ausgeführt · ':'Gesperrt · ').$e->getMessage();
@@ -171,7 +198,7 @@ trait IAHSceneRuntime126
             $state=$this->sceneState126($prodHash);
             $testKey='edit:'.$key;
             foreach($state['pending'] as $k=>$job)if(str_starts_with($k,'edit:'))throw new RuntimeException('Ein EDIT-Test wartet bereits auf die Versorgung');
-            $msg=$this->sceneExecute126($testKey,$scene,$rows,$state,'EDIT-Test',$targets);
+            $msg=$this->sceneExecute126($testKey,$scene,$rows,$state,'EDIT-Test',$targets,false,['editor'=>$editor,'key'=>$key,'hash'=>$hash,'name'=>$scene['name']]);
             if(isset($state['pending'][$testKey]))$state['pending'][$testKey]['editTest']=['editor'=>$editor,'key'=>$key,'hash'=>$hash,'name'=>$scene['name']];
             $this->WriteAttributeString('SceneState126',IAHLightingCatalog::json($state));
             $this->scenePendingTimer128($state);
@@ -200,6 +227,78 @@ trait IAHSceneRuntime126
         return $actions;
     }
 
+    /** Follow-ups are tied to the same approved scene and unchanged supply.
+     * Only the existing writable provider is used for retries and OFF. */
+    private function sceneFollowups129(array &$state,array $scenes,array $targets,array $mode):int
+    {
+        $actions=0;$now=time();$read=[IAHLightingCatalog::class,'value'];$budget=3;
+        foreach($state['follow129']??[] as $target=>$j){
+            if($j['due']>$now)continue;
+            if($budget--<=0)break;
+            $sent=[];$event=[];$finish=false;
+            try{
+                IAHDynamicScenes126::check($this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('SceneActions126'),'Ausführung gesperrt');
+                if($j['source']==='Automatik')IAHDynamicScenes126::check($this->ReadPropertyBoolean('SceneAuto126'),'Automatik gesperrt');
+                if($j['source']==='EDIT-Test'){
+                    $test=$j['editTest'];
+                    $prod=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
+                    [$scene,,$localTargets]=$this->editScene127($test['editor'],$prod,$test['key'],$test['hash']);
+                    $t=$localTargets[$target]??null;
+                }else{
+                    $scene=$scenes[$j['key']]??[];$t=$targets[$target]??null;
+                }
+                IAHDynamicScenes126::check(!empty($scene['enabled'])&&$t&&$t['signature']===$j['signature'],'Szene oder Zuordnung geändert');
+                if($j['source']==='Automatik'&&$j['phase']==='preset')
+                    IAHDynamicScenes126::check($scene['period']==='any'||$scene['period']===($mode['mode']??''),'Betriebsart gewechselt');
+                IAHDynamicScenes126::check(IAHSceneFollowup129::feedSnapshot($j['feeds'],$read)===$j['feedSnapshot'],'Versorgung geändert oder AUS');
+                if($j['phase']==='preset'){
+                    $actual=IAHSceneFollowup129::read($j['address']);
+                    $event=['target'=>$j['name'],'expectedPreset'=>$j['preset'],'actualPreset'=>$actual['ps']??null,'actualOn'=>$actual['on']??null,'retries'=>$j['retries']];
+                    $state['presetFeedback129'][$j['ids']['preset']]=['at'=>$now,'actual'=>$actual,'expected'=>$j['preset']];
+                    $decision=IAHSceneFollowup129::decision($actual,$j['preset'],$j['retries'],$now,$j['deadline']);
+                    if($decision==='wait'){$j['due']=$now+3;}
+                    elseif($decision==='retry'){
+                        IAHDynamicScenes126::check($j['source']!=='Automatik'||!$t['protect'],'Ausschalt-/Badschutz');
+                        $this->sceneSend126($j['ids']['preset'],$j['preset'],$sent);
+                        $j['retries']++;$j['due']=$now+3;
+                        $event['result']='WLED-Preset abweichend · Wiederholung '.$j['retries'].'/2';
+                    }elseif($decision==='confirmed'){
+                        $event['result']='WLED-Preset '.$j['preset'].' am Controller bestätigt';
+                        $j['confirmed']=$actual;
+                        if($j['offAfter']){$j['phase']='settle';$j['due']=$now+2;$j['offAt']=$now+$j['offAfter'];}
+                        else $finish=true;
+                    }else{
+                        $event['result']=$decision==='timeout'?'WLED-Preset nicht rechtzeitig bestätigt':'WLED-Preset nach zwei Wiederholungen abweichend';
+                        $finish=true;
+                    }
+                }elseif($j['phase']==='settle'){
+                    IAHDynamicScenes126::check(!$t['protect'],'Ausschalt-/Badschutz');
+                    $j['baseline']=IAHSceneFollowup129::snapshot($j['ids'],$read);
+                    IAHDynamicScenes126::check($j['baseline']!==null&&$j['baseline'][$j['ids']['power']][0]===true,'EIN-Rückmeldung fehlt');
+                    $j['phase']='off';$j['due']=$j['offAt'];
+                    $event=['result'=>'Automatisch AUS geplant','target'=>$j['name'],'offAt'=>$j['offAt']];
+                }else{
+                    IAHDynamicScenes126::check($now<=$j['due']+15,'Ausschaltzeit überschritten');
+                    IAHDynamicScenes126::check(!$t['protect'],'Ausschalt-/Badschutz');
+                    IAHDynamicScenes126::check(IAHSceneFollowup129::snapshot($j['ids'],$read)===$j['baseline'],'Lampenwerte seit Szene geändert');
+                    if($j['address']!==''&&isset($j['confirmed'])){
+                        $actual=IAHSceneFollowup129::read($j['address']);
+                        IAHDynamicScenes126::check($actual!==null&&$actual['on']&&$actual['ps']===$j['preset'],'WLED-Zustand geändert oder nicht erreichbar');
+                    }
+                    $this->sceneSend126($j['ids']['power'],false,$sent);
+                    $event=['result'=>'Automatisch AUS angefordert','target'=>$j['name'],'offAfter'=>$j['offAfter']];$finish=true;
+                }
+            }catch(Throwable $e){$finish=true;$event=['result'=>'Szenen-Nachlauf beendet · '.$e->getMessage(),'target'=>$j['name']];}
+            if(isset($event['result'])){
+                $result=$event['result'];unset($event['result']);
+                $this->sceneEvent126($state,$j['sceneName'],$j['source'],$result,$event+['sent'=>$sent]);
+            }
+            $actions+=count($sent);
+            if($finish)unset($state['follow129'][$target]);else $state['follow129'][$target]=$j;
+        }
+        return $actions;
+    }
+
     private function sceneTick126(array $cat,array $rows,string $hash,array $mode,bool $allow):array
     {
         if(!IPS_SemaphoreEnter($this->sceneLock126(),100))return ['reason'=>'Szenensteuerung beschäftigt'];
@@ -217,7 +316,14 @@ trait IAHSceneRuntime126
                 foreach($check['checks'] as $id=>[$name,$role,$sid]){
                     $v=IAHLightingCatalog::value((int)$sid);$expected=$check['writes'][$id];
                     $fresh=($v['updated']??0)>$check['at']&&$sid!==0;
-                    $feedback[]=['name'=>$name,'role'=>$role,'id'=>$sid,'expected'=>$expected,'actual'=>$v['value']??null,'updated'=>$v['updated']??0,
+                    $direct=$role==='preset'&&($state['presetFeedback129'][$id]['at']??0)>=$check['at']?($state['presetFeedback129'][$id]??[]):[];
+                    if($direct){
+                        $actual=$direct['actual']['ps']??null;
+                        $feedback[]=['name'=>$name,'role'=>$role,'id'=>$sid,'expected'=>$expected,'actual'=>$actual,'updated'=>$direct['at'],
+                            'result'=>$actual===null?'WLED nicht erreichbar':($actual===$expected?'WLED-Istwert bestätigt':'WLED-Istwert abweichend')];
+                        continue;
+                    }
+                    $feedback[]=['name'=>$name,'role'=>$role,'id'=>$sid,'expected'=>$expected,'actual'=>$role==='preset'?null:($v['value']??null),'updated'=>$v['updated']??0,
                         'result'=>$role==='preset'?'Preset angefordert, keine unabhängige Rückmeldung':(!$fresh?'Keine neuere Meldung':(($v['value']??null)===$expected?'Wert stimmt überein':'Abweichung'))];
                 }
             }
@@ -284,9 +390,10 @@ trait IAHSceneRuntime126
                 $items[$key]['reason']=$this->sceneExecute126($key,$scenes[$key],$rows,$state,'Automatik',$targets);
                 $actions+=count($state['history'][0]['sent']??[]);
             }
+            if($allow)$actions+=$this->sceneFollowups129($state,$scenes,$targets,$mode);
             if($allow){$this->WriteAttributeString('SceneState126',IAHLightingCatalog::json($state));$this->scenePendingTimer128($state);}
             return ['items'=>array_values($items),'actionsEnabled'=>$armed,'autoEnabled'=>$auto,'deviceActions'=>$actions,
-                'feedback'=>$feedback,'history'=>$state['history'],'holds'=>$state['holds'],'pending'=>$state['pending']];
+                'feedback'=>$feedback,'history'=>$state['history'],'holds'=>$state['holds'],'pending'=>$state['pending'],'followups'=>array_values($state['follow129'])];
         }catch(Throwable $e){return ['reason'=>$e->getMessage()];}
         finally{IPS_SemaphoreLeave($this->sceneLock126());}
     }
@@ -303,9 +410,10 @@ trait IAHSceneRuntime126
         foreach($feedback as &$v)foreach(['expected','actual'] as $k)$v[$k]=json_encode($v[$k]??null);
         unset($v);
         return [['type'=>'ExpansionPanel','caption'=>'Dynamische Lichtszenen · PROD','expanded'=>true,'items'=>[
-            ['type'=>'Label','name'=>'SceneStatus126','caption'=>$report['reason']??('Szenen '.count($report['items']??[]).' · ausstehend '.count($report['pending']??[]).' · angeforderte Aktionen im Zyklus '.($report['deviceActions']??0))],
+            ['type'=>'Label','name'=>'SceneStatus126','caption'=>$report['reason']??('Szenen '.count($report['items']??[]).' · ausstehend '.count($report['pending']??[]).' · Nachläufe '.count($report['followups']??[]).' · angeforderte Aktionen im Zyklus '.($report['deviceActions']??0))],
             $list('ScenePlans126','Auslöser und Sperren',['name'=>'Szene','period'=>'Profil','trigger'=>'Auslöser','count'=>'Lampen','reason'=>'Befund'],$report['items']??[]),
             $list('SceneEvents126','Letzte 30 Vorgänge',['time'=>'Zeit','name'=>'Szene','source'=>'Auslöser','result'=>'Ergebnis'],$report['history']??[]),
+            $list('SceneFollowups129','Aktive Preset-Prüfungen und Ausschaltzeiten',['name'=>'Lampe','phase'=>'Phase','preset'=>'Soll-Preset','retries'=>'Wiederholungen','offAfter'=>'AUS (s)'],$report['followups']??[]),
             $list('SceneFeedback126','Soll und letzte Rückmeldung',['name'=>'Lampe','role'=>'Funktion','id'=>'Variable','expected'=>'Soll','actual'=>'Ist','result'=>'Befund'],$feedback)
         ]]];
     }

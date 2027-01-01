@@ -43,7 +43,7 @@ class IPSAdaptiveLighting extends IPSModule
         $this->sceneButtons126([]);
         $this->SetTimerInterval('ScenePending128',0);
         $state=json_decode($this->ReadAttributeString('SceneState126'),true)?:[];
-        unset($state['pending'],$state['previous']);
+        unset($state['pending'],$state['previous'],$state['follow129']);
         $this->WriteAttributeString('SceneState126',json_encode($state));
         $this->SetTimerInterval('Analyse',$this->ReadPropertyBoolean('Active')?max(5,min(60,$this->ReadPropertyInteger('Interval')))*1000:0);
         if (!$this->ReadPropertyBoolean('Active')) {

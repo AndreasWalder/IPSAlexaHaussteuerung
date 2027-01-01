@@ -27,6 +27,8 @@ final class RCCSceneForm128
         'ct'=>'Nur bei Farbtemperatur: 153–500 Mired; kleinere Werte kälter, größere wärmer. Standard 370, 0 nicht zulässig.',
         'preset'=>'Nur bei WLED-Preset: gespeicherte Presetnummer 1–250. Standard 1, 0 nicht zulässig. Helligkeit/Farbe werden nicht separat überschrieben.',
         'effect'=>'Nur bei WLED-Effekt: Effektindex 0–255. 0 = Effektindex 0, kein Deaktivieren der Szene.',
+        'offAfter'=>'0 = kein automatisches AUS. 5–3600 Sekunden nach Ausführung bzw. bestätigtem Preset. Nur ungeschützte Hue/WLED-Ziele; keine gemeinsame KNX-Versorgung abschalten. Bei neuer Szene oder geänderter Rückmeldung wird abgebrochen.',
+        'wledAddress'=>'Lokale IPv4 des exakt ausgewählten WLED-Controllers (z. B. aus der WLED-App); leer = keine echte Preset-Bestätigung, konservative Startwartezeit. Nur lesender Zugriff auf /json/state; bei Abweichung höchstens zwei Wiederholungen über Symcon.',
         'rebind'=>'Nur aktivieren, wenn die neue Zuordnung fachlich geprüft wurde. Übernimmt die aktuell ermittelte Zielsignatur beim Speichern.'
     ];
     public static function help(string $key,string $label):array
@@ -47,7 +49,7 @@ final class RCCSceneForm128
     {
         $rows=[];
         foreach($lamps as $uid=>$l){
-            $l['uid']=(string)$uid;$l['rebind']=false;
+            $l['uid']=(string)$uid;$l['rebind']=false;$l['offAfter']??=0;$l['wledAddress']??='';
             $l['color']=self::rgb($l['color']??0);
             unset($l['signature']);$rows[]=$l;
         }
@@ -71,6 +73,10 @@ final class RCCSceneForm128
             IAHDynamicScenes126::check(is_string($target)&&($sameTarget||isset($targets[$target])),'Ziel nicht verfügbar');
             $entry=['uid'=>$uid,'target'=>$target,'type'=>$l['type']??'on','percent'=>$l['percent']??0,
                 'color'=>self::rgb($l['color']??0),'ct'=>$l['ct']??370,'preset'=>$l['preset']??1,'effect'=>$l['effect']??0];
+            foreach(['offAfter'=>0,'wledAddress'=>''] as $k=>$default){
+                $value=$l[$k]??$old[$k]??$default;
+                if($value!==$default||array_key_exists($k,$old))$entry[$k]=$value;
+            }
             $entry['signature']=$sameTarget?($old['signature']??''):$targets[$target]['signature'];
             // Keep the existing representation when the numeric RGB value did
             // not change, except when correcting a legacy integer RGB action.

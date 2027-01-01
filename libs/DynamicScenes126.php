@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/SmartOff117.php';
 require_once __DIR__.'/SmartLightingStatus.php';
 require_once __DIR__.'/LivingRoomHue124.php';
+require_once __DIR__.'/SceneFollowup129.php';
 
 final class IAHDynamicScenes126
 {
@@ -34,7 +35,8 @@ final class IAHDynamicScenes126
     static function native(int $instance,string $name,array $feeds,bool $protect,int $wait=10,int $online=0):array
     {
         $module=IPS_GetInstance($instance)['ModuleInfo']['ModuleName'];
-        $map=strcasecmp($module,'WLED')===0?['Wled_State'=>'power','Master_Brightness'=>'dim','Primary_Color'=>'rgb','Entire_Preset'=>'preset','Effect_index'=>'effect']:
+        $wled=strcasecmp($module,'WLED')===0;
+        $map=$wled?['Wled_State'=>'power','Master_Brightness'=>'dim','Primary_Color'=>'rgb','Entire_Preset'=>'preset','Effect_index'=>'effect']:
             ['on'=>'power','brightness'=>'dim','color'=>'rgb','color_temperature'=>'ct'];
         $ids=[];$scale=0;
         foreach(IPS_GetChildrenIDs($instance) as $id){
@@ -43,7 +45,7 @@ final class IAHDynamicScenes126
             if($role==='dim'&&!($scale=self::scale($id)))continue;
             $ids[$role]=$id;
         }
-        return compact('name','ids','feeds','protect','wait','online','scale','instance');
+        return compact('name','ids','feeds','protect','wait','online','scale','instance','wled');
     }
     static function targets(array $rows):array
     {
@@ -151,13 +153,23 @@ final class IAHDynamicScenes126
     static function plan(array $s,array $targets,bool $auto):array
     {
         self::check(!empty($s['lamps']),'Keine Lampen in der Szene');
-        $writes=[];$feeds=[];$names=[];$checks=[];$wait=0;$online=[];$members=[];
+        $writes=[];$feeds=[];$names=[];$checks=[];$wait=0;$online=[];$members=[];$follow=[];
         foreach($s['lamps'] as $l){
             $key=$l['target'];$t=$targets[$key]??null;
             self::check($t&&$t['signature']===($l['signature']??''),'Zuordnung geändert – Lampe erneut auswählen');
             $m=$l['type'];$ids=$t['ids'];$name=$t['name'];$names[]=$name;
             self::check(isset(self::TYPES[$m])&&!isset($members[$key]),$name.' doppelt oder ungültig');
             $members[$key]=true;
+            $off=$l['offAfter']??0;$address=$l['wledAddress']??'';
+            self::check(is_int($off)&&($off===0||($off>=5&&$off<=3600)),'Automatisch AUS: 0 oder 5–3600 Sekunden');
+            self::check(is_string($address)&&($address===''||(!empty($t['wled'])&&IAHSceneFollowup129::privateAddress($address))),$name.' · lokale WLED-IPv4 prüfen');
+            self::check(!$off||($m!=='off'&&!$t['protect']&&!empty($t['instance'])&&!empty($ids['power'])),$name.' · automatisches AUS nur bei ungeschütztem Hue/WLED-Ziel');
+            // The address is opt-in and specific to the selected native target.
+            // No fallback to a guessed IP or to the MQTT command value.
+            if($m==='preset'&&!empty($t['wled'])&&$address===''&&$t['feeds'])$wait=max($wait,15);
+            if($off||$m==='preset'&&!empty($t['wled']))$follow[$key]=['target'=>$key,'signature'=>$t['signature'],'name'=>$name,
+                'ids'=>$ids,'feeds'=>$t['feeds'],'address'=>$address,'preset'=>$m==='preset'?$l['preset']:null,'offAfter'=>$off];
+
             self::check(!$auto||!$t['protect']||!in_array($m,['off','preset','effect'],true),$name.' · Ausschalt-/Badschutz');
             $v=$l['percent'];self::check(is_int($v)&&$v>=0&&$v<=100,'Helligkeit 0–100');
             $steps=[];
@@ -191,7 +203,7 @@ final class IAHDynamicScenes126
         foreach($feeds as $cmd)self::check(!$cmd||!isset($writes[$cmd]),'Versorgung nicht zusätzlich als Lampe schalten');
         self::check(!isset($members['n41087'])||(!isset($members['n31672'])&&!isset($members['n42353'])),'Küche: Gruppe und Einzellicht überlappen');
         self::check(empty($s['button'])||(!isset($writes[$s['button']])&&!isset($feeds[$s['button']])&&!in_array($s['button'],$feeds,true)),'Taster ist zugleich Ziel');
-        return compact('writes','feeds','names','checks','wait','online');
+        return compact('writes','feeds','names','checks','wait','online','follow');
     }
 
     static function isPowerTrigger127(array $s):bool

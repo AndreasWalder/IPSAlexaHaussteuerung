@@ -33,8 +33,8 @@ trait RCCSceneEditor126
             foreach($scenes as $s)foreach($s['lamps'] as $l)$opts[$l['target']]??='Nicht mehr zugeordnet · '.$l['target'];
             $fields=['target'=>['Lampe',$select($opts)],'type'=>['Aktion',$select(IAHDynamicScenes126::TYPES)],
                 'percent'=>['Helligkeit %',$number(0,100)],'color'=>['Farbe',['type'=>'SelectColor','allowTransparent'=>false]],
-                'ct'=>['Farbtemperatur (Mired)',$number(153,500)],'preset'=>['Preset Nr.',$number(1,250)],'effect'=>['Effekt Nr.',$number(0,255)],'rebind'=>['Zuordnung neu bestätigen',$bool]];
-            $defaults=['target'=>array_key_first($opts)??'','type'=>'on','percent'=>0,'color'=>0xFFBB66,'ct'=>370,'preset'=>1,'effect'=>0,'rebind'=>false];
+                'ct'=>['Farbtemperatur (Mired)',$number(153,500)],'preset'=>['Preset Nr.',$number(1,250)],'effect'=>['Effekt Nr.',$number(0,255)],'offAfter'=>['Automatisch AUS (s)',$number(0,3600)],'wledAddress'=>['WLED IPv4 (Rückmeldung)',$text],'rebind'=>['Zuordnung neu bestätigen',$bool]];
+            $defaults=['target'=>array_key_first($opts)??'','type'=>'on','percent'=>0,'color'=>0xFFBB66,'ct'=>370,'preset'=>1,'effect'=>0,'offAfter'=>0,'wledAddress'=>'','rebind'=>false];
             $columns=static function($fields,$defaults,$visible){
                 $cols=[['name'=>'uid','caption'=>'ID','visible'=>false,'add'=>'','save'=>true]];
                 foreach($fields as $k=>[$label,$edit])$cols[]=['name'=>$k,'caption'=>$label,'visible'=>isset($visible[$k]),'width'=>$visible[$k]??'0px','add'=>$defaults[$k],'edit'=>$edit,'save'=>true];
@@ -45,7 +45,7 @@ trait RCCSceneEditor126
                 return $items;
             };
             $lampList=['type'=>'List','name'=>'SceneLamps128','caption'=>'Lampen und Aktionen dieser Szene','add'=>true,'delete'=>true,'rowCount'=>15,
-                'columns'=>$columns($fields,$defaults,['target'=>'auto','type'=>'120px','percent'=>'100px','color'=>'75px','ct'=>'110px','preset'=>'90px','effect'=>'90px']),
+                'columns'=>$columns($fields,$defaults,['target'=>'auto','type'=>'120px','percent'=>'100px','color'=>'75px','ct'=>'110px','preset'=>'90px','effect'=>'90px','offAfter'=>'120px']),
                 'form'=>$form($fields),'values'=>[]];
             $cols=$columns($header,IAHDynamicScenes126::DEFAULTS,['room'=>'135px','name'=>'auto','period'=>'90px','trigger'=>'165px','hold'=>'100px','enabled'=>'100px']);
             $cols[]=['name'=>'SceneLamps128','visible'=>false,'add'=>[],'edit'=>['type'=>'List'],'save'=>true];
@@ -59,7 +59,7 @@ trait RCCSceneEditor126
                     ['type'=>'ColumnLayout','items'=>$form($header)],
                     ['type'=>'ColumnLayout','items'=>[$lampList,
                         ['type'=>'Label','caption'=>'Lampen hier hinzufügen, bearbeiten oder entfernen. OK im Szenendialog speichert alles gemeinsam in EDIT. Abbrechen verwirft alle Änderungen.'],
-                        ['type'=>'Label','caption'=>'WLED-Preset: Aktion WLED-Preset wählen, nicht EIN. Bei Dimmen muss Prozent größer als 0 sein.'],
+                        ['type'=>'Label','caption'=>'WLED-Preset: Aktion WLED-Preset wählen, nicht EIN. Bei Dimmen muss Prozent größer als 0 sein. WLED IPv4 für echte Preset-Bestätigung, optional Automatisch AUS in Sekunden.'],
                         ['type'=>'Label','caption'=>'Bei Änderungen der Lampen einer bereits freigegebenen Szene anschließend Freigabe erneut bestätigen.']]]]]]];
             // Save only the parent dialog. The nested list has no write callbacks.
             $pairs=['"uid"=>($Scenes126["uid"]??"")','"lamps128"=>($Scenes126["SceneLamps128"]??null)'];
@@ -124,7 +124,8 @@ trait RCCSceneEditor126
                 $dynamic=$report['dynamicScenes126']??[];
                 $out['lastAnalysis']=['at'=>$report['at']??null,'items'=>array_values(array_filter($dynamic['items']??[],static fn($r)=>($r['key']??'')===$key)),
                     'history'=>array_values(array_filter($dynamic['history']??[],static fn($r)=>($r['name']??'')===$scene['name'])),
-                    'pending'=>array_intersect_key($dynamic['pending']??[],array_flip([$key,'edit:'.$key]))];
+                    'pending'=>array_intersect_key($dynamic['pending']??[],array_flip([$key,'edit:'.$key])),
+                    'followups'=>array_values(array_filter($dynamic['followups']??[],static fn($r)=>in_array($r['key']??'',[$key,'edit:'.$key],true)))];
             }catch(Throwable $e){$out['warnings'][]='Lichtdiagnose · '.$e->getMessage();}
         }else $out['warnings'][]='Keine eindeutige Lichtsteuerungsinstanz';
         return $out;
@@ -193,6 +194,7 @@ trait RCCSceneEditor126
                     $lines=['Vorschau ohne Geräteaktion'];
                     foreach($plan['feeds'] as $id=>$cmd)$lines[]='Versorgung #'.$id.' · '.($cmd?'bei Bedarf EIN über #'.$cmd:'extern einschalten');
                     foreach($plan['writes'] as $id=>$v)$lines[]=$plan['checks'][$id][0].' · '.$plan['checks'][$id][1].' #'.$id.' → '.json_encode($v);
+                    foreach($plan['follow'] as $j)$lines[]=$j['name'].' · '.($j['preset']!==null?($j['address']!==''?'Preset-Istwertprüfung':'Preset ohne unabhängige Bestätigung'):'').' · AUS nach '.$j['offAfter'].' s (0 = aus)';
                     echo implode("\n",$lines);return;
                 }
                 [$live]=IAHLightingCatalog::read($prod);
