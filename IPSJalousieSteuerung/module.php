@@ -1466,7 +1466,7 @@ class IPSJalousieSteuerung extends IPSModule
             ['type'=>'Label','caption'=>'Szenen und Jalousien per Drag & Drop verschieben. Fahrstarts einer Szene erfolgen von oben nach unten. Ohne Mitglieder bleibt die Szene ein Entwurf.'],
             ['type'=>'Label','caption'=>'Nur „Eigene Werte“ verwendet die beiden Prozentfelder. Lamelle -1 lässt sie unverändert, 0 ist ein echtes Ziel. Wintergarten-Tür nur nach ausdrücklicher Auswahl.'],
             ['type'=>'List','name'=>'ScenePrograms','caption'=>'Szenen','rowCount'=>max(8,count($cloneOptions)-1),'changeOrder'=>true,'add'=>true,'delete'=>true,'columns'=>[
-                $nameColumn,['name'=>'aliases','caption'=>'Alternative Sprachbefehle','width'=>'200px','add'=>'','edit'=>['type'=>'ValidationTextBox']],['name'=>'members','caption'=>'Jalousien und Ziele','width'=>'auto','save'=>true,'add'=>[],'edit'=>$memberList]]],
+                $nameColumn,['name'=>'members','caption'=>'Jalousien und Ziele','width'=>'auto','save'=>true,'add'=>[],'edit'=>$memberList],['name'=>'aliases','caption'=>'Alternative Sprachbefehle','width'=>'200px','add'=>'','edit'=>['type'=>'ValidationTextBox']]]],
             ['type'=>'PopupButton','caption'=>'Gespeicherte Szene klonen','popup'=>[
                 'caption'=>'Szene klonen','items'=>[
                     ['type'=>'Select','name'=>'IJSCloneSource','caption'=>'Ursprungsszene','options'=>$cloneOptions,'value'=>''],

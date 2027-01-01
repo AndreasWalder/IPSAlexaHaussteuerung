@@ -2818,8 +2818,19 @@ PHP;
                         IPS_LogMessage('Alexa','KIHouseController nicht erneuert: Bewässerungsabfrage fehlt.');
                         return (int)$id;
                     }
+                    // The generated IPS script cannot resolve module-relative require_once paths.
+                    $season=file_get_contents(dirname(__DIR__).'/libs/IrrigationSeason120.php');
+                    $season=is_string($season)?preg_replace('/^<\?php\s*declare\(strict_types=1\);\s*/','',$season):null;
+                    $seasonRequire="require_once dirname(__DIR__,3).'/libs/IrrigationSeason120.php';";
+                    if(!is_string($season)||!str_contains($season,'final class IAHIrrigationSeason120')
+                        ||substr_count($irrigation,$seasonRequire)!==1){
+                        IPS_LogMessage('Alexa','KIHouseController nicht erneuert: Bewässerung-Saison fehlt.');
+                        return (int)$id;
+                    }
+                    $irrigation=str_replace($seasonRequire,'',$irrigation);
                     $content=str_replace('// IAH_IRRIGATION_QUERY_ENGINE_INSERT',
-                        "if (!class_exists('IAHIrrigationQuery', false)) {\n".$irrigation."\n}",$content);
+                        "if (!class_exists('IAHIrrigationSeason120', false)) {\n".$season."\n}\n"
+                        ."if (!class_exists('IAHIrrigationQuery', false)) {\n".$irrigation."\n}",$content);
                 }
                 $content = IAHSymconScriptSource::normalize($content);
                 IPS_SetScriptContent($id, $content);
