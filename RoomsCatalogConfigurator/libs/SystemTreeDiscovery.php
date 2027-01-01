@@ -350,6 +350,6 @@ final class RCCSystemTreeDiscovery
             'domain'=>'bewaesserung','kiEnabled'=>true,'points'=>$points,'controllers'=>array_keys($controllers),
             'scripts'=>$scripts,'events'=>$events,'actuators'=>$actuators,'zoneNames'=>$zoneNames,
             'notes'=>array_values(array_unique($notes)),'historySignals'=>[],
-            'voiceActions'=>[],'winterFromMonth'=>11,'winterUntilMonth'=>3];
+            'voiceActions'=>[],'winterFromMonth'=>10,'winterFromDay'=>15,'winterUntilMonth'=>4,'winterUntilDay'=>30];
     }
 }

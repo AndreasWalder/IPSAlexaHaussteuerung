@@ -7,6 +7,7 @@ require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
 require_once __DIR__.'/../libs/DiagnosticSnapshot107.php';
+require_once __DIR__.'/../libs/IrrigationDiagnostics120.php';
 require_once __DIR__.'/../libs/LightingReview109.php';
 require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 require_once __DIR__.'/../libs/LegacyMaintenance110.php';
@@ -252,7 +253,7 @@ class IPSHomeDiagnostics extends IPSModule
                 $result['findings']=array_merge($result['findings'],$blindReport['findings']);
                 $result['variables']=array_merge($result['variables'],$blindReport['variables']);
             }catch(Throwable $e){if(self::lostInterface($e))throw $e;$result['jalousien']=['state'=>'unavailable','deviceActions'=>0];}
-            $result['variables']=array_values(array_unique($result['variables']));
+            $result['variables']=array_values(array_unique(array_merge($result['variables'],IAHIrrigationDiagnostics120::ids($catalog))));
             // Only observe catalog-derived lighting/sensor/blind variables.
             $subscription=$this->subscribe($result['variables']);
             $knx=IAHHomeDiagnosticsCore::knx($result['variables']);
@@ -331,6 +332,10 @@ class IPSHomeDiagnostics extends IPSModule
             $state=$journal->aggregate($state,time(),(bool)($knxData['gap']??false),1024*1024,$scope);
             $this->WriteAttributeString('AggregateState',IAHLightingCatalog::json(['hash'=>$scopeHash,'state'=>$state]));
             $result['statistics']=IAHDiagnosticJournal::statistics($state,time());
+            try {
+                $result['irrigation']=IAHIrrigationDiagnostics120::collect($catalog,$knx,$state,$samples,$now,(bool)($knxData['gap']??false));
+                $result['findings']=array_merge($result['findings'],$result['irrigation']['findings']);
+            }catch(Throwable $e){$result['irrigation']=['state'=>'unavailable','error'=>$e->getMessage(),'deviceActions'=>0];}
             $result['knxTrafficHotspots']=IAHUnifiedHouseDiagnostics::trafficHotspots($result['statistics'],$samples['knx'],$now);
             $this->storeDiagnostic('Statistics',$result['statistics']);
             $feedback=IAHHomeDiagnosticsCore::feedback($result['items'],$knx['instances'],$samples['knx']);
@@ -344,7 +349,7 @@ class IPSHomeDiagnostics extends IPSModule
             $result['jalousieController']=$blindController['report']??null;
             $result['houseMode']=IAHHouseMode::current();
             unset($adaptive['report'],$status['report'],$blindController['report']);
-            $result['moduleSnapshots']=['adaptiveLighting'=>$adaptive,'lightingStatus'=>$status,'jalousieSteuerung'=>$blindController];
+            $result['moduleSnapshots']=['adaptiveLighting'=>$adaptive,'lightingStatus'=>$status,'jalousieSteuerung'=>$blindController,'irrigation'=>['systems'=>$result['irrigation']['systems']??[],'state'=>$result['irrigation']['state']??'observed']];
             if(!in_array($result['variableObservation']['state'],['registrations_missing','metadata_ahead_of_observations','callback_without_journal'],true))
                 $result['findings']=array_merge($result['findings'],IAHHomeDiagnosticsCore::correlations($rows,$samples['variable'],time(),$result['items']));
             $unmapped=[];
@@ -439,7 +444,7 @@ class IPSHomeDiagnostics extends IPSModule
             $report['blindKnx']=IJSBlindTelegramWindow::evidence(json_decode($this->GetBuffer('BlindKnx'),true)?:[],
                 $report['jalousieController']['recentCommands']??[],time());
             unset($adapt['report'],$status['report'],$blindController['report']);
-            $report['moduleSnapshots']=['adaptiveLighting'=>$adapt,'lightingStatus'=>$status,'jalousieSteuerung'=>$blindController];
+            $report['moduleSnapshots']=['adaptiveLighting'=>$adapt,'lightingStatus'=>$status,'jalousieSteuerung'=>$blindController,'irrigation'=>['systems'=>$report['irrigation']['systems']??[],'state'=>$report['irrigation']['state']??'observed']];
             $room=trim($this->ReadPropertyString('ReportRoom'));
             $roomReport=null;
             if($room!=='')try{$roomReport=json_decode($this->ExportRoom($room),true);}catch(Throwable $e){$roomReport=['state'=>'unavailable','room'=>$room];}
@@ -857,6 +862,10 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'List','name'=>'FindingPreview','caption'=>'Diagnosehinweise','rowCount'=>12,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['severity'=>'Bewertung','code'=>'Prüfung','room'=>'Raum','device'=>'Gerät','object'=>'Objekt-ID','note'=>'Hinweis']),'values'=>$findings],
             ['type'=>'Label','caption'=>'Jalousiesteuerung: '.($report['moduleSnapshots']['jalousieSteuerung']['state']??'nicht verfügbar').' | Hausmodus: '.($report['houseMode']['mode']??($report['jalousieController']['houseMode']??'unbekannt')).' (nur gelesen)'],
+            ['type'=>'Label','caption'=>'Bewässerung (passiv): '.count($report['irrigation']['systems']??[]).' Anlage(n) | erfasste KNX-Zeilen: '.($report['irrigation']['traffic']['totals']['knx']??'unbekannt').' | Keine Geräteaktion'],
+            ...array_map(static function($sys){$texts=[];foreach($sys['controllers']??[] as $id=>$d)$texts[]='#'.$id.' '.($d['text']??$d['state']);return ['type'=>'Label','caption'=>($sys['title']??'Bewässerung').': '.(!empty($sys['winter'])?'WINTERSPERRE':'Saisonfreigabe').' | '.implode(' | ',$texts)];},array_values($report['irrigation']['systems']??[])),
+            ['type'=>'List','name'=>'Irrigation120','caption'=>'Bewässerung – Pumpe, Kreise, Status und KNX-Zuordnung','rowCount'=>18,'add'=>false,'delete'=>false,
+                'columns'=>$columns(['device'=>'Gerät/Variable','id'=>'ID','ga'=>'KNX-GA','state'=>'Wert','note'=>'Prüfung']),'values'=>array_map(static fn($r)=>array_intersect_key($r,array_flip(['device','id','ga','state','note'])),$report['irrigation']['rows']??[])],
             ['type'=>'List','name'=>'JalousiePreview','caption'=>'Jalousien – passive Zuordnung und Istwerte','rowCount'=>10,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['room'=>'Raum','device'=>'Jalousie','position'=>'Istwert','feedbackGA'=>'Positions-GA','commandGA'=>'Befehl-GA','catalogGA'=>'Katalog-GA','channel'=>'Kanalabgleich','stop'=>'Stop-Prüfung','note'=>'Prüfhinweise']),'values'=>$blindRows],
             ['type'=>'List','name'=>'FeedbackPreview','caption'=>'Rückmeldung und Beobachtungsbasis','rowCount'=>10,'add'=>false,'delete'=>false,

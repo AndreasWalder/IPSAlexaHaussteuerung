@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__,2).'/libs/IrrigationSeason120.php';
 
 trait RCCSystemTreeEditorTrait
 {
@@ -335,7 +336,7 @@ trait RCCSystemTreeEditorTrait
                         $source['points'][$pid]['unit']=$p['manualUnit'];
                 }
             }
-            foreach (['title','winterFromMonth','winterUntilMonth','kiEnabled'] as $field)
+            foreach (['title','winterFromMonth','winterFromDay','winterUntilMonth','winterUntilDay','kiEnabled'] as $field)
                 if (isset($old[$field]))$source[$field]=$old[$field];
             foreach ((array)($old['voiceActions']??[]) as $pid)
                 if (!empty($source['points'][$pid]['actionCandidate'])&&self::systemTreeSamePoint($old['points'][$pid]??[],$source['points'][$pid]))
@@ -347,6 +348,7 @@ trait RCCSystemTreeEditorTrait
             if ($pid>0&&isset($source['points'][$pid])&&self::systemTreeSamePoint($old['points'][$pid]??[],$source['points'][$pid]))
                 $source['historySignals']['pumpId']=$pid;
             foreach ($source['excludedPoints'] as $pid=>$label)self::removeSystemTreePoint($source,(int)$pid);
+            if(IAHIrrigationSeason120::target($source))$source=array_replace($source,IAHIrrigationSeason120::FIELDS);
             $catalog['dataSources'][$key]=$source;
             $backup=$this->saveSystemTreeEdit($id,$original,$catalog);
             $this->refreshSystemTreeCatalog();
@@ -426,6 +428,7 @@ trait RCCSystemTreeEditorTrait
                 || min($from,$until)<1 || max($from,$until)>12)throw new RuntimeException('Anlage oder Wintermonate ungültig.');
             $s=&$catalog['dataSources'][$key];
             $s['winterFromMonth']=$from;$s['winterUntilMonth']=$until;$s['kiEnabled']=$enabled;
+            if(IAHIrrigationSeason120::target($s))$s=array_replace($s,IAHIrrigationSeason120::FIELDS);
             $title=trim($title);
             if (mb_strlen($title)>100)throw new RuntimeException('Der Anlagenname darf höchstens 100 Zeichen enthalten.');
             if ($title!=='')$s['title']=$title;
@@ -737,10 +740,16 @@ trait RCCSystemTreeEditorTrait
                 ['type'=>'Label','caption'=>'Die Speichern-Schaltflächen schreiben direkt nach EDIT. OK schließt das Fenster und aktualisiert die Geräteübersicht.'],
                 ['type'=>'ValidationTextBox','name'=>'SystemTitle','caption'=>'Anlagenname','value'=>$s['title']],
                 ['type'=>'CheckBox','name'=>'SystemReadEnabled','caption'=>'Anlage für Alexa-Hausfragen verwenden','value'=>$s['kiEnabled']],
-                ['type'=>'NumberSpinner','name'=>'SystemWinterFrom','caption'=>'Winter ab Monat (1–12)','minimum'=>1,'maximum'=>12,'value'=>$s['winterFromMonth']],
-                ['type'=>'NumberSpinner','name'=>'SystemWinterUntil','caption'=>'Winter bis einschließlich Monat (1–12)','minimum'=>1,'maximum'=>12,'value'=>$s['winterUntilMonth']],
-                ['type'=>'Button','caption'=>'Anlageneinstellungen nach EDIT speichern','onClick'=>
-                    'RCC_SaveSystemTreeSettings($id, '.$qkey.', (int)$SystemWinterFrom, (int)$SystemWinterUntil, (bool)$SystemReadEnabled, (string)$SystemTitle);'],
+                ...(IAHIrrigationSeason120::target($s)?[
+                    ['type'=>'Label','caption'=>'IPSBewaesserung: Wintersperre 15.10.–30.04. (inklusive); Freigabe 01.05.–14.10.'],
+                    ['type'=>'Button','caption'=>'Anlageneinstellungen nach EDIT speichern','onClick'=>
+                        'RCC_SaveSystemTreeSettings($id, '.$qkey.', 10, 4, (bool)$SystemReadEnabled, (string)$SystemTitle);']
+                ]:[
+                    ['type'=>'NumberSpinner','name'=>'SystemWinterFrom','caption'=>'Winter ab Monat (1–12)','minimum'=>1,'maximum'=>12,'value'=>$s['winterFromMonth']??10],
+                    ['type'=>'NumberSpinner','name'=>'SystemWinterUntil','caption'=>'Winter bis einschließlich Monat (1–12)','minimum'=>1,'maximum'=>12,'value'=>$s['winterUntilMonth']??4],
+                    ['type'=>'Button','caption'=>'Anlageneinstellungen nach EDIT speichern','onClick'=>
+                        'RCC_SaveSystemTreeSettings($id, '.$qkey.', (int)$SystemWinterFrom, (int)$SystemWinterUntil, (bool)$SystemReadEnabled, (string)$SystemTitle);']
+                ]),
                 ['type'=>'Label','caption'=>$inventory===null
                     ? 'Kein eindeutiges Archiv gefunden. Bei mehreren Archiven das Archiv für Hausabfragen im Alexa-Modul wählen.'
                     : 'Archiv #'.$archiveId.' automatisch geprüft. Eindeutige archivierte Rückmeldungen werden automatisch verwendet.'],
@@ -897,9 +906,54 @@ trait RCCSystemTreeEditorTrait
             'scheduleValue'=>'Schaltzeit / Zeitplan',default=>$role};
     }
 
+    /** Target-only migration of both independent snapshots, never publish EDIT wholesale. */
+    private function synchronizeIrrigationSeason120(): string
+    {
+        $prod=$this->ReadPropertyInteger('RoomsCatalogScriptID');
+        $edit=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');
+        if($prod<=0||$edit<=0||$prod===$edit||!IPS_ScriptExists($prod)||!IPS_ScriptExists($edit))
+            return 'EDIT/PROD noch nicht konfiguriert.';
+        $lock='RCCIrrigationSeason120_'.min($prod,$edit).'_'.max($prod,$edit);
+        if(!IPS_SemaphoreEnter($lock,1000))throw new RuntimeException('Saisonabgleich beschäftigt.');
+        $old=[];$new=[];$backup=[];$written=[];
+        try{
+            foreach([$edit=>'EDIT',$prod=>'PROD'] as $id=>$kind){
+                $old[$id]=IPS_GetScriptContent($id);
+                $catalog=IAHVoiceRuleLiteralReader::read($old[$id]);
+                if(!is_array($catalog))throw new RuntimeException($kind.' ist kein statischer Katalog.');
+                $updated=IAHIrrigationSeason120::migrate($catalog);
+                if($updated!==$catalog)$new[$id]=$this->encodeVerifiedStaticCatalog($updated);
+            }
+            if(!$new)return 'Bewässerungssaison: bereits synchron oder Anlage #52811 nicht vorhanden.';
+            foreach($new as $id=>$content){
+                $backup[$id]=RCCBackupRotation::create($id,$old[$id],$id===$edit?'EDIT':'PROD','IrrigationSeason120',[$prod,$edit]);
+                if($backup[$id]<=0)throw new RuntimeException('Backup fehlgeschlagen.');
+            }
+            foreach($old as $id=>$content)if(IPS_GetScriptContent($id)!==$content)throw new RuntimeException('Katalog gleichzeitig geändert.');
+            foreach($new as $id=>$content){
+                if(IPS_GetScriptContent($id)!==$old[$id])throw new RuntimeException('Katalog gleichzeitig geändert.');
+                $written[]=$id;
+                IPS_SetScriptContent($id,$content);
+                if(IPS_GetScriptContent($id)!==$content)throw new RuntimeException('Schreibprüfung fehlgeschlagen.');
+            }
+            return 'Bewässerung: 15.10.–30.04. in EDIT/PROD synchronisiert. Backups #'.implode(', #',$backup).'. Keine Geräteaktion.';
+        }catch(Throwable $e){
+            foreach($written as $id)if(IPS_GetScriptContent($id)===$new[$id])IPS_SetScriptContent($id,$old[$id]);
+            throw $e;
+        }finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    public function SyncIrrigationSeason120(): void
+    {
+        try{$notice=$this->synchronizeIrrigationSeason120();$this->refreshSystemTreeCatalog();}
+        catch(Throwable $e){$notice='Saisonabgleich: '.$e->getMessage();}
+        $this->systemTreeNotice($notice);
+    }
+
     private function buildSystemTreePanel(): array
     {
         return ['type'=>'ExpansionPanel','caption'=>'ANLAGE AUS OBJEKTBAUM – Bewässerung','expanded'=>false,'items'=>[
+            ['type'=>'Button','caption'=>'Winterzeit 15.10.–30.04. in EDIT + PROD synchronisieren','onClick'=>'RCC_SyncIrrigationSeason120($id);'],
             ['type'=>'Label','caption'=>'Hauptordner wählen. Der lokale Scan folgt Dummy-Modulen, Links, Zeitereignissen und lesbaren Skriptbezügen.'],
             ['type'=>'SelectObject','name'=>'SystemTreeRootId','caption'=>'Hauptordner / Kategorie oder Instanz'],
             ['type'=>'RowLayout','items'=>[

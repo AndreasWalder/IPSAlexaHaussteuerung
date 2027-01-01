@@ -231,6 +231,12 @@ class RoomsCatalogConfigurator extends IPSModule
         parent::ApplyChanges();
 
         $this->logDebug('ApplyChanges START');
+        try {
+            $notice=$this->synchronizeIrrigationSeason120();
+            if(str_contains($notice,'Backups #'))$this->WriteAttributeString('SystemTreeNotice',$notice);
+        } catch(Throwable $e) {
+            $this->WriteAttributeString('SystemTreeNotice','Saisonabgleich: '.$e->getMessage());
+        }
 
         $this->reloadAllFromCatalog();
 

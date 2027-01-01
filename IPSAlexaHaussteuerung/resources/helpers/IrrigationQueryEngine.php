@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__,3).'/libs/IrrigationSeason120.php';
 
 /** Voice and archive runtime for a published object-tree irrigation system. */
 final class IAHIrrigationQuery
@@ -41,16 +42,15 @@ final class IAHIrrigationQuery
 
     public static function mode(array $system,DateTimeImmutable $now): array
     {
-        $from=max(1,min(12,(int)($system['winterFromMonth']??11)));
-        $until=max(1,min(12,(int)($system['winterUntilMonth']??3)));
-        $m=(int)$now->format('n');
-        $calendar=$from<=$until?($m>=$from && $m<=$until):($m>=$from || $m<=$until);
+        $mode=IAHIrrigationSeason120::mode($system,$now);
         $points=self::points($system,'winterMode');
         $actual=count($points)===1?self::value(reset($points)):null;
-        $start=$now->setDate((int)$now->format('Y'),$from,1)->setTime(0,0);
-        if ($start>$now)$start=$start->modify('-1 year');
-        return ['winter'=>is_bool($actual)?$actual:$calendar,'source'=>is_bool($actual)?'variable':'calendar',
-            'from'=>$start,'calendar'=>$calendar];
+        $locked=false;foreach($system['controllers']??[] as $id)
+            if(IAHIrrigationSeason120::locked((int)$id)===true)$locked=true;
+        // A sensor or manual flag can extend, never override the confirmed winter lock.
+        $mode['winter']=$locked||$mode['calendar']||$actual===true;
+        $mode['source']=$locked?'controller_lock':($mode['calendar']?'calendar':($actual===true?'variable':'calendar'));
+        return $mode;
     }
 
     /** Evaluate strictly observed OFF -> ON. The oldest sample never counts
@@ -582,10 +582,8 @@ final class IAHIrrigationQuery
             return [$now->modify('-'.$days.' days')->getTimestamp(),$now->getTimestamp(),'in den letzten '.$days.' Tagen'];
         }
         if (preg_match('/\b(?:diesen|im) winter\b/',$q) || $mode['winter']) {
-            $until=max(1,min(12,(int)($mode['until']??3)));
             $from=$mode['from'];
-            $year=(int)$from->format('Y')+((int)$from->format('n')>$until?1:0);
-            $end=$from->setDate($year,$until,1)->modify('+1 month')->getTimestamp()-1;
+            $end=$mode['end']->getTimestamp()-1;
             if (!preg_match('/\b(?:diesen|im) winter\b/',$q))$end=$now->getTimestamp();
             return [$from->getTimestamp(),min($end,$now->getTimestamp()),'seit dem '.$from->format('d.m.Y')];
         }
@@ -743,7 +741,7 @@ final class IAHIrrigationQuery
             $systems=$match;
         }
         $s=reset($systems);$now=$now??new DateTimeImmutable();
-        $mode=self::mode($s,$now)+['until'=>(int)($s['winterUntilMonth']??3)];
+        $mode=self::mode($s,$now);
         $diag=['root'=>(int)$s['sourceRootId'],'winter'=>$mode['winter'],'modeSource'=>$mode['source'],'points'=>count((array)$s['points'])];
         $weatherRole=match (true) {
             preg_match('/\b(?:batterie[n]?|akkustand)\b/',$q)===1=>'sensorBattery',
@@ -1001,6 +999,7 @@ final class IAHIrrigationQuery
         $off=(bool)preg_match('/^(?:stoppe|stop|deaktiviere)\b|\b(?:aus|ab)\s*$/',$q);
         $on=(bool)preg_match('/^(?:starte|start|aktiviere|bewaessere)\b|\b(?:ein|an)\s*$/',$q);
         if ($on===$off)return $ret('Soll ich ein- oder ausschalten?','missing_value');
+        if($on&&self::mode($s,new DateTimeImmutable())['winter'])return $ret('Die Bewässerung ist im Winterbetrieb gesperrt.','winter_locked');
         // Exact grammar: never turn a conditional, multi-target or arbitrary
         // phrase into an activation based on a single matching substring.
         $subject=trim(preg_replace('/^(?:schalte|schalt|starte|start|stoppe|stop|aktiviere|deaktiviere|bewaessere) (?:bitte )?(?:(?:die|den|das|der) )?| (?:ein|an|aus|ab)(?: bitte)?$/','',$q)??'');
