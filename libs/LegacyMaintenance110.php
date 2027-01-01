@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/LegacyLightingPatch108.php';
 require_once __DIR__.'/LightingReview108.php';
+require_once __DIR__.'/LegacyLight112.php';
+require_once __DIR__.'/OfficeDim113.php';
 
 /** Exact-source repairs. No installation script or device action is executed. */
 final class IAHLegacyMaintenance110
@@ -112,7 +114,7 @@ final class IAHLegacyMaintenance110
             }
             $rows[]=['id'=>$id,'route'=>$name,'count'=>count($matches),'sinceCurrentBuild'=>$since,'lastAt'=>$matches?end($matches)['at']:'','incidents'=>array_slice($matches,-10)];
         }
-        return ['routes'=>$rows,'note'=>'Zeitliche Korrelation, kein Ursachennachweis. Keine Änderung der Sendefrequenz oder Sicherheit.'];
+        return ['routes'=>$rows,'timeScript'=>['script'=>21*1000+549,'event'=>54*1000+855,'intervalSeconds'=>60,'lines'=>[2=>'EIB_Time 5/0/1',3=>'KNX Uhrzeit',4=>'KNX Wochentag',5=>'KNX Datum'],'note'=>'Vier Aktionen; Zeitüberschreitung in Zeile 5 betrifft Datum, nicht automatisch Glastaster selbst.'],'note'=>'Zeitliche Korrelation, kein Ursachennachweis. Keine Änderung der Sendefrequenz oder Sicherheit.'];
     }
 
     public static function cleanup():array
@@ -120,8 +122,8 @@ final class IAHLegacyMaintenance110
         $rows=IAHLightingReview108::legacyDependencies();
         foreach($rows as &$row){
             $row['result']='Behalten – Ersatz und externe Abhängigkeiten prüfen';
-            if($row['id']===44*1000+677)$row['result']='Behalten – aktive Dimmereignisse';
-            if($row['id']===33*1000+564)$row['result']='Behalten – globaler Lichtstatus und alte Ausgaben; Ersatz nicht nachgewiesen';
+            if($row['id']===44*1000+677)$row['result']=!IPS_ScriptExists($row['id'])?'Alt-Dimmerskript entfernt':(IAHOfficeDim113::retired()?'Alt-Ereignisse deaktiviert – Bereinigung im Lichtstatus prüfen':'Aktive Dimmereignisse – erst Ersatz installieren');
+            if($row['id']===33*1000+564)$row['result']=IPS_ScriptExists($row['id'])?('Globaler Lichtstatus: '.IAHLegacyLight112::status().' – endgültige Bereinigung im Lichtstatus prüfen'):'Alte Sammlung entfernt';
             foreach(IPS_GetVariableList() as $id){
                 $var=IPS_GetVariable($id);
                 if(in_array($row['id'],[(int)($var['VariableAction']??0),(int)($var['VariableCustomAction']??0)],true))$row['actions'][]=$id;

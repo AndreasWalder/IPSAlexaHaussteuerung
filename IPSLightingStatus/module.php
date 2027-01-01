@@ -7,6 +7,8 @@ require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/LightingReview109.php';
 require_once __DIR__.'/../libs/LightingOverview112.php';
 require_once __DIR__.'/../libs/LegacyLight112.php';
+require_once __DIR__.'/../libs/LightCleanup113.php';
+require_once __DIR__.'/../libs/OfficeDim113.php';
 
 final class ILSInterfaceUnavailable extends RuntimeException {}
 
@@ -22,10 +24,15 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterPropertyBoolean('PublishKNX',false);
         $this->RegisterPropertyInteger('Interval',2);
         $this->RegisterAttributeString('LastSent','{}');
+        $this->RegisterAttributeString('Cleanup113','{}');
+        $this->RegisterAttributeString('LightScripts113','[]');
         $this->RegisterAttributeString('SmartVariables','{}');
         $this->RegisterVariableString('WledHallStatus','OG Gang WLED – Lichtstatus (E/F)','',2);
         foreach(IAHLightingOverview112::PAIRS as $key=>$p)$this->RegisterPropertyBoolean($key,false);
         $this->RegisterPropertyBoolean('ConfirmLivingHueGroup112',false);
+        $this->RegisterVariableInteger('OfficeDim113','Büro Deckenlicht alle – berechneter Dimmwert','~Intensity.100',8);
+        $this->RegisterVariableBoolean('OfficeDimKnown113','Büro Dimmwert bekannt','',9);
+        $this->EnableAction('OfficeDim113');
         $this->RegisterVariableString('HouseLightSummary','Licht – Ganzes Haus','',3);
         $this->RegisterVariableString('HouseLightList','Licht – eingeschaltete Lichtkreise','',4);
         $this->RegisterVariableInteger('HouseLightCount','Licht – Anzahl eingeschaltet','',5);
@@ -42,6 +49,7 @@ class IPSLightingStatus extends IPSModule
         $active=$this->ReadPropertyBoolean('Active');
         $this->publishHallText('Unbekannt');
         $this->publishOverview112([]);
+        $this->SetValue('OfficeDimKnown113',false);
         $this->SetTimerInterval('Status',$active?max(1,min(30,$this->ReadPropertyInteger('Interval')))*1000:0);
         if(!$active) { $this->WriteAttributeString('LastSent','{}'); $this->invalidateSmartMirrors(); $this->SetValue('Report','{}'); $this->publishHallText('Unbekannt'); $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.'); }
     }
@@ -229,6 +237,7 @@ class IPSLightingStatus extends IPSModule
                 static fn(int $id)=>IPS_VariableExists($id)?IPS_GetName(IPS_GetParent($id)):'',
                 IAHLightingOverview112::livingGroup($this->ReadPropertyBoolean('ConfirmLivingHueGroup112'),[IAHLightingCatalog::class,'value'],time()));
             $this->publishOverview112($overview112,$triggers);
+            $this->updateOfficeDim113($triggers);
             $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),'groupReview108'=>IAHLightingReview109::groups($rows),'wledHall109'=>$hall,'overview112'=>$overview112,'pairs112'=>$pair112,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
@@ -283,6 +292,63 @@ class IPSLightingStatus extends IPSModule
         }
     }
 
+    private function updateOfficeDim113(array $triggers=[]):void
+    {
+        $id=$this->GetIDForIdent('OfficeDim113');$known=$this->GetIDForIdent('OfficeDimKnown113');
+        if(isset($triggers[$id])||isset($triggers[$known]))return;
+        $value=IAHOfficeDim113::read();
+        if($value!==null&&$this->GetValue('OfficeDim113')!==$value)$this->SetValue('OfficeDim113',$value);
+        if($this->GetValue('OfficeDimKnown113')!==($value!==null))$this->SetValue('OfficeDimKnown113',$value!==null);
+    }
+
+    public function RequestAction($Ident,$Value)
+    {
+        if($Ident!=='OfficeDim113'||!is_int($Value)||$Value<0||$Value>100||
+            !$this->ReadPropertyBoolean('Active')||!IAHOfficeDim113::commandValid()||
+            !IPS_LinkExists(IAHOfficeDim113::LINK)||IPS_GetLink(IAHOfficeDim113::LINK)['TargetID']!==$this->GetIDForIdent('OfficeDim113'))
+            throw new RuntimeException('Büro-Dimmen nicht freigegeben oder ungültiger Wert.');
+        // Only direct manual interaction; never from the periodic status calculation.
+        RequestAction(IAHOfficeDim113::COMMAND,$Value);
+    }
+
+    public function InstallOfficeDim113():string
+    {
+        if(!$this->ReadPropertyBoolean('Active')||empty(json_decode($this->OverviewPresentation112(''),true)['floors']['ALL']['total']))return 'Lichtstatus zuerst aktivieren und aktualisieren.';
+        $id=$this->GetIDForIdent('OfficeDim113');
+        foreach(IPS_GetEventList() as $event){
+            $e=IPS_GetEvent($event);
+            if(!empty($e['EventActive'])&&in_array((int)($e['TriggerVariableID']??0),[$id,$this->GetIDForIdent('OfficeDimKnown113')],true))return 'Neue Spiegelvariable hat unerwartete Ereignisse.';
+        }
+        if(!IPS_SemaphoreEnter('IAHLegacyLight112',0))return 'Migration läuft bereits.';
+        try{$this->updateOfficeDim113();return IAHOfficeDim113::install($id);}
+        finally{IPS_SemaphoreLeave('IAHLegacyLight112');}
+    }
+
+    public function ScanLightScripts113():string
+    {
+        $rows=IAHLightCleanup113::inventory();
+        $this->WriteAttributeString('LightScripts113',IAHLightingCatalog::json($rows));
+        return count($rows).' Skripte im KNX-Licht-Zweig. Nur Bestandsprüfung.';
+    }
+
+    public function PreviewLightCleanup113():string
+    {
+        try{
+            $p=IAHLightCleanup113::plan($this->OverviewPresentation112(''),$this->GetIDForIdent('OfficeDim113'));
+            unset($p['objects']);
+            $this->WriteAttributeString('Cleanup113',IAHLightingCatalog::json($p));
+            return count($p['rows']).' Altobjekte · '.count($p['problems']).' Hindernisse. Keine Geräteaktion.';
+        }catch(Throwable $e){$this->WriteAttributeString('Cleanup113','{}');return 'Prüfung gestoppt: '.$e->getMessage();}
+    }
+
+    public function ExecuteLightCleanup113():string
+    {
+        $p=json_decode($this->ReadAttributeString('Cleanup113'),true)?:[];
+        $result=IAHLightCleanup113::execute($this->OverviewPresentation112(''),$p['hash']??'',$this->GetIDForIdent('OfficeDim113'));
+        $this->WriteAttributeString('Cleanup113','{}');
+        return $result;
+    }
+
     public function InstallLegacyLight112():string
     {
         return IAHLegacyLight112::install($this->OverviewPresentation112(''));
@@ -330,6 +396,7 @@ class IPSLightingStatus extends IPSModule
         $confirmFields=[];
         foreach(IAHLightingOverview112::PAIRS as $key=>$p)$confirmFields[]=['type'=>'CheckBox','name'=>$key,'caption'=>$p[4].' – tatsächliche Versorgung '.$p[3].' bestätigen (nur Status)'];
         $overview=$report['overview112']??[];$all=$overview['floors']['ALL']??[];
+        $cleanup=json_decode($this->ReadAttributeString('Cleanup113'),true)?:[];
         return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine Schaltadressen, keine adaptive Steuerung.'],
@@ -350,6 +417,19 @@ class IPSLightingStatus extends IPSModule
                     ['floor','room','title','type','state','reason'],['Etage','Raum','Licht','Typ','Status','Befund'])],
             ['type'=>'Label','name'=>'LegacyLight112State','caption'=>'Alte Status-Sammlung: '.IAHLegacyLight112::status()],
             ['type'=>'Button','caption'=>'Alte globale Lichtstatus-Sammlung gesichert ablösen','confirm'=>'Vorhandene IDs und Zeitereignis behalten; nur geprüften Alt-Quelltext durch lesende Kompatibilitätsbrücke ersetzen?','onClick'=>'echo ILS_InstallLegacyLight112($id); ILS_RefreshConfigurationResults($id);'],
+            ['type'=>'Label','name'=>'OfficeDim113State','caption'=>'Büro Dimmwert: '.($this->GetValue('OfficeDimKnown113')?((string)$this->GetValue('OfficeDim113').'% (lokal berechnet)'):'Unbekannt').' · '.(IAHOfficeDim113::retired()?'Alt-Ereignisse deaktiviert':'Alt-Steuerung noch nicht abgelöst / bereits entfernt')],
+            ['type'=>'Button','caption'=>'Büro-Dimmerskript durch lokale Berechnung ersetzen','confirm'=>'Vorhandenen Visualisierungslink auf den neuen Gruppen-Dimmer umstellen und die drei Alt-Ereignisse deaktivieren? Keine Testfahrt, keine KNX-Schaltaktion.','onClick'=>'echo ILS_InstallOfficeDim113($id); ILS_RefreshConfigurationResults($id);'],
+            ['type'=>'ExpansionPanel','caption'=>'Alte Lichtstatus-Objekte endgültig bereinigen','items'=>[
+                ['type'=>'Label','name'=>'Cleanup113Summary','caption'=>isset($cleanup['hash'])?count($cleanup['rows']).' Altobjekte · '.count($cleanup['problems']).' Hindernisse: '.implode(' | ',$cleanup['problems']):'Zuerst Abhängigkeiten prüfen. Aktive Links, KNX-Objekte, Archivhistorie und Dimm-/Szenenskripte bleiben erhalten.'],
+                ['type'=>'Button','caption'=>'Abhängigkeiten und Löschliste prüfen','onClick'=>'echo ILS_PreviewLightCleanup113($id); ILS_RefreshConfigurationResults($id);'],
+                ['type'=>'List','name'=>'Cleanup113Rows','caption'=>'Geprüfte Altobjekte','rowCount'=>15,'add'=>false,'delete'=>false,'values'=>$cleanup['rows']??[],
+                    'columns'=>array_map(static fn($n,$c)=>['name'=>$n,'caption'=>$c,'width'=>$n==='name'?'auto':'150px','save'=>false],['id','type','name','result'],['ID','Typ','Objekt','Aktion'])],
+                ['type'=>'Button','caption'=>'Geprüfte Altobjekte sichern und endgültig entfernen','confirm'=>'Nur die geprüften Altobjekte endgültig löschen? Die Sicherung enthält keine automatische Wiederherstellung der alten IDs.','onClick'=>'echo ILS_ExecuteLightCleanup113($id); ILS_RefreshConfigurationResults($id);']]],
+            ['type'=>'Button','caption'=>'Vorhandene Lichtskripte prüfen','onClick'=>'echo ILS_ScanLightScripts113($id); ILS_RefreshConfigurationResults($id);'],
+            ['type'=>'List','name'=>'LightScripts113Rows','caption'=>'Bestand KNX / Licht – Skripte (nicht automatisch löschen)','rowCount'=>26,'add'=>false,'delete'=>false,
+                'values'=>json_decode($this->ReadAttributeString('LightScripts113'),true)?:[],
+                'columns'=>array_map(static fn($n,$c)=>['name'=>$n,'caption'=>$c,'width'=>in_array($n,['name','result'],true)?'auto':'100px','save'=>false],
+                    ['id','name','events','actions','result'],['ID','Skriptpfad','Aktive Ereignisse','Aktionen','Befund'])],
             ['type'=>'List','name'=>'Outputs','caption'=>'Statusausgaben aus PROD','rowCount'=>18,'add'=>false,'delete'=>false, 'columns'=>$columns,'values'=>$values],
             ['type'=>'List','name'=>'SmartPairs107','caption'=>'Hue/WLED – native Rückmeldung und KNX getrennt','rowCount'=>12,'add'=>false,'delete'=>false,'values'=>$report['smartPairs107']??[],
                 'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='result'?'auto':'150px','save'=>false],

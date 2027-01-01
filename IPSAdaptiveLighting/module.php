@@ -92,7 +92,7 @@ class IPSAdaptiveLighting extends IPSModule
             $key=hash('sha256',json_encode($rule));$idle=max(5,min(180,(int)($rule['idle']??30)))*60;
             $result=IAHLightingTransition::scene($read($lock),$read($motion),$previous['scenes'][$key]??[],$now,$idle,max(15,3*$this->ReadPropertyInteger('Interval')));
             $memory['scenes'][$key]=$result['memory'];unset($result['memory']);
-            $scenes[]=['name'=>$name,'lockId'=>$lock,'motionId'=>$motion]+$result;
+            $scenes[]=['name'=>$name,'lockId'=>$lock,'motionId'=>$motion,'idleMinutes'=>intdiv($idle,60),'result'=>'Vorschau – keine Geräteaktion']+$result;
         }
         $badLock=IPS_VariableExists(44*1000+270)&&IPS_GetName(44*1000+270)==='Bewegungsmelder sperren'?$read(44*1000+270):['available'=>false];
         $bad=IAHLightingReview107::bad($badLock,$this->verifiedMotion([36*1000+449=>'6/1/15']),$previous['bad107']??[],$now,max(15,3*$this->ReadPropertyInteger('Interval')));
@@ -260,7 +260,7 @@ class IPSAdaptiveLighting extends IPSModule
             ['type'=>'CheckBox','name'=>'BadSceneReturn108','caption'=>'OG Bad: sichere Szenenrückkehr nach 20 Minuten bestätigter Ruhe (kein AUS/EIN der Versorgung)'],
             ['type'=>'Label','caption'=>'OG Bad: zuerst sichere Route installieren. Bei fehlendem Snapshot bleibt der Lichtzustand erhalten; Automatik wird freigegeben. Keine automatische Rückkehr bei Bewegung.'], 
             ['type'=>'Label','caption'=>'Empfohlene Ruhezeiten: Bad 20, WC 5, Küche 15, Büro 20, Wohnzimmer und Wintergarten 30 Minuten. Sperrwunsch und unabhängige Bewegung pro Raum auswählen. Die frei konfigurierbaren Regeln sind nur Vorschau.'],
-            ['type'=>'List','name'=>'SceneRecoveryRules','caption'=>'Szenenrückkehr (nur Vorschau; leer = OG Bad automatisch)','rowCount'=>16,'add'=>true,'delete'=>true,'columns'=>[
+            ['type'=>'List','name'=>'SceneRecoveryRules','caption'=>'Szenenrückkehr pro Raum (Vorschau; leer = Standard OG Bad)','rowCount'=>16,'add'=>true,'delete'=>true,'columns'=>[
                 ['name'=>'name','caption'=>'Raum / Szene','width'=>'auto','add'=>'','edit'=>['type'=>'ValidationTextBox']],
                 ['name'=>'lock','caption'=>'Sperrwunsch (Boolean)','width'=>'180px','add'=>0,'edit'=>['type'=>'SelectVariable']],
                 ['name'=>'motion','caption'=>'Bewegung (Boolean)','width'=>'180px','add'=>0,'edit'=>['type'=>'SelectVariable']],
@@ -278,6 +278,9 @@ class IPSAdaptiveLighting extends IPSModule
                 ['name'=>'name','caption'=>'Raum','width'=>'180px','save'=>false],
                 ['name'=>'state','caption'=>'Zustand','width'=>'150px','save'=>false],
                 ['name'=>'quietSeconds','caption'=>'Ruhe s','width'=>'90px','save'=>false],
+                ['name'=>'idleMinutes','caption'=>'Soll min','width'=>'90px','save'=>false],
+                ['name'=>'lockId','caption'=>'Sperre ID','width'=>'90px','save'=>false],
+                ['name'=>'motionId','caption'=>'Melder ID','width'=>'90px','save'=>false],
                 ['name'=>'reason','caption'=>'Befund','width'=>'auto','save'=>false],['name'=>'result','caption'=>'Aktion','width'=>'auto','save'=>false]]],
             ['type'=>'List','name'=>'LightingAnalysisRows','caption'=>'Lichtanalyse','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>$columns,'values'=>$values]
         ]],'IAL',true));

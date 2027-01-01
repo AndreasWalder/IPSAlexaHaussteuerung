@@ -51,7 +51,8 @@ final class IAHLightingOverview112
             !IPS_VariableExists($native)||IPS_GetParent($native)!==$instance||(IPS_GetObject($native)['ObjectIdent']??'')!=='on'||
             (IPS_GetVariable($native)['VariableType']??-1)!==0)return ['available'=>false,'reason'=>'Native Gruppenidentität abweichend'];
         $s=$read($native);
-        if(!IAHLightingCatalog::initialized($s)||!is_bool($s['value']??null)||($s['updated']??0)>$now||$now-($s['updated']??0)>300)return ['available'=>false,'reason'=>'Native Gruppenrückmeldung nicht aktuell'];
+        if(!IAHLightingCatalog::initialized($s)||!is_bool($s['value']??null)||($s['updated']??0)>$now)return ['available'=>false,'reason'=>'Native Gruppenrückmeldung nicht initialisiert'];
+        if($now-($s['updated']??0)>300)return ['available'=>false,'quality'=>'stale_feedback','lastValue'=>$s['value'],'reason'=>'Letzte native Gruppenmeldung; aktuelle Versorgung nicht bestätigt'];
         return array_replace($s,['quality'=>'cached_feedback','reason'=>'Native Gruppenrückmeldung; Stromversorgung der Mitglieder nicht vollständig bestätigt']);
     }
 
@@ -65,10 +66,13 @@ final class IAHLightingOverview112
         $value=!empty($s['available'])&&is_bool($s['value']??null)?$s['value']:null;
         $quality=$s['quality']??'feedback';
         if($value!==null&&isset($s['updated'])&&(int)$s['updated']<=0)$value=null;
-        if(in_array($quality,['command_estimate','value_estimate'],true))$value=null;
+        $estimate=null;
+        if(in_array($quality,['command_estimate','value_estimate'],true)){$estimate=$value;$value=null;}
         $label=$value===null?'Unbekannt':(!empty($s['partial'])?'Teilweise EIN':($value?'EIN':'AUS'));
         if($value!==null&&$quality==='cached_feedback')$label.=' (nativ geschätzt)';
-        return ['value'=>$value,'state'=>$label,'quality'=>$value===null?'unknown':$quality,'reason'=>$s['reason']??'Rückmeldevariable'];
+        if($estimate!==null)$label=($estimate?'EIN':'AUS').($quality==='value_estimate'?' (Dimmwert, berechnet)':' (Schaltwert, geschätzt)');
+        if($quality==='stale_feedback'&&is_bool($s['lastValue']??null))$label='Zuletzt '.($s['lastValue']?'EIN':'AUS').' (nicht aktuell)';
+        return ['value'=>$value,'state'=>$label,'estimateValue'=>$estimate,'quality'=>$value===null&&$estimate===null&&$quality!=='stale_feedback'?'unknown':$quality,'reason'=>$s['reason']??'Rückmeldevariable'];
     }
 
     /** Only explicit group sources are flattened, and their IDs are deduplicated.
@@ -98,7 +102,13 @@ final class IAHLightingOverview112
             }
             if(in_array($cmd,[20*1000+946,55*1000+752,50*1000+694,51*1000+727,37*1000+634],true)){
                 $type=$cmd===55*1000+752?'Szene':($cmd===50*1000+694?'Automatik':'Gruppe');
-                $v=$cmd===20*1000+946?self::state($livingGroup):['state'=>'Unbekannt','reason'=>$type==='Gruppe'?'Mitgliedschaft oder unabhängige Rückmeldung unvollständig':'Befehl ist kein Licht-Istzustand'];
+                $v=$cmd===20*1000+946?self::state($livingGroup):['state'=>$type==='Szene'?'Szenenbefehl (kein Lichtstatus)':($type==='Automatik'?'Automatik (kein Lichtstatus)':'Unbekannt'),'reason'=>$type==='Gruppe'?'Mitgliedschaft oder unabhängige Rückmeldung unvollständig':'Befehl ist kein Licht-Istzustand'];
+                if(in_array($cmd,[51*1000+727,37*1000+634],true)){
+                    $sources=$cmd===51*1000+727?[55*1000+908,48*1000+275,46*1000+538,56*1000+341,47*1000+242]:[31*1000+20];
+                    $partial=[];
+                    foreach($sources as $source){$x=$read($source);if(IAHLightingCatalog::initialized($x)&&is_bool($x['value']??null))$partial[]=$sourceName($source).' '.($x['value']?'EIN':'AUS');}
+                    if($partial)$v=['state'=>'Teilrückmeldung (Gesamtstatus offen)','reason'=>implode(' · ',$partial).' · Weiterer Ausgang ohne eigenen Status'];
+                }
                 $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>$type,'state'=>$v['state'],'reason'=>$v['reason']];continue;
             }
             // The confirmed kitchen all-ceiling control is a group, not an extra circuit.
@@ -119,7 +129,7 @@ final class IAHLightingOverview112
                 $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>'Steckdose','state'=>self::state(IAHLightingCatalog::status($r,$read))['state'],'reason'=>'Nicht als Lichtkreis gezählt'];continue;
             }
             $s=IAHLightingCatalog::status($r,$read);
-            if($id===$cmd&&$id>0)$s=['available'=>false,'reason'=>'Keine unabhängige Rückmeldung'];
+            if($id===$cmd&&$id>0&&!in_array($s['quality']??'',['command_estimate','value_estimate'],true))$s=['available'=>false,'reason'=>'Keine unabhängige Rückmeldung'];
             // Deduplicate switch/dimmer with identical status ID, including old numeric dimmer aliases.
             if(isset($units['v:'.$id])&&$r['group']==='dimmers')continue;
             $add($id?'v:'.$id:'ref:'.$ref,$r,$s);
@@ -148,9 +158,10 @@ final class IAHLightingOverview112
             $on=array_values(array_filter($list,static fn($r)=>$r['value']===true));
             $unknown=count(array_filter($list,static fn($r)=>$r['value']===null));
             $estimated=count(array_filter($list,static fn($r)=>$r['quality']==='cached_feedback'));
-            $open=count(array_filter($details,static fn($r)=>($floor==='ALL'||$r['floor']===$floor)&&$r['type']==='Gruppe'&&($r['state']==='Unbekannt'||str_contains($r['state'],'geschätzt'))));
-            $floors[$floor]=['on'=>count($on),'total'=>count($list),'unknown'=>$unknown,'estimated'=>$estimated,'openGroups'=>$open,
-                'text'=>count($on).'/'.count($list).' an'.($unknown?' · '.$unknown.' unbekannt':'').($estimated?' · '.$estimated.' geschätzt':'').($open?' · '.$open.' Gruppen offen':''),
+            $unconfirmed=count(array_filter($list,static fn($r)=>is_bool($r['estimateValue']??null)));
+            $open=count(array_filter($details,static fn($r)=>($floor==='ALL'||$r['floor']===$floor)&&$r['type']==='Gruppe'&&($r['state']==='Unbekannt'||str_contains($r['state'],'geschätzt')||str_contains($r['state'],'nicht aktuell')||str_contains($r['state'],'Gesamtstatus offen'))));
+            $floors[$floor]=['on'=>count($on),'total'=>count($list),'unknown'=>$unknown,'estimated'=>$estimated,'unconfirmedEstimates'=>$unconfirmed,'openGroups'=>$open,
+                'text'=>count($on).'/'.count($list).' an'.($unknown?' · '.$unknown.' unbestätigt'.($unconfirmed?' ('.$unconfirmed.' berechnet/geschätzt)':''):'').($estimated?' · '.$estimated.' geschätzt':'').($open?' · '.$open.' Gruppen offen':''),
                 'onList'=>array_map(static fn($r)=>$r['room'].' / '.$r['title'].($r['quality']==='cached_feedback'?' (geschätzt)':''),$on)];
         }
         return ['items'=>$items,'details'=>$details,'floors'=>$floors,'deviceActions'=>0];
