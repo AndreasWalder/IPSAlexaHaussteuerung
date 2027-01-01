@@ -1,0 +1,1 @@
+# Build 119 – Lichtbereinigung\n\nArchiv-Metadaten statt Rohdaten von nicht archivierten Altvariablen prüfen. Aktive Archivierung, vorhandene Historie und unklare Archivdaten blockieren die Löschung. Keine Erweiterung der Löschliste, keine Geräteaktion.\n

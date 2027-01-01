@@ -43,9 +43,54 @@ final class IAHLightCleanup113
         return $out;
     }
 
+    /** Archive metadata includes inactive logging and existing records. No
+     * per-variable raw query: unregistered variables cause that API to warn. */
+    public static function archiveInventory():?array
+    {
+        $archives=IPS_GetInstanceListByModuleID('{43192F0B-135B-4CE7-A0A7-1475603F3060}');
+        if(count($archives)!==1)return null;
+        set_error_handler(static function(int $severity,string $message):bool{
+            throw new ErrorException($message,0,$severity);
+        },E_WARNING);
+        try{
+            $rows=AC_GetAggregationVariables(reset($archives),true);
+            if(!is_array($rows))return null;
+            $map=[];
+            foreach($rows as $row){
+                if(!is_array($row)||!isset($row['VariableID'])||!is_int($row['VariableID'])||$row['VariableID']<=0||isset($map[$row['VariableID']]))return null;
+                $map[$row['VariableID']]=$row;
+            }
+            return $map;
+        }catch(Throwable $e){return null;}
+        finally{restore_error_handler();}
+    }
+
+    /** Fail closed if metadata is incomplete or there is any archive history. */
+    public static function archiveProblems(int $id,?array $inventory):array
+    {
+        if($inventory===null)return ['Archiv nicht eindeutig oder nicht prüfbar #'.$id];
+        set_error_handler(static function(int $severity,string $message):bool{
+            throw new ErrorException($message,0,$severity);
+        },E_WARNING);
+        try{
+            $archives=IPS_GetInstanceListByModuleID('{43192F0B-135B-4CE7-A0A7-1475603F3060}');
+            if(count($archives)!==1)return ['Archiv nicht eindeutig #'.$id];
+            $active=AC_GetLoggingStatus(reset($archives),$id);
+            if(!is_bool($active))return ['Archivstatus nicht prüfbar #'.$id];
+            if($active)return ['Archivierung aktiv #'.$id];
+            if(!isset($inventory[$id]))return [];
+            $row=$inventory[$id];
+            if(!isset($row['RecordCount'],$row['AggregationActive'])||!is_int($row['RecordCount'])||$row['RecordCount']<0||!is_bool($row['AggregationActive']))return ['Archivhistorie nicht prüfbar #'.$id];
+            if($row['AggregationActive'])return ['Archivierung aktiv #'.$id];
+            if($row['RecordCount']>0||!empty($row['FirstTime'])||!empty($row['LastTime'])||!empty($row['RecordSize']))return ['Archivhistorie vorhanden #'.$id];
+            return [];
+        }catch(Throwable $e){return ['Archivstatus nicht prüfbar #'.$id];}
+        finally{restore_error_handler();}
+    }
+
     public static function plan(string $overview,int $officeMirror=0):array
     {
-        $objects=[];$problems=[];$rows=[];
+        $objects=[];$problems=[];$rows=[];$archiveInventory=null;$archiveChecked=false;
         $all=json_decode($overview,true)['floors']['ALL']??[];
         if(empty($all['total']))$problems[]='Zentraler Lichtstatus nicht aktuell. Erst Status aktualisieren.';
         $ids=[self::EVENT=>4,self::SCRIPT=>3,self::ANY=>2,self::LIST=>2];
@@ -73,14 +118,10 @@ final class IAHLightCleanup113
                 $m=IPS_GetVariable($id);$ident=$id===self::ANY?'light_any_on':'light_on_list';
                 if(($m['VariableType']??-1)!==($id===self::ANY?0:3)||($o['ObjectIdent']??'')!==$ident||($m['VariableAction']??-1)!==0||!in_array((int)($m['VariableCustomAction']??-1),[0,1],true))$problems[]='Variable abweichend oder mit Aktion #'.$id;
                 $record['variable']=$m;$record['value']=GetValue($id);
-                $archives=IPS_GetInstanceListByModuleID('{43192F0B-135B-4CE7-A0A7-1475603F3060}');
-                if(count($archives)!==1)$problems[]='Archiv nicht eindeutig #'.$id;
-                foreach($archives as $archive){
-                    if(AC_GetLoggingStatus($archive,$id))$problems[]='Archivierung aktiv #'.$id;
-                    $logged=AC_GetLoggedValues($archive,$id,0,time(),1);
-                    if(!is_array($logged))$problems[]='Archivhistorie nicht prüfbar #'.$id;
-                    elseif($logged)$problems[]='Archivhistorie vorhanden #'.$id;
-                }
+                // A missing archive registration is not an error. Read the
+                // archive inventory once, not raw values of unlogged variables.
+                if(!$archiveChecked){$archiveInventory=self::archiveInventory();$archiveChecked=true;}
+                foreach(self::archiveProblems($id,$archiveInventory) as $problem)$problems[]=$problem;
             }elseif($type===3){$record['script']=IPS_GetScript($id);$record['source']=IPS_GetScriptContent($id);}
             elseif($type===4){
                 $e=IPS_GetEvent($id);

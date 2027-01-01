@@ -621,7 +621,7 @@ class IPSLightingStatus extends IPSModule
             $p=IAHLightCleanup113::plan($this->OverviewPresentation112(''),$this->GetIDForIdent('OfficeDim113'));
             unset($p['objects']);
             $this->WriteAttributeString('Cleanup113',IAHLightingCatalog::json($p));
-            return count($p['rows']).' Altobjekte · '.count($p['problems']).' Hindernisse. Keine Geräteaktion.';
+            return count($p['rows']).' Altobjekte · '.count($p['problems']).' Hindernisse. '.($p['problems']?implode(' | ',$p['problems']).'. ':'').'Keine Geräteaktion.';
         }catch(Throwable $e){$this->WriteAttributeString('Cleanup113','{}');return 'Prüfung gestoppt: '.$e->getMessage();}
     }
 
