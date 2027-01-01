@@ -7,6 +7,7 @@ require_once __DIR__ . '/libs/DeviceTechnicalAudit.php';
 require_once __DIR__ . '/libs/SafeAutoRepair.php';
 require_once __DIR__ . '/libs/DeviceTypeRegistry.php';
 require_once __DIR__ . '/libs/DeviceCapabilities.php';
+require_once __DIR__.'/../libs/RoomsCatalogDeviceActions.php';
 require_once __DIR__ . '/libs/GuidedDiscovery.php';
 require_once __DIR__ . '/libs/KnxGroupAddressDiscovery.php';
 require_once __DIR__ . '/../IPSAlexaHaussteuerung/src/SymconScriptSource.php';
@@ -1125,7 +1126,7 @@ class RoomsCatalogConfigurator extends IPSModule
 
     private function suggestionFingerprint(array $row): string
     {
-        foreach (['selected','rowColor','kiStatus','diffKeys','editable','ipsObjectIds','ipsInstanceIds'] as $field) unset($row[$field]);
+        foreach (['selected','rowColor','kiStatus','diffKeys','editable','ipsObjectIds','ipsInstanceIds','capabilitySummary'] as $field) unset($row[$field]);
         ksort($row);
         return hash('sha256', json_encode($row, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
     }
@@ -2846,10 +2847,11 @@ class RoomsCatalogConfigurator extends IPSModule
             'state', 'toggle', 'editorOriginalKey'
         ];
         $keys = array_merge($keys, ['aiType','aiReviewed'], array_values(RCCDeviceTypeRegistry::fields()), array_values(RCCDeviceTypeRegistry::states()));
+        $keys = array_merge($keys, $this->deviceCapabilityEditorFields());
         foreach ($entries as $row) {
             if (!is_array($row)) continue;
             foreach (array_keys($row) as $name) {
-                if (!is_string($name) || in_array($name, ['rowColor','kiStatus','diffKeys','checkStatus','checkDetails','changeKind','changeDetails','editable','deletable','ipsObjectIds','ipsInstanceIds'], true)) continue;
+                if (!is_string($name) || in_array($name, ['rowColor','kiStatus','diffKeys','checkStatus','checkDetails','changeKind','changeDetails','editable','deletable','ipsObjectIds','ipsInstanceIds','capabilitySummary'], true)) continue;
                 if (preg_match('/^[A-Za-z_][A-Za-z_0-9]*$/D', $name) !== 1) continue;
                 if (!in_array($name, $keys, true)) $keys[] = $name;
             }
@@ -3271,6 +3273,11 @@ class RoomsCatalogConfigurator extends IPSModule
                 $errors[] = $key . ': ungueltige Lesevariable ' . $read;
             }
             if (empty($row['kiReadOnly'])) {
+                if($aiType==='robot'){
+                    $error=$this->robotRowError($row);
+                    if($error!=='')$errors[]=$key.': '.$error;
+                    continue;
+                }
                 $write = $this->aiWriteId($row);
                 if ($write <= 0 || !IPS_VariableExists($write)) $errors[] = $key . ': ungueltige Schaltvariable.';
                 elseif (function_exists('HasAction') && !HasAction($write)) $errors[] = $key . ': keine Schaltaktion.';
@@ -3381,6 +3388,88 @@ class RoomsCatalogConfigurator extends IPSModule
         return 0;
     }
 
+    private function deviceCapabilityEditorFields(): array
+    {
+        return array_merge(['aiRobotInstance','aiRobotOutdoorStart','aiAdditionalReads'],
+            array_map(static fn($key)=>'aiRobotAction_'.$key,array_keys(IAHRoomsCatalogDeviceActions::ROBOT)),
+            array_map(static fn($key)=>'aiRobotAliases_'.$key,array_keys(IAHRoomsCatalogDeviceActions::ROBOT)));
+    }
+
+    /** Normalize virtual fields; existing catalogs stay schema version 1. */
+    private function robotEntryFromRow(array $row,array $ai): array
+    {
+        $id=(int)($row['aiRobotInstance']??$ai['source']['instanceId']??$row['discoverySourceId']??0);
+        $old=(array)($ai['robotControl']??[]);
+        $actions=[];$aliases=[];
+        foreach(IAHRoomsCatalogDeviceActions::ROBOT as $key=>$def){
+            if(array_key_exists('aiRobotAction_'.$key,$row))
+                $enabled=$row['aiRobotAction_'.$key]===true;
+            else $enabled=($old['actions'][$key]??false)===true;
+            if($enabled)$actions[$key]=true;
+            $phrases=array_key_exists('aiRobotAliases_'.$key,$row)?preg_split('/[,;]+/',(string)$row['aiRobotAliases_'.$key]):(array)($old['aliases'][$key]??[]);
+            $phrases=array_values(array_unique(array_filter(array_map('trim',$phrases?:[]),static fn($v)=>$v!==''&&mb_strlen($v)<=100)));
+            if($phrases)$aliases[$key]=$phrases;
+        }
+        // Changing the physical instance invalidates all prior permissions.
+        if(!empty($old['instanceId'])&&(int)$old['instanceId']!==$id)$actions=[];
+        if($id===0&&array_key_exists('aiRobotInstance',$row))$ai['source']['instanceId']=0;
+        if($id>0&&IAHRoomsCatalogDeviceActions::robotInstance($id)){
+            $ai['source']['instanceId']=$id;
+            $ai['source']['moduleId']=IAHRoomsCatalogDeviceActions::ROBO_MODULE;
+        }
+        $outdoor=($row['aiRobotOutdoorStart']??$old['outdoorStartConfirmed']??false)===true
+            && (empty($old['instanceId'])||(int)$old['instanceId']===$id);
+        if($actions||$old||$outdoor||$aliases)$ai['robotControl']=['instanceId'=>$id,'actions'=>$actions,'aliases'=>$aliases,'outdoorStartConfirmed'=>$outdoor];
+        return ['title'=>$row['title']??'Roboter','kiEnabled'=>!empty($row['kiEnabled']),
+            'kiReadOnly'=>(bool)($row['kiReadOnly']??true),'ai'=>$ai];
+    }
+
+    private function robotRowError(array $row,bool $requireReview=true): string
+    {
+        $ai=$row['ai']??[];
+        if(is_string($ai))$ai=json_decode($ai,true);
+        $ai=is_array($ai)?$ai:[];
+        $ai['type']='robot';
+        $ai['review']['status']=(!$requireReview||!empty($row['aiReviewed']))?'confirmed':'pending';
+        return IAHRoomsCatalogDeviceActions::robotError($this->robotEntryFromRow($row,$ai));
+    }
+
+    /** All variables of the bound device instances are candidates, not grants.
+     * Only explicitly selected reads are persisted. Nothing is ever written here.
+     */
+    private function capabilityInventory(array $row): array
+    {
+        $vars=$this->getScopedIpsVariables($row);
+        $robotId=(int)($row['aiRobotInstance']??0);
+        if(IAHRoomsCatalogDeviceActions::robotInstance($robotId))
+            $vars=array_merge($vars,$this->getIpsVariablesUnderScope($robotId));
+        $ai=$row['ai']??[];
+        if(is_string($ai))$ai=json_decode($ai,true);
+        $source=(int)($ai['source']['instanceId']??$row['discoverySourceId']??$row['id']??0);
+        if($source>0&&function_exists('IPS_InstanceExists')&&IPS_InstanceExists($source))
+            $vars=array_merge($vars,$this->getIpsVariablesUnderScope($source));
+        $indexed=[];
+        foreach($vars as $v)if((int)($v['id']??0)>0)$indexed[(int)$v['id']]=$v;
+        $saved=(array)($row['aiAdditionalReads']??[]);
+        if(is_string($row['aiAdditionalReads']??null))$saved=json_decode($row['aiAdditionalReads'],true)?:[];
+        $byId=[];
+        foreach($saved as $v)if(is_array($v)&&!empty($v['enabled']))$byId[(int)($v['id']??0)]=$v;
+        $roles=[];
+        foreach(RCCDeviceTypeRegistry::fields() as $role=>$field){
+            $id=(int)($row[$field]??0);
+            if($id>0)$roles[$id][]=RCCDeviceTypeRegistry::propertyCaptions()[$role]??$role;
+        }
+        $out=[];
+        foreach($indexed as $id=>$v){
+            $out[]=['id'=>$id,'label'=>(string)($byId[$id]['label']??$v['name']??$id),
+                'enabled'=>isset($byId[$id]),'roles'=>implode(', ',$roles[$id]??[]),
+                'access'=>!empty($v['action'])?'IPS-Aktion vorhanden':'Lesen'];
+        }
+        // Preserve existing explicit readings if offline or no longer detected; they remain visible.
+        foreach($byId as $id=>$v)if(!isset($indexed[$id]))$out[]=$v+['roles'=>'Nicht im aktuellen Gerätebereich','access'=>'Prüfen'];
+        return $out;
+    }
+
     /** Zusatzfelder sind virtuelle Editorwerte; ai bleibt die einzige persistente Quelle. */
     private function withAIEditorFields(array $row, array $cfg): array
     {
@@ -3397,6 +3486,19 @@ class RoomsCatalogConfigurator extends IPSModule
         foreach (RCCDeviceTypeRegistry::states() as $property => $field) {
             $value = $mapping[$property] ?? null;
             $row[$field] = $value === null ? '' : (is_bool($value) ? ($value ? 'true' : 'false') : (string)$value);
+        }
+        $row['aiAdditionalReads']=array_values(array_map(static fn($v)=>[
+            'id'=>(int)($v['id']??0),'label'=>(string)($v['label']??''),'enabled'=>true
+        ],array_filter((array)($ai['additionalReads']??[]),'is_array')));
+        if($row['aiType']==='robot'){
+            $row['aiRobotInstance']=(int)($ai['source']['instanceId']??$cfg['discoverySourceId']??0);
+            $control=(array)($ai['robotControl']??[]);
+            $matches=(int)($control['instanceId']??0)===$row['aiRobotInstance'];
+            $row['aiRobotOutdoorStart']=$matches&&($control['outdoorStartConfirmed']??false)===true;
+            foreach(IAHRoomsCatalogDeviceActions::ROBOT as $key=>$def){
+                $row['aiRobotAction_'.$key]=$matches&&($control['actions'][$key]??false)===true;
+                $row['aiRobotAliases_'.$key]=$matches?implode(', ',(array)($control['aliases'][$key]??[])):'';
+            }
         }
         return $row;
     }
@@ -3452,6 +3554,34 @@ class RoomsCatalogConfigurator extends IPSModule
         } elseif (isset($ai['review'])) {
             $ai['review']['status'] = 'pending';
             unset($ai['review']['confirmedAt']);
+        }
+        if($type==='robot'){
+            $ai=$this->robotEntryFromRow($row,$ai)['ai'];
+        }
+        if(array_key_exists('aiAdditionalReads',$row)){
+            $input=$row['aiAdditionalReads'];
+            if(is_string($input))$input=json_decode($input,true);
+            if(is_array($input)){
+                $previous=[];
+                foreach((array)($ai['additionalReads']??[]) as $v)
+                    if(is_array($v))$previous[(int)($v['id']??0)]=$v;
+                $requested=[];
+                foreach(array_slice($input,0,3200) as $v){
+                    if(!is_array($v)||($v['enabled']??false)!==true)continue;
+                    $id=(int)($v['id']??0);
+                    $label=trim((string)($v['label']??''));
+                    if($id<=0||$label===''||mb_strlen($label)>80)continue;
+                    if(isset($previous[$id])){$requested[$id]=array_replace($previous[$id],['label'=>$label]);continue;}
+                    // Only inspect device scope when a NEW variable is actually approved.
+                    $scope??=array_column($this->capabilityInventory(array_replace($row,['aiAdditionalReads'=>[]])),'id');
+                    if(!in_array($id,$scope,true)||!IPS_VariableExists($id))continue;
+                    $obj=IPS_GetObject($id);
+                    $requested[$id]=['id'=>$id,'label'=>$label,
+                        'parent'=>(int)($obj['ObjectParentID']??$obj['ParentID']??0),
+                        'ident'=>(string)($obj['ObjectIdent']??'')];
+                }
+                if($requested!==[]||isset($ai['additionalReads']))$ai['additionalReads']=array_values($requested);
+            }
         }
         $cfg['ai'] = $ai;
         return $cfg;
@@ -3565,7 +3695,13 @@ class RoomsCatalogConfigurator extends IPSModule
                 if ($id > 0 && (int)($row[$legacyField] ?? 0) <= 0) $row[$legacyField] = $id;
             }
         }
-        if (!$new && $type !== (string)($source['aiType'] ?? '')) $row['aiReviewed'] = false;
+        if (!$new && $type !== (string)($source['aiType'] ?? '')){
+            $row['aiReviewed']=false;
+            if($type==='robot'){
+                $row['kiReadOnly']=true;$row['aiRobotOutdoorStart']=false;
+                foreach(IAHRoomsCatalogDeviceActions::ROBOT as $command=>$def)$row['aiRobotAction_'.$command]=false;
+            }
+        }
         if (!$new) {
             foreach (array_merge(array_values(RCCDeviceTypeRegistry::fields()),array_values(RCCDeviceTypeRegistry::states())) as $field) {
                 if (array_key_exists($field,$row) && (string)$row[$field] !== (string)($source[$field] ?? '')) {
@@ -3575,6 +3711,15 @@ class RoomsCatalogConfigurator extends IPSModule
             }
         }
 
+        if($type==='robot'){
+            $id=(int)($row['aiRobotInstance']??0);
+            if($id>0&&!IAHRoomsCatalogDeviceActions::robotInstance($id))
+                throw new InvalidArgumentException('Bitte eine gültige RoboHub-Geräteinstanz auswählen.');
+            if(!$new&&$id!==(int)($source['aiRobotInstance']??0)){
+                $row['kiReadOnly']=true;$row['aiReviewed']=false;$row['aiRobotOutdoorStart']=false;
+                foreach(IAHRoomsCatalogDeviceActions::ROBOT as $command=>$def)$row['aiRobotAction_'.$command]=false;
+            }
+        }
         $key = trim((string)($row['key'] ?? ''));
         if ($key === '') {
             $key = $this->entryKeyFromTitle($row['title']);
@@ -3634,7 +3779,7 @@ class RoomsCatalogConfigurator extends IPSModule
         }
 
         foreach ($entries as &$entry) {
-            if (is_array($entry)) unset($entry['rowColor'], $entry['kiStatus'], $entry['diffKeys'], $entry['checkStatus'], $entry['checkDetails'], $entry['changeKind'], $entry['changeDetails'], $entry['editable'], $entry['ipsObjectIds'], $entry['ipsInstanceIds']);
+            if (is_array($entry)) unset($entry['rowColor'], $entry['kiStatus'], $entry['diffKeys'], $entry['checkStatus'], $entry['checkDetails'], $entry['changeKind'], $entry['changeDetails'], $entry['editable'], $entry['ipsObjectIds'], $entry['ipsInstanceIds'], $entry['capabilitySummary']);
         }
         unset($entry);
         $this->logDebug('SaveToEdit: START, rows=' . count($entries));
@@ -4897,6 +5042,7 @@ class RoomsCatalogConfigurator extends IPSModule
         }
         // Geklontes Gerät darf niemals heimlich die KI-Variablen des Originals nutzen.
         unset($clone['ai']);
+        foreach($this->deviceCapabilityEditorFields() as $field)unset($clone[$field]);
         foreach (RCCDeviceTypeRegistry::fields() as $virtualField) $clone[$virtualField] = 0;
         foreach (RCCDeviceTypeRegistry::states() as $virtualField) $clone[$virtualField] = '';
         $clone['kiEnabled'] = false;
@@ -5063,7 +5209,14 @@ class RoomsCatalogConfigurator extends IPSModule
         }
         // KI-Schreibrechte sind besonders kritisch. Ein plausibler
         // Istwert allein beweist KEINE funktionsfaehige Schaltaktion.
-        if (!empty($row['kiEnabled']) && empty($row['kiReadOnly'])) {
+        if (!empty($row['kiEnabled']) && empty($row['kiReadOnly']) && $type==='robot') {
+            $error=$this->robotRowError($row,false);
+            if($error!==''){
+                $assessment['status']='Manuell pruefen';
+                $assessment['reason'].='; '.$error;
+                $assessment['manualEligible']=false;
+            }
+        } elseif (!empty($row['kiEnabled']) && empty($row['kiReadOnly'])) {
             $writeId = $this->aiWriteId($row);
             if ($writeId <= 0 || !function_exists('IPS_VariableExists') || !IPS_VariableExists($writeId)) {
                 $assessment['status'] = 'Ungueltig';
@@ -7647,7 +7800,7 @@ class RoomsCatalogConfigurator extends IPSModule
                 $p = $prodIndex[$k];
                 $e = $editIndex[$k];
 
-                foreach (['selected', 'rowColor', 'diffKeys'] as $meta) {
+                foreach (['selected', 'rowColor', 'diffKeys','capabilitySummary'] as $meta) {
                     unset($p[$meta], $e[$meta]);
                 }
 
@@ -7872,6 +8025,7 @@ class RoomsCatalogConfigurator extends IPSModule
         $virtualAIFields = array_merge(
             ['aiType','aiReviewed'], array_values(RCCDeviceTypeRegistry::fields()), array_values(RCCDeviceTypeRegistry::states())
         );
+        $virtualAIFields=array_merge($virtualAIFields,$this->deviceCapabilityEditorFields());
 
         foreach ($entries as $row) {
             if (!is_array($row)) {
@@ -7915,7 +8069,7 @@ class RoomsCatalogConfigurator extends IPSModule
                 : ($baseDomain[$group][$key] ?? []);
             $cfg = is_array($baseCfg) ? $baseCfg : [];
             foreach ($row as $k => $v) {
-                if (in_array($k, ['selected', 'roomKey', 'roomLabel', 'floor', 'domain', 'group', 'key', 'rowColor','kiStatus','diffKeys','editable','deletable','ipsObjectIds','ipsInstanceIds'], true)
+                if (in_array($k, ['selected', 'roomKey', 'roomLabel', 'floor', 'domain', 'group', 'key', 'rowColor','kiStatus','diffKeys','editable','deletable','ipsObjectIds','ipsInstanceIds','capabilitySummary'], true)
                     || in_array($k, $virtualAIFields, true)) {
                     continue;
                 }
@@ -8242,6 +8396,19 @@ class RoomsCatalogConfigurator extends IPSModule
             $row['rowColor']='#FFE5B4';
         }
         $row['title'] = (string)($row['title'] ?? $row['key'] ?? '');
+        $readCount=0;
+        foreach(RCCDeviceTypeRegistry::roles()[(string)($row['aiType']??'')]??[] as $role)
+            if(!in_array($role,['control','action'],true) && (int)($row[RCCDeviceTypeRegistry::fields()[$role]]??0)>0)$readCount++;
+        $readCount+=count((array)($row['aiAdditionalReads']??[]));
+        $row['capabilitySummary']=$readCount.' Abfragen';
+        if(($row['aiType']??'')==='robot'){
+            $available=IAHRoomsCatalogDeviceActions::availableRobotActions((int)($row['aiRobotInstance']??0));
+            $approved=count(array_filter(array_keys($available),static fn($k)=>!empty($row['aiRobotAction_'.$k])));
+            $row['capabilitySummary'].=' · '.$approved.'/'.count($available).' Aktionen';
+        }else{
+            $info=RCCDeviceCapabilities::describe($row);
+            $row['capabilitySummary'].=' · '.count($info['availableCommands']).' Aktionen';
+        }
         return $this->decorateIpsIds($row);
     }
 
@@ -8339,6 +8506,7 @@ class RoomsCatalogConfigurator extends IPSModule
             ['caption'=>'Key','name'=>'key','width'=>'130px','add'=>'','quickFilter'=>true],
             ['caption'=>'Mit KI','name'=>'kiEnabled','width'=>'80px','add'=>false,'edit'=>['type'=>'CheckBox']],
             ['caption'=>'Nur abfragen','name'=>'kiReadOnly','width'=>'110px','add'=>true,'edit'=>['type'=>'CheckBox']],
+            ['caption'=>'Fähigkeiten','name'=>'capabilitySummary','width'=>'150px','add'=>'','save'=>false],
             ['caption'=>'Freigabe','name'=>'kiStatus','width'=>'105px','add'=>'','save'=>false],
             ['caption'=>'Pruefstatus','name'=>'checkStatus','width'=>'140px','add'=>'','save'=>false,'quickFilter'=>true],
             ['caption'=>'Was ist zu pruefen?','name'=>'checkDetails','width'=>'350px','add'=>'','save'=>false,'quickFilter'=>true],
@@ -8367,6 +8535,12 @@ class RoomsCatalogConfigurator extends IPSModule
             $visible=in_array($property,RCCDeviceTypeRegistry::roles()[$type] ?? [],true);
             $this->UpdateFormField($field,'visible',$visible);
             $this->UpdateFormField('ValuePreview_'.$field,'visible',$visible);
+        }
+        $this->UpdateFormField('aiRobotInstance','visible',$type==='robot');
+        $this->UpdateFormField('aiRobotOutdoorStart','visible',$type==='robot');
+        foreach(IAHRoomsCatalogDeviceActions::ROBOT as $command=>$def){
+            $this->UpdateFormField('aiRobotAction_'.$command,'visible',$type==='robot');
+            $this->UpdateFormField('aiRobotAliases_'.$command,'visible',$type==='robot');
         }
         foreach (RCCDeviceTypeRegistry::states() as $property=>$field) {
             $show = in_array($type,['blind','window'],true)
@@ -9198,11 +9372,43 @@ class RoomsCatalogConfigurator extends IPSModule
                 'caption'=>$caption . ' (z.B. true/false, 0/100)','visible'=>$visible];
         }
         $aiItems[] = ['type'=>'RowLayout','items'=>$controls];
+        $robotVisible=$editorType==='robot';
+        $aiItems[]=['type'=>'SelectInstance','name'=>'aiRobotInstance','caption'=>'RoboHub-Geräteinstanz',
+            'visible'=>$robotVisible,'value'=>(int)($row['aiRobotInstance']??0),
+            'validModules'=>[IAHRoomsCatalogDeviceActions::ROBO_MODULE]];
+        $robotId=(int)($row['aiRobotInstance']??0);
+        $supported=IAHRoomsCatalogDeviceActions::availableRobotActions($robotId);
+        foreach(IAHRoomsCatalogDeviceActions::ROBOT as $command=>$definition){
+            $aiItems[]=['type'=>'CheckBox','name'=>'aiRobotAction_'.$command,'visible'=>$robotVisible,
+                'caption'=>$definition[0].(isset($supported[$command])?' – RoboHub':' – Verfügbarkeit am Gerät prüfen'),
+                'value'=>(bool)($row['aiRobotAction_'.$command]??false)];
+            $aiItems[]=['type'=>'ValidationTextBox','name'=>'aiRobotAliases_'.$command,'visible'=>$robotVisible,
+                'caption'=>'Sprachbefehle für '.$definition[0].' (Komma getrennt)',
+                'value'=>(string)($row['aiRobotAliases_'.$command]??'')];
+        }
+        $aiItems[]=['type'=>'CheckBox','name'=>'aiRobotOutdoorStart','visible'=>$robotVisible,
+            'caption'=>'Outdoor-/Mähroboter-Start ausdrücklich freigeben (Gefahrenbereich vor Start selbst prüfen)',
+            'value'=>(bool)($row['aiRobotOutdoorStart']??false)];
+
         $aiItems[] = ['type'=>'CheckBox','name'=>'aiReviewed',
             'caption'=>'Alle Variablen und die Wertbedeutung am echten Geraet geprueft',
             'enabled'=>!$isNew];
         $items[] = ['type'=>'ExpansionPanel','caption'=>'3. Variablen und Zustandswerte',
             'expanded'=>true,'items'=>$aiItems];
+        if(!$isNew){
+            $inventory=$this->capabilityInventory($row);
+            $items[]=['type'=>'ExpansionPanel','caption'=>'Gerätefähigkeiten – alle Variablen und Aktionen','expanded'=>true,'items'=>[
+                ['type'=>'Label','caption'=>'Alle gefundenen Variablen im zugeordneten Gerätebereich. Zusätzliche Abfragen ausdrücklich markieren und benennen. IPS-Aktion vorhanden bedeutet technisch möglich, nicht automatisch freigegeben. Bestehende typisierte Steuerrollen und Modulschutz bleiben maßgeblich.'],
+                ['type'=>'List','name'=>'aiAdditionalReads','caption'=>'Variablen / zusätzliche Abfragen','enabled'=>$type!=='','rowCount'=>max(5,min(26,count($inventory))),
+                    'add'=>false,'delete'=>false,'loadValuesFromConfiguration'=>false,'values'=>$inventory,'columns'=>[
+                        ['name'=>'enabled','caption'=>'Abfragen','width'=>'85px','edit'=>['type'=>'CheckBox']],
+                        ['name'=>'id','caption'=>'IPS-ID','width'=>'85px'],
+                        ['name'=>'label','caption'=>'Abfragename / Variable','width'=>'auto','edit'=>['type'=>'ValidationTextBox']],
+                        ['name'=>'roles','caption'=>'Zuordnung','width'=>'190px','save'=>false],
+                        ['name'=>'access','caption'=>'Technik','width'=>'140px','save'=>false]
+                    ]]
+            ]];
+        }
         $items[] = ['type'=>'ExpansionPanel','caption'=>'4. KI-Freigabe','expanded'=>true,'items'=>[
             ['type'=>'CheckBox','name'=>'kiEnabled','caption'=>'Mit KI: Abfragen freigeben',
                 'enabled'=>!$isNew],
@@ -9215,8 +9421,8 @@ class RoomsCatalogConfigurator extends IPSModule
 
         $hidden = array_merge(['selected','roomKey','roomLabel','floor','domain','group','key','title',
             'synonyms','entityId','kiEnabled','kiReadOnly','rowColor','kiStatus','diffKeys','checkStatus','checkDetails','changeKind','changeDetails','editable',
-            'deletable','ipsObjectIds','ipsInstanceIds','ai','aiType','aiReviewed'],
-            array_values(RCCDeviceTypeRegistry::fields()), array_values(RCCDeviceTypeRegistry::states()));
+            'deletable','ipsObjectIds','ipsInstanceIds','capabilitySummary','ai','aiType','aiReviewed'],
+            array_values(RCCDeviceTypeRegistry::fields()), array_values(RCCDeviceTypeRegistry::states()),$this->deviceCapabilityEditorFields());
         $idFields = ['id','controlId','statusId','tiltId','set','state','ist','soll','eingestellt',
             'stellung','toggle','value','wert','var'];
         $extra = [];

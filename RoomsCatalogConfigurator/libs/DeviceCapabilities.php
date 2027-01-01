@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__,2).'/libs/RoomsCatalogDeviceActions.php';
 
 /** Dynamic, non-persistent capability overview for RoomsCatalog EDIT gear. */
 final class RCCDeviceCapabilities
@@ -35,6 +36,14 @@ final class RCCDeviceCapabilities
                 (int)($row['aiActionId']??0)],true))continue;
             $commands[]=$role.' (#'.$id.')';
         }
+        foreach((array)($row['aiAdditionalReads']??[]) as $read){
+            if(is_array($read)&&!empty($read['enabled'])&&function_exists('IPS_VariableExists')&&IPS_VariableExists((int)($read['id']??0)))
+                $reads[]=(string)($read['label']??'Zusatzwert').' (#'.(int)$read['id'].')';
+        }
+        if($type==='robot'){
+            foreach(IAHRoomsCatalogDeviceActions::availableRobotActions((int)($row['aiRobotInstance']??0)) as $key=>$def)
+                $commands[]=$def[0].(!empty($row['aiRobotAction_'.$key])?' (ausgewählt)':' (gesperrt)');
+        }
         $writeAllowed=!empty($row['kiEnabled'])
             && array_key_exists('kiReadOnly',$row)
             && $row['kiReadOnly']===false
@@ -42,10 +51,10 @@ final class RCCDeviceCapabilities
         return [
             'readable'=>$reads,
             'availableCommands'=>$commands,
-            'usableInVoiceScene'=>$writeAllowed&&$commands!==[],
+            'usableInVoiceScene'=>$type!=='robot'&&$writeAllowed&&$commands!==[],
             'message'=>'Lese-Eigenschaften: '.($reads?implode(', ',$reads):'keine').
                 '. Technisch mögliche Aktionen: '.($commands?implode(', ',$commands):'keine').
-                '. Für Alexa-Szenen: '.($writeAllowed&&$commands!==[]
+                '. Für Alexa-Szenen: '.($type!=='robot'&&$writeAllowed&&$commands!==[]
                     ?'freigegeben, sofern PROD ebenfalls fachlich bestätigt ist'
                     :'noch nicht für das Schalten freigegeben').
                 '. Die Szene wird zentral in IPSAlexaHaussteuerung gepflegt.'
