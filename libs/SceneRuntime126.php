@@ -51,7 +51,9 @@ trait IAHSceneRuntime126
         try{
             $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
             [$cat,$hash]=IAHLightingCatalog::read($id);
-            $this->sceneTick126($cat,IAHLightingCatalog::rows($cat),$hash,IAHHouseMode::current()??[],true);
+            $report=$this->sceneTick126($cat,IAHLightingCatalog::rows($cat),$hash,IAHHouseMode::current()??[],true);
+            if(isset($report['reason'])&&$report['reason']!=='Szenensteuerung beschäftigt')
+                $this->SetTimerInterval('ScenePending128',0);
         }catch(Throwable $e){
             // Stop the fast timer if the catalog/interface becomes unavailable.
             $this->SetTimerInterval('ScenePending128',0);

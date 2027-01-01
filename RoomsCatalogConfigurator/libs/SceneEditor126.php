@@ -153,7 +153,7 @@ trait RCCSceneEditor126
                     IAHDynamicScenes126::check(is_array($input['lamps128']),'Lampenliste ungültig');
                     $targets=IAHDynamicScenes126::targets($rows);
                     $s['lamps']=RCCSceneForm128::saveLamps($input['lamps128'],$oldLamps,$targets);
-                    if($s['lamps'])IAHDynamicScenes126::plan($s,$targets,false);
+                    if($s['lamps']&&$s['lamps']!==$oldLamps)IAHDynamicScenes126::plan($s,$targets,false);
                     if(($scenes[$key]['enabled']??false)&&$s['lamps']!==$oldLamps)$s['enabled']=false;
                 }
                 IAHDynamicScenes126::header($s,$rows);

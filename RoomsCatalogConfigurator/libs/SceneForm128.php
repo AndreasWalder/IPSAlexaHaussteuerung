@@ -67,10 +67,10 @@ final class RCCSceneForm128
             IAHDynamicScenes126::check(!isset($out[$uid]),'Lampenzeile doppelt');
             $old=$existing[$uid]??[];
             $target=$l['target']??'';
-            IAHDynamicScenes126::check(is_string($target)&&isset($targets[$target]),'Ziel nicht verfügbar');
+            $sameTarget=($old['target']??null)===$target&&!($l['rebind']??false);
+            IAHDynamicScenes126::check(is_string($target)&&($sameTarget||isset($targets[$target])),'Ziel nicht verfügbar');
             $entry=['uid'=>$uid,'target'=>$target,'type'=>$l['type']??'on','percent'=>$l['percent']??0,
                 'color'=>self::rgb($l['color']??0),'ct'=>$l['ct']??370,'preset'=>$l['preset']??1,'effect'=>$l['effect']??0];
-            $sameTarget=($old['target']??null)===$target&&!($l['rebind']??false);
             $entry['signature']=$sameTarget?($old['signature']??''):$targets[$target]['signature'];
             // Keep the existing representation when the numeric RGB value did
             // not change, except when correcting a legacy integer RGB action.
