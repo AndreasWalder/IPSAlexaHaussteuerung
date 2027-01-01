@@ -16,6 +16,7 @@ require_once __DIR__.'/../libs/HouseTransfer.php';
 require_once __DIR__.'/../libs/BlindCleanup.php';
 
 require_once __DIR__.'/../libs/BlindViews.php';
+require_once __DIR__.'/../libs/BlindObserveGuard.php';
 require_once __DIR__.'/../libs/BlindScenes.php';
 require_once __DIR__.'/../libs/BlindVoice.php';
 require_once __DIR__.'/../libs/BlindFinalCatalog.php';
@@ -1222,6 +1223,11 @@ class IPSJalousieSteuerung extends IPSModule
 
     public function Tick(): void
     {
+        IAHBlindObserveGuard::run(fn()=> $this->observeOnce());
+    }
+
+    private function observeOnce():void
+    {
         if(!$this->ReadPropertyBoolean('Active'))return;
         try{
             [$id,$catalog,$hash]=$this->catalog();$rows=$this->mappings();$c=$this->context();
@@ -1232,7 +1238,7 @@ class IPSJalousieSteuerung extends IPSModule
             foreach($inspect as &$candidate){$latest=$live[$candidate['ref']]??[];$candidate=array_replace($candidate,array_intersect_key($latest,array_flip(['catalogPosition','catalogTilt','catalogStatus'])));}unset($candidate);
             $meta=[IAHJalousieRuntime::class,'metadata'];$read=[IAHJalousieRuntime::class,'read'];
             $analysis=$inspect;$slatPlans=[];
-            try{$sources=$this->tiltSources();}catch(Throwable $e){$sources=[];}
+            try{$sources=$this->tiltSources();}catch(Throwable $e){if(IAHBlindObserveGuard::isDetached($e))throw $e;$sources=[];}
             foreach($analysis as &$row){
                 if(empty($row['tiltSet']))continue;
                 $p=IAHJalousieCore::slatPlan($meta($row['positionSet'])['ga']??'',$meta($row['tiltSet'])['ga']??'',$sources);
@@ -1313,7 +1319,7 @@ class IPSJalousieSteuerung extends IPSModule
                                 $pos=$item['position']??null;
                                 $this->SetValue('OfficeFeedback',$pos===null?'Unbekannt':$pos.' %');
                             }
-                        }catch(Throwable $e){$item['officeKey']=$e->getMessage();}
+                        }catch(Throwable $e){if(IAHBlindObserveGuard::isDetached($e))throw $e;$item['officeKey']=$e->getMessage();}
                         $report['officeKey']=$item['officeKey'];
                         $report['windOutputRequested']=$this->ReadPropertyBoolean('WindOutput');
                         $item['officeTest']=['channelMatched'=>IAHJalousieCore::officeChannel($m,$meta),
@@ -1337,7 +1343,7 @@ class IPSJalousieSteuerung extends IPSModule
                             $linked=$v['state']==='linked';
                             $item['routes']=['webFrontLink'=>$linked,'tileLink'=>$linked&&IPS_LinkExists($tile)&&IPS_GetParent($tile)===17*1000+858&&IPS_GetLink($tile)['TargetID']===$v['floorParent'],
                                 'alexaMapped'=>false,'widgetEligible'=>$office||$native||($item['officeKey']??'')==='bereit'];
-                        }catch(Throwable $e){$item['views']=['state'=>'error','message'=>$e->getMessage()];}
+                        }catch(Throwable $e){if(IAHBlindObserveGuard::isDetached($e))throw $e;$item['views']=['state'=>'error','message'=>$e->getMessage()];}
                         finally{IPS_SemaphoreLeave(self::PREFIX.$this->InstanceID);}
                     }
                     $item['solarProposal']=IAHJalousieCore::solar($m,$c,$read,time());
@@ -1360,7 +1366,7 @@ class IPSJalousieSteuerung extends IPSModule
                             &&($route['feedback']??0)===$view['feedback'];
                     }
                     unset($row);
-                }catch(Throwable $e){$report['routeCheck']='unavailable';}
+                }catch(Throwable $e){if(IAHBlindObserveGuard::isDetached($e))throw $e;$report['routeCheck']='unavailable';}
             }
             $report['officeWind']=$windState;
             $report['windHistory']=json_decode($this->ReadAttributeString('WindHistory'),true)?:[];
@@ -1375,6 +1381,7 @@ class IPSJalousieSteuerung extends IPSModule
             $this->SetValue('Report',IAHLightingCatalog::json($report));
             $this->SetValue('Summary',count($inspect).' Jalousien, '.count($rows).' übernommen, '.$report['counts']['review'].' Prüfhinweise. '.($held?$held.' mit Windsperre · '.$windText:($c['control']?'Manueller Betrieb.':('Büro-Widget: '.($report['officeKey']??'aus').'. Automatik aus.'))));
         }catch(Throwable $e){
+            if(IAHBlindObserveGuard::isDetached($e))throw $e;
             $this->SetValue('Report','{}');$this->SetValue('Summary','Analyse nicht verfügbar: '.$e->getMessage());$this->SetValue('HouseMode','Unbekannt');
         }
     }
