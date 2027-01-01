@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 require_once __DIR__.'/../libs/FormRefresh.php';
+require_once __DIR__.'/libs/CatalogDiff128.php';
 
 require_once __DIR__ . '/libs/DeviceTechnicalAudit.php';
 require_once __DIR__ . '/libs/SafeAutoRepair.php';
@@ -4728,6 +4729,7 @@ class RoomsCatalogConfigurator extends IPSModule
                 'statistics'=>$stats,
                 'editProdDifferences'=>$diff,
                 'roomMetadataDifferences'=>$roomDiff,
+                'allPendingChanges128'=>RCCCatalogDiff128::compare($prodCatalog,$editCatalog),
                 'sharedFeedbackAssignments'=>$shared['groups'],
                 'problems'=>$problems
             ];
@@ -7110,18 +7112,18 @@ class RoomsCatalogConfigurator extends IPSModule
         // Pending changes are read directly from both current script sources,
         // not the last technical audit or resettable snapshot.
         $pending=$this->catalogPendingChanges($entriesProd,$entriesEdit,$editCatalog,$prodCatalog);
+        $allPending=RCCCatalogDiff128::compare($prodCatalog,$editCatalog);
         $pendingSaveCallback=str_replace('$Entries[','$PendingChanges[',
             $sourceRowSaveCallback);
         $main[]=[
             'type'=>'ExpansionPanel',
-            'caption'=>'Aenderungen in EDIT vor PROD ('.count($pending).' Geraete)',
+            'name'=>'PendingChangesPanel128',
+            'caption'=>RCCCatalogDiff128::title($allPending),
             'expanded'=>false,
             'items'=>[
-                ['type'=>'Label','name'=>'PendingChangesSummary',
-                    'caption'=>count($pending).' Geraeteaenderungen vor PROD. '
-                        .'Neue und geaenderte Geraete direkt ueber das Zahnrad bearbeiten. '
-                        .'Entfernte Geraete sind nur zur Information aufgefuehrt. '
-                        .'Die gesamte Uebernahme erfolgt weiterhin ueber den einen Button darunter.'],
+                ['type'=>'Label','name'=>'PendingChangesSummary','caption'=>RCCCatalogDiff128::summary($allPending)],
+                RCCCatalogDiff128::list($allPending),
+                ['type'=>'Label','caption'=>'Geräteänderungen können unten weiterhin direkt über das Zahnrad bearbeitet werden.'],
                 ['type'=>'List','name'=>'PendingChanges',
                     'caption'=>'Noch nicht nach PROD uebernommene Geraete',
                     'rowCount'=>12,'loadValuesFromConfiguration'=>false,
@@ -8318,9 +8320,10 @@ class RoomsCatalogConfigurator extends IPSModule
         $prodCatalogForDiff=$this->loadConfiguredCatalog('RoomsCatalogScriptID','PROD');
         $pending=$this->catalogPendingChanges($prod,$edit,$editCatalogForDiff,$prodCatalogForDiff);
         $this->UpdateFormField('PendingChanges','values',json_encode($pending,JSON_INVALID_UTF8_SUBSTITUTE));
-        $this->UpdateFormField('PendingChangesSummary','caption',
-            count($pending).' Geraeteaenderungen warten auf die naechste vollstaendige PROD-Uebernahme. '
-            .'Mit dem Zahnrad neue/geaenderte EDIT-Geraete nachbearbeiten. Entfernte Eintraege sind nicht editierbar.');
+        $allPending=RCCCatalogDiff128::compare($prodCatalogForDiff,$editCatalogForDiff);
+        $this->UpdateFormField('PendingChangesSummary','caption',RCCCatalogDiff128::summary($allPending));
+        $this->UpdateFormField('PendingChangesPanel128','caption',RCCCatalogDiff128::title($allPending));
+        $this->UpdateFormField('PendingAllChanges128','values',json_encode($allPending['rows'],JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_UNICODE));
         $this->UpdateFormField('BulkSelectionSummary','caption',$this->bulkSelectionSummary($edit));
 
         $editCatalog = $this->loadConfiguredCatalog('RoomsCatalogEditScriptID', 'EDIT');

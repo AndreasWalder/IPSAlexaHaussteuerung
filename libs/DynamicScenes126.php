@@ -90,7 +90,7 @@ final class IAHDynamicScenes126
                 foreach($sources as $sid)if(isset($feeds[$sid])&&$rule['instance']!==IAHLightingReview109::INSTANCE)$feeds[$sid]=$cmd;
             }
             $i=$rule['instance'];
-            $out['n'.$i]=self::native($i,$rule['name'],$feeds,$rule['bad']??false,15);
+            $out['n'.$i]=self::native($i,$rule['name'],$feeds,$rule['bad']??false,$i===IAHLightingReview109::INSTANCE?4:15);
         }
         // An unconfirmed power switch must never be driven implicitly. Only offer the
         // native controller when this exact source exists and is already powered.
@@ -106,6 +106,7 @@ final class IAHDynamicScenes126
         }
         foreach(IAHSmartLightingStatus::wledTopology($rows,IAHSmartLightingStatus::selectedWled($rows)) as $ref=>$t)if($t['valid']){
             $i=$t['instance'];
+            if($i===IAHLightingReview109::INSTANCE&&isset($out['n'.$i]))continue;
             $out['n'.$i]=self::native($i,$t['name'],$t['mode']==='knx'?[$t['statusId']=>$t['commandId']]:[],!empty($rows[$ref]['effective']['neverAutoOff'])||$rows[$ref]['room']==='bad');
         }
         if(isset($byCommand[20946])&&IAHLivingRoomHue124::catalogVerified($rows)&&IAHLivingRoomHue124::nativeVerified()){
@@ -200,7 +201,7 @@ final class IAHDynamicScenes126
 
     /** For smart lamps prefer the independent KNX feed. A user can select
      * an explicit boolean input instead. No commands or bus reads here. */
-    static function powerInputs127(array $s,array $targets,callable $read):array
+    static function powerGroups128(array $s,array $targets):array
     {
         $groups=[];
         if(!empty($s['powerTrigger']))$groups[]=[(int)$s['powerTrigger']];
@@ -210,6 +211,12 @@ final class IAHDynamicScenes126
             elseif(!empty($t['status'])&&$t['status']!==($t['ids']['power']??0))$groups[]=[$t['status']];
             elseif(!empty($t['instance'])&&!empty($t['ids']['power']))$groups[]=[$t['ids']['power']];
         }
+        return $groups;
+    }
+
+    static function powerInputs127(array $s,array $targets,callable $read):array
+    {
+        $groups=self::powerGroups128($s,$targets);
         self::check((bool)$groups,'Keine EIN-Rückmeldung; Einschaltquelle auswählen');
         $token=0;$values=[];
         foreach($groups as $ids){

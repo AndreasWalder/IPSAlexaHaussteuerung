@@ -1,16 +1,16 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../../libs/DynamicScenes126.php';
+require_once __DIR__.'/SceneForm128.php';
 trait RCCSceneEditor126
 {
     private function sceneEditor126(array $cat,array $motion,array $lux):array
     {
         try{
             $targets=IAHDynamicScenes126::targets(IAHLightingCatalog::rows($cat));
-            $scenes=IAHDynamicScenes126::scenes($cat);$key=$this->GetBuffer('SceneSelection126');
-            if(!isset($scenes[$key]))$key=array_key_first($scenes)??'';
-            $selected=$scenes[$key]??null;
-            $hash=hash('sha256',serialize($cat));
+            $scenes=IAHDynamicScenes126::scenes($cat);
+            $hash=hash('sha256',serialize($cat));$prodScenes=null;
+            try{[$prod]=IAHLightingCatalog::read($this->ReadPropertyInteger('RoomsCatalogScriptID'));$prodScenes=IAHDynamicScenes126::scenes($prod);}catch(Throwable $e){}
             $rooms=['all'=>'Raumübergreifend'];
             foreach($cat['rooms']??$cat as $k=>$r)if(isset($r['domains']['licht'])&&$k!=='global')$rooms[$k]=$r['display']??$k;
             $select=static fn($opts)=>['type'=>'Select','options'=>array_map(static fn($v,$c)=>['value'=>$v,'caption'=>$c],array_keys($opts),array_values($opts))];
@@ -19,56 +19,58 @@ trait RCCSceneEditor126
             $header=[
                 'room'=>['Raum',$select($rooms)],'name'=>['Szenenname',$text],'period'=>['Betriebsart',$select(IAHDynamicScenes126::PERIODS)],
                 'trigger'=>['Szenenwechsel',$select(IAHDynamicScenes126::MODES)],'hold'=>['Manuelle Sperre (min)',$number(0,1440)],
-                'powerTrigger'=>['Einschalt-Rückmeldung (0 = automatisch aus Lampen)',['type'=>'SelectVariable']],
+                'powerTrigger'=>['Einschalt-Rückmeldung',['type'=>'SelectVariable']],
                 'motion'=>['Bewegungsmelder',['type'=>'Select','options'=>$motion]],'lux'=>['Helligkeitssensor',['type'=>'Select','options'=>$lux]],
-                'limit'=>['Unter Lux',$number(1,200000)],'clock'=>['Uhrzeit (HH:MM)',$text],'minutes'=>['Intervall (min)',$number(1,1440)],
-                'rotation'=>['Wechselgruppe (gleicher Name = abwechselnd)',$text],'shuffle'=>['Wechselgruppe zufällig ohne direkte Wiederholung',$bool],'button'=>['Glastaster – separater EIN-Impuls',['type'=>'SelectVariable']],
+                'limit'=>['Unter Lux',$number(1,200*1000)],'clock'=>['Uhrzeit (HH:MM)',$text],'minutes'=>['Intervall (min)',$number(1,1440)],
+                'rotation'=>['Wechselgruppe',$text],'shuffle'=>['Zufälliger Wechsel',$bool],'button'=>['Glastaster – separater EIN-Impuls',['type'=>'SelectVariable']],
                 'alexa'=>['Alexa erlauben',$bool],'enabled'=>['Freigabe für PROD',$bool]];
-            $list=static function($name,$caption,$fields,$defaults,$values,$visible)use($hash,$key){
-                $cols=[['name'=>'uid','caption'=>'ID','width'=>'0px','add'=>'','save'=>false]];
-                $pairs=['"uid" => ($'.$name.'["uid"] ?? "")'];
-                foreach($fields as $k=>[$label,$edit]){
-                    $cols[]=['name'=>$k,'caption'=>$label,'width'=>$visible[$k]??'0px','add'=>$defaults[$k],'edit'=>$edit,'save'=>false];
-                    $pairs[]='"'.$k.'" => ($'.$name.'["'.$k.'"] ?? '.var_export($defaults[$k],true).')';
-                }
-                $form=[];
-                foreach($fields as $k=>[$label,$edit])$form[]=$edit+['name'=>$k,'caption'=>$label];
-                $l=['form'=>$form,'type'=>'List','name'=>$name,'caption'=>$caption,'add'=>true,'delete'=>false,'rowCount'=>6,'columns'=>$cols,'values'=>$values];
-                foreach(['onAdd'=>'add','onEdit'=>'edit'] as $event=>$op)
-                    $l[$event]='RCC_ChangeScene126($id,"'.$hash.'","'.$key.'","'.$name.$op.'",json_encode(['.implode(',',$pairs).']));';
-                return $l;
+            $opts=[];
+            foreach($targets as $id=>$t){
+                $caps=array_map(static fn($role)=>['power'=>'EIN/AUS','dim'=>'%','rgb'=>'RGB','ct'=>'Weiß','effect'=>'Effekt','preset'=>'Preset'][$role],array_keys($t['ids']));
+                $opts[$id]=$t['name'].' · '.implode(', ',$caps);
+            }
+            natcasesort($opts);
+            foreach($scenes as $s)foreach($s['lamps'] as $l)$opts[$l['target']]??='Nicht mehr zugeordnet · '.$l['target'];
+            $fields=['target'=>['Lampe',$select($opts)],'type'=>['Aktion',$select(IAHDynamicScenes126::TYPES)],
+                'percent'=>['Helligkeit %',$number(0,100)],'color'=>['Farbe',['type'=>'SelectColor','allowTransparent'=>false]],
+                'ct'=>['Farbtemperatur (Mired)',$number(153,500)],'preset'=>['Preset Nr.',$number(1,250)],'effect'=>['Effekt Nr.',$number(0,255)],'rebind'=>['Zuordnung neu bestätigen',$bool]];
+            $defaults=['target'=>array_key_first($opts)??'','type'=>'on','percent'=>0,'color'=>0xFFBB66,'ct'=>370,'preset'=>1,'effect'=>0,'rebind'=>false];
+            $columns=static function($fields,$defaults,$visible){
+                $cols=[['name'=>'uid','caption'=>'ID','visible'=>false,'add'=>'','save'=>true]];
+                foreach($fields as $k=>[$label,$edit])$cols[]=['name'=>$k,'caption'=>$label,'visible'=>isset($visible[$k]),'width'=>$visible[$k]??'0px','add'=>$defaults[$k],'edit'=>$edit,'save'=>true];
+                return $cols;
             };
+            $form=static function($fields){
+                $items=[];foreach($fields as $k=>[$label,$edit])$items[]=RCCSceneForm128::field($k,$label,$edit);
+                return $items;
+            };
+            $lampList=['type'=>'List','name'=>'SceneLamps128','caption'=>'Lampen und Aktionen dieser Szene','add'=>true,'delete'=>true,'rowCount'=>15,
+                'columns'=>$columns($fields,$defaults,['target'=>'auto','type'=>'120px','percent'=>'100px','color'=>'75px','ct'=>'110px','preset'=>'90px','effect'=>'90px']),
+                'form'=>$form($fields),'values'=>[]];
+            $cols=$columns($header,IAHDynamicScenes126::DEFAULTS,['room'=>'135px','name'=>'auto','period'=>'90px','trigger'=>'165px','hold'=>'100px','enabled'=>'100px']);
+            $cols[]=['name'=>'SceneLamps128','visible'=>false,'add'=>[],'edit'=>['type'=>'List'],'save'=>true];
+            $cols[]=['name'=>'lampCount128','caption'=>'Lampen','width'=>'80px','save'=>false,'add'=>0];
+            $cols[]=['name'=>'prodState128','caption'=>'EDIT / PROD','width'=>'150px','save'=>false,'add'=>'Neu in EDIT'];
             $values=[];
-            foreach($scenes as $id=>$s)$values[]=['uid'=>$id]+array_intersect_key($s+IAHDynamicScenes126::DEFAULTS,$header);
-            $items=[['type'=>'Label','caption'=>'Änderungen werden sofort in EDIT gesichert. Nach der PROD-Übernahme gelten die Freigaben der adaptiven Lichtsteuerung. Raum dient der Zuordnung, Lampen dürfen aus mehreren Räumen stammen.'],
-                $list('Scenes126','Lichtszenen',$header,IAHDynamicScenes126::DEFAULTS,$values,['room'=>'155px','name'=>'auto','period'=>'100px','trigger'=>'165px','hold'=>'130px','enabled'=>'120px']),
-                ['type'=>'Button','caption'=>'Markierte Szene öffnen','onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","","open",json_encode(["uid"=>$Scenes126["uid"]??""]));']];
-            if($selected){
-                $opts=[];
-                foreach($targets as $id=>$t){
-                    $caps=array_map(static fn($role)=>['power'=>'EIN/AUS','dim'=>'%','rgb'=>'RGB','ct'=>'Weiß','effect'=>'Effekt','preset'=>'Preset'][$role],array_keys($t['ids']));
-                    $opts[$id]=$t['name'].' · '.implode(', ',$caps);
-                }
-                natcasesort($opts);
-                foreach($selected['lamps'] as $l)$opts[$l['target']]??='Nicht mehr zugeordnet · '.$l['target'];
-                $fields=['target'=>['Lampe',$select($opts)],'type'=>['Aktion',$select(IAHDynamicScenes126::TYPES)],
-                    'percent'=>['Helligkeit % (0 = beibehalten)',$number(0,100)],'color'=>['Farbe',['type'=>'SelectColor','allowTransparent'=>false]],
-                    'ct'=>['Farbtemperatur (Mired)',$number(153,500)],'preset'=>['Preset Nr.',$number(1,250)],'effect'=>['Effekt Nr.',$number(0,255)]];
-                $defaults=['target'=>array_key_first($opts)??'','type'=>'on','percent'=>0,'color'=>'#FFBB66','ct'=>370,'preset'=>1,'effect'=>0];
-                $items[]=['type'=>'Label','caption'=>$selected['name'].' · '.($rooms[$selected['room']]??$selected['room']).' · '.IAHDynamicScenes126::PERIODS[$selected['period']].' · '.count($selected['lamps']).' Lampen'];
-                $items[]=$list('Lamps126','Lampen hinzufügen oder bearbeiten',$fields,$defaults,array_values($selected['lamps']),['target'=>'auto','type'=>'130px','percent'=>'100px','color'=>'90px','ct'=>'100px','preset'=>'90px','effect'=>'90px']);
-                foreach($selected['lamps'] as $l)if(($l['type']??'')==='on'&&($l['preset']??1)>1)
-                    $items[]=['type'=>'Label','caption'=>'Hinweis: '.($targets[$l['target']]['name']??$l['target']).' · Aktion EIN aktiviert Preset '.(int)$l['preset'].' nicht. WLED-Preset als Aktion wählen.'];
-                $items[]=['type'=>'Label','caption'=>'Bei jedem Einschalten: Betriebsart bestimmt Tag/Nacht. Ohne ausgewählte Einschalt-Rückmeldung werden die Lampen- bzw. KNX-Versorgungsstatus verwendet. Bewegungsmelder und Lux-Sensor sind zusätzliche Bedingungen.'];
-                $items[]=['type'=>'Label','caption'=>'Nur die gewählte Aktion gilt. Farbe, Weiß und Effekt erlauben zusätzlich Prozent. Ein Preset bleibt unverändert. Lampenänderungen setzen die Szenenfreigabe zurück.'];
-                foreach(['remove'=>'Markierte Lampe entfernen','preview'=>'Vorschau und Schaltwege prüfen','copy'=>'Szene duplizieren','delete'=>'Szene löschen'] as $op=>$caption){
-                    $b=['type'=>'Button','caption'=>$caption,'onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","'.$key.'","'.$op.'",'.($op==='remove'?'json_encode(["uid"=>$Lamps126["uid"]??""])':'"{}"').');'];
-                    if(in_array($op,['remove','delete'],true))$b['confirm']=$caption.' in EDIT?';
-                    $items[]=$b;
-                }
-                $items[]=['type'=>'Button','caption'=>'Ausgewählte Szene starten (EDIT-Livetest)','confirm'=>'EDIT-Szene „'.$selected['name'].'“ jetzt tatsächlich schalten? Keine PROD-Übernahme.','onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","'.$key.'","live127","{}");'];
-                $items[]=['type'=>'Button','caption'=>'JSON der ausgewählten Szene für Analyse','onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","'.$key.'","json127","{}");'];
-                $items[]=['type'=>'Button','caption'=>'Gespeicherte PROD-Szene testen','confirm'=>'Diese Szene jetzt tatsächlich schalten?','onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","'.$key.'","test","{}");'];
+            foreach($scenes as $id=>$s)$values[]=['uid'=>$id,'SceneLamps128'=>RCCSceneForm128::lampRows($s['lamps']),
+                'lampCount128'=>count($s['lamps']),'prodState128'=>$prodScenes===null?'PROD nicht lesbar':RCCSceneForm128::sceneState($s,$prodScenes[$id]??null)]+array_intersect_key($s+IAHDynamicScenes126::DEFAULTS,$header);
+            $list=['type'=>'List','name'=>'Scenes126','caption'=>'Lichtszenen','add'=>true,'delete'=>false,'rowCount'=>8,'columns'=>$cols,'values'=>$values,
+                'form'=>[['type'=>'RowLayout','items'=>[
+                    ['type'=>'ColumnLayout','items'=>$form($header)],
+                    ['type'=>'ColumnLayout','items'=>[$lampList,
+                        ['type'=>'Label','caption'=>'Lampen hier hinzufügen, bearbeiten oder entfernen. OK im Szenendialog speichert alles gemeinsam in EDIT. Abbrechen verwirft alle Änderungen.'],
+                        ['type'=>'Label','caption'=>'WLED-Preset: Aktion WLED-Preset wählen, nicht EIN. Bei Dimmen muss Prozent größer als 0 sein.'],
+                        ['type'=>'Label','caption'=>'Bei Änderungen der Lampen einer bereits freigegebenen Szene anschließend Freigabe erneut bestätigen.']]]]]]];
+            // Save only the parent dialog. The nested list has no write callbacks.
+            $pairs=['"uid"=>($Scenes126["uid"]??"")','"lamps128"=>($Scenes126["SceneLamps128"]??null)'];
+            foreach(IAHDynamicScenes126::DEFAULTS as $field=>$default)$pairs[]=var_export($field,true).' => ($Scenes126['.var_export($field,true).'] ?? '.var_export($default,true).')';
+            foreach(['onAdd'=>'add','onEdit'=>'edit'] as $event=>$op)$list[$event]='RCC_ChangeScene126($id,"'.$hash.'","","Scenes126'.$op.'",json_encode(['.implode(',',$pairs).']));';
+            $items=[['type'=>'Label','caption'=>'Über das Zahnrad Szeneneinstellungen und Lampen gemeinsam bearbeiten. Die Hilfe (?) erklärt jeden Wert. Nur gespeichertes EDIT kann getestet oder nach PROD übernommen werden.'],
+                $list];
+            foreach(['preview'=>'Vorschau und Schaltwege prüfen','live127'=>'Ausgewählte Szene starten (EDIT-Livetest)','json127'=>'JSON der ausgewählten Szene für Analyse','copy'=>'Szene duplizieren','delete'=>'Szene löschen','test'=>'Gespeicherte PROD-Szene testen'] as $op=>$caption){
+                $b=['type'=>'Button','caption'=>$caption,'enabled'=>(bool)$scenes,'onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","","'.$op.'",json_encode(["uid"=>$Scenes126["uid"]??""]));'];
+                if(in_array($op,['delete','live127','test'],true))$b['confirm']=$op==='delete'?'Markierte Szene in EDIT löschen?':'Markierte Szene jetzt tatsächlich schalten?';
+                $items[]=$b;
             }
             return ['type'=>'ExpansionPanel','caption'=>'Dynamische Lichtszenen','expanded'=>$this->GetBuffer('SceneSelection126')!=='','items'=>$items];
         }catch(Throwable $e){return ['type'=>'Label','caption'=>'Szeneneditor · '.$e->getMessage()];}
@@ -138,14 +140,22 @@ trait RCCSceneEditor126
             $input=json_decode($json,true,16,JSON_THROW_ON_ERROR);
             $scenes=IAHDynamicScenes126::scenes($cat);$rows=IAHLightingCatalog::rows($cat);
             $uid=$input['uid']??'';
-            if($op==='open'||$op==='Scenes126edit')$key=$uid;
+            if($op==='open'||$op==='Scenes126edit'||$key==='')$key=$uid;
             if($op!=='Scenes126add')IAHDynamicScenes126::check(isset($scenes[$key]),'Szene markieren');
             if($op==='open'){$this->SetBuffer('SceneSelection126',$key);$this->ReloadForm();return;}
             if($op==='Scenes126add'||$op==='Scenes126edit'){
                 if($op==='Scenes126add')$key='ds'.bin2hex(random_bytes(6));
                 $s=array_replace(IAHDynamicScenes126::DEFAULTS,array_intersect_key($input,IAHDynamicScenes126::DEFAULTS));
                 $s['rotation']=trim($s['rotation']);
-                $s['name']=trim($s['name']);$s['lamps']=$scenes[$key]['lamps']??[];
+                $s['name']=trim($s['name']);$oldLamps=$scenes[$key]['lamps']??[];
+                $s['lamps']=$oldLamps;
+                if(array_key_exists('lamps128',$input)&&$input['lamps128']!==null){
+                    IAHDynamicScenes126::check(is_array($input['lamps128']),'Lampenliste ungültig');
+                    $targets=IAHDynamicScenes126::targets($rows);
+                    $s['lamps']=RCCSceneForm128::saveLamps($input['lamps128'],$oldLamps,$targets);
+                    if($s['lamps'])IAHDynamicScenes126::plan($s,$targets,false);
+                    if(($scenes[$key]['enabled']??false)&&$s['lamps']!==$oldLamps)$s['enabled']=false;
+                }
                 IAHDynamicScenes126::header($s,$rows);
                 foreach($scenes as $id=>$other)if($id!==$key){
                     IAHDynamicScenes126::check(strcasecmp($s['name'],$other['name'])!==0,'Name bereits vergeben');

@@ -18,6 +18,7 @@ class IPSAdaptiveLighting extends IPSModule
         $this->RegisterPropertyBoolean('SceneActions126',false);
         $this->RegisterPropertyBoolean('SceneAuto126',false);
         $this->RegisterAttributeString('SceneButtons126','{}');
+        $this->RegisterAttributeString('ScenePowerInputs128','{}');
         $this->RegisterAttributeString('SceneState126','{}');
         $this->RegisterPropertyBoolean('Active',false);
         $this->RegisterPropertyInteger('CatalogScriptID',0);
@@ -33,12 +34,14 @@ class IPSAdaptiveLighting extends IPSModule
         $this->RegisterVariableString('Summary','Zusammenfassung','',0);
         $this->RegisterVariableString('Analysis','Lichtanalyse JSON','',1);
         $this->RegisterTimer('Analyse',0,'IAL_Tick($_IPS["TARGET"], true);');
+        $this->RegisterTimer('ScenePending128',0,'IAL_SceneFast128($_IPS["TARGET"]);');
     }
 
     public function ApplyChanges()
     {
         parent::ApplyChanges();
         $this->sceneButtons126([]);
+        $this->SetTimerInterval('ScenePending128',0);
         $state=json_decode($this->ReadAttributeString('SceneState126'),true)?:[];
         unset($state['pending'],$state['previous']);
         $this->WriteAttributeString('SceneState126',json_encode($state));

@@ -17,20 +17,55 @@ trait IAHSceneRuntime126
         array_unshift($state['history'],['at'=>time(),'time'=>date('d.m. H:i:s'),'name'=>$name,'source'=>$source,'result'=>$result]+$data);
         $state['history']=array_slice($state['history'],0,30);
     }
-    private function sceneButtons126(array $scenes):void
+    private function sceneButtons126(array $scenes,array $targets=[]):void
     {
-        $old=json_decode($this->ReadAttributeString('SceneButtons126'),true)?:[];$next=[];
+        $old=json_decode($this->ReadAttributeString('SceneButtons126'),true)?:[];
+        $oldPower=json_decode($this->ReadAttributeString('ScenePowerInputs128'),true)?:[];
+        $next=[];$power=[];
         if($this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('SceneActions126'))
-            foreach($scenes as $key=>$s)if(!empty($s['enabled'])&&!empty($s['button'])&&IPS_VariableExists($s['button']))$next[$s['button']]=$key;
-        foreach(array_diff_key($old,$next) as $id=>$k)$this->UnregisterMessage($id,VM_UPDATE);
-        foreach(array_diff_key($next,$old) as $id=>$k)$this->RegisterMessage($id,VM_UPDATE);
+            foreach($scenes as $key=>$s)if(!empty($s['enabled'])){
+                if(!empty($s['button'])&&IPS_VariableExists($s['button']))$next[$s['button']]=$key;
+                if($this->ReadPropertyBoolean('SceneAuto126')&&IAHDynamicScenes126::isPowerTrigger127($s))
+                    foreach(IAHDynamicScenes126::powerGroups128($s,$targets) as $group)foreach($group as $id)
+                        if(IPS_VariableExists($id))$power[$id]=true;
+            }
+        $before=$old+$oldPower;$after=$next+$power;
+        foreach(array_diff_key($before,$after) as $id=>$k)$this->UnregisterMessage($id,VM_UPDATE);
+        foreach(array_diff_key($after,$before) as $id=>$k)$this->RegisterMessage($id,VM_UPDATE);
         if($next!==$old)$this->WriteAttributeString('SceneButtons126',json_encode($next));
+        if($power!==$oldPower)$this->WriteAttributeString('ScenePowerInputs128',json_encode($power));
     }
+
+    private function scenePendingTimer128(array $state):void
+    {
+        $this->SetTimerInterval('ScenePending128',!empty($state['pending'])&&$this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('SceneActions126')?1000:0);
+    }
+
+    /** Fast local scene-only cycle. Never sends KNX read requests and never
+     * runs the expensive whole-house analysis. Periodic analysis remains the fallback. */
+    public function SceneFast128():void
+    {
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('SceneActions126')){
+            $this->SetTimerInterval('ScenePending128',0);return;
+        }
+        try{
+            $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
+            [$cat,$hash]=IAHLightingCatalog::read($id);
+            $this->sceneTick126($cat,IAHLightingCatalog::rows($cat),$hash,IAHHouseMode::current()??[],true);
+        }catch(Throwable $e){
+            // Stop the fast timer if the catalog/interface becomes unavailable.
+            $this->SetTimerInterval('ScenePending128',0);
+            $this->SendDebug('Szenen Schnellprüfung',$e->getMessage(),0);
+        }
+    }
+
     public function MessageSink($TimeStamp,$SenderID,$Message,$Data)
     {
-        if($Message!==VM_UPDATE||($Data[0]??null)!==true||empty($Data[1]))return;
+        if($Message!==VM_UPDATE||empty($Data[1]))return;
         $keys=json_decode($this->ReadAttributeString('SceneButtons126'),true)?:[];
-        if(isset($keys[$SenderID]))$this->RunScene126($keys[$SenderID],'button:'.$SenderID);
+        if(isset($keys[$SenderID])&&($Data[0]??null)===true)$this->RunScene126($keys[$SenderID],'button:'.$SenderID);
+        $power=json_decode($this->ReadAttributeString('ScenePowerInputs128'),true)?:[];
+        if(isset($power[$SenderID])&&is_bool($Data[0]??null))$this->SceneFast128();
     }
     private function sceneSend126(int $id,$value,array &$sent):void
     {
@@ -101,6 +136,7 @@ trait IAHSceneRuntime126
             $rows=IAHLightingCatalog::rows($cat);$state=$this->sceneState126($hash);
             $msg=$this->sceneExecute126($key,$s,$rows,$state,$source,IAHDynamicScenes126::targets($rows));
             $this->WriteAttributeString('SceneState126',IAHLightingCatalog::json($state));
+            $this->scenePendingTimer128($state);
             return $msg;
         }catch(Throwable $e){return 'Szenenfehler · '.$e->getMessage();}
         finally{IPS_SemaphoreLeave($this->sceneLock126());}
@@ -136,6 +172,7 @@ trait IAHSceneRuntime126
             $msg=$this->sceneExecute126($testKey,$scene,$rows,$state,'EDIT-Test',$targets);
             if(isset($state['pending'][$testKey]))$state['pending'][$testKey]['editTest']=['editor'=>$editor,'key'=>$key,'hash'=>$hash,'name'=>$scene['name']];
             $this->WriteAttributeString('SceneState126',IAHLightingCatalog::json($state));
+            $this->scenePendingTimer128($state);
             return 'EDIT-Test · '.$msg;
         }catch(Throwable $e){return 'EDIT-Test gesperrt · '.$e->getMessage();}
         finally{IPS_SemaphoreLeave($this->sceneLock126());}
@@ -166,8 +203,8 @@ trait IAHSceneRuntime126
         if(!IPS_SemaphoreEnter($this->sceneLock126(),100))return ['reason'=>'Szenensteuerung beschäftigt'];
         try{
             $scenes=IAHDynamicScenes126::scenes($cat);$state=$this->sceneState126($hash);
-            if($allow)$this->sceneButtons126($scenes);
             $now=time();$items=[];$actions=0;$targets=$scenes?IAHDynamicScenes126::targets($rows):[];
+            if($allow)$this->sceneButtons126($scenes,$targets);
             $armed=$this->ReadPropertyBoolean('SceneActions126');$auto=$armed&&$this->ReadPropertyBoolean('SceneAuto126');
             $groups=[];$feedback=[];
             if($allow&&array_filter(array_keys($state['pending']),static fn($k)=>str_starts_with($k,'edit:')))
@@ -245,7 +282,7 @@ trait IAHSceneRuntime126
                 $items[$key]['reason']=$this->sceneExecute126($key,$scenes[$key],$rows,$state,'Automatik',$targets);
                 $actions+=count($state['history'][0]['sent']??[]);
             }
-            if($allow)$this->WriteAttributeString('SceneState126',IAHLightingCatalog::json($state));
+            if($allow){$this->WriteAttributeString('SceneState126',IAHLightingCatalog::json($state));$this->scenePendingTimer128($state);}
             return ['items'=>array_values($items),'actionsEnabled'=>$armed,'autoEnabled'=>$auto,'deviceActions'=>$actions,
                 'feedback'=>$feedback,'history'=>$state['history'],'holds'=>$state['holds'],'pending'=>$state['pending']];
         }catch(Throwable $e){return ['reason'=>$e->getMessage()];}

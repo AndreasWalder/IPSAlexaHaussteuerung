@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/FormLayout118.php';
+require_once __DIR__.'/SettingsHelp128.php';
 
 /** All project modules use the same explicit reload button. Report actions
  * update only named, read-only controls without rebuilding the editor. */
@@ -23,7 +24,7 @@ trait IAHFormRefresh
         else array_splice($form['elements'],1,0,[$button]);
         $this->expandLongEditorLists($form);
         if($liveReports&&isset($form['actions']))$this->nameLiveReports($form['actions'],'');
-        return $form;
+        return json_decode(json_encode(AWSettingsHelp128::apply(json_decode(json_encode($form,JSON_THROW_ON_ERROR)), $prefix),JSON_THROW_ON_ERROR),true,512,JSON_THROW_ON_ERROR);
     }
 
     /** Native list dialogs are sized by their content. Enlarge nested editable
