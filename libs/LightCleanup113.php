@@ -121,7 +121,7 @@ final class IAHLightCleanup113
         ksort($objects);sort($problems);
         $stable=$objects;
         foreach($stable as &$r){
-            unset($r['value'],$r['variable']['VariableChanged'],$r['variable']['VariableUpdated'],$r['event']['LastRun'],$r['event']['NextRun']);
+            unset($r['value'],$r['variable']['VariableChanged'],$r['variable']['VariableUpdated'],$r['event']['LastRun'],$r['event']['NextRun'],$r['event']['EventLastRun'],$r['event']['EventNextRun'],$r['script']['ScriptExecuted'],$r['script']['ScriptLastExecute'],$r['script']['ScriptLastExecuted']);
         }unset($r);
         $hash=hash('sha256',json_encode([$stable,$problems],JSON_THROW_ON_ERROR));
         return compact('objects','problems','rows','hash');

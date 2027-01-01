@@ -1,0 +1,9 @@
+# Build 116 – Licht-Abschluss, schnellere Statusrückmeldung und sichere Bereinigung
+
+- Büro drei Schalt- und Dimmrückmeldungen: VM_UPDATE stößt einen kurzen, zusammengefassten Statuszyklus an. Der Statuspfad prüft PROD, ETS-Zuordnungen und aktuelle Einzelwerte vor jedem Telegramm. Dimmwert und EIN/AUS bleiben geordnet; keine unveränderten Wiederholungen, begrenzte Fehlversuche, normaler Statuszyklus als Rückfall.
+- Nur die umfangreichen informativen Prüflisten werden 15 Sekunden zwischengespeichert; normale Lichtanzeigen, KNX-Status und adaptive Steuerung bleiben aktuell.
+- Optionaler, einmaliger Abschlussschritt in Lichtstatus: geprüften Zeit-Skript-Quelltext sichern und durch reduzierte Zeittelegrammfolge ersetzen. 5/0/1 bleibt jede Minute, Netzteil-Uhrzeit alle fünf Minuten, Wochentag stündlich, Datum bei Tageswechsel/Neustart bzw. abweichendem Wert. Keine Ausführung beim Installieren.
+- Abschlussarbeiten und erweiterte Diagnose sind getrennt in der Instanzkonfiguration. Abgeschlossene Migrationsaktionen verschwinden; die Löschvorschau und die bestätigte Bereinigung bleiben bis zur Entfernung der bekannten Altobjekte verfügbar. Keine automatische Löschung bei Modulupdate.
+- Bereinigung ausschließlich mit aktueller Abhängigkeitsprüfung, verifizierter Sicherung und ausdrücklicher Freigabe. Alte globale Lichtstatus-Sammlung und abgelöstes Büro-Dimmerskript inkl. Alt-Ereignissen und freigegebenen versteckten Altlinks; aktive Verknüpfungen, Archivwerte, KNX-Aktoren, Szenen, Geräte, Jalousien, Heizung bleiben erhalten. Nicht eindeutig entbehrliche Altobjekte werden nicht gelöscht.
+- Keine Änderung in ETS erforderlich. Unvollständige hardwarebedingte Rückmeldungen bleiben als unbekannt bzw. geschätzt gekennzeichnet.
+- Live-Abnahme: Büro alle Ein/Aus/Dimmen am Taster, Lichtstatus und Alexa, OG Gang, Küche Theke und Bad Automatik; abschließende Hausanalyse.

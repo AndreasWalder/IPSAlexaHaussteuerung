@@ -10,6 +10,7 @@ require_once __DIR__.'/../libs/LegacyLight112.php';
 require_once __DIR__.'/../libs/LightCleanup113.php';
 require_once __DIR__.'/../libs/OfficeDim113.php';
 require_once __DIR__.'/../libs/OfficeFeedback114.php';
+require_once __DIR__.'/../libs/TimeSync116.php';
 
 final class ILSInterfaceUnavailable extends RuntimeException {}
 
@@ -43,6 +44,7 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterVariableString('HouseLightTable','Licht – Statusliste','~HTMLBox',7);
         $this->RegisterVariableString('Summary','Status Zusammenfassung','',0);
         $this->RegisterVariableString('Report','Status JSON','',1);
+        $this->RegisterTimer('OfficeFast116',0,'ILS_OfficeFast116($_IPS["TARGET"]);');
         $this->RegisterTimer('Status',0,'ILS_Tick($_IPS["TARGET"]);');
     }
 
@@ -54,6 +56,13 @@ class IPSLightingStatus extends IPSModule
         $this->publishOverview112([]);
         $this->SetValue('OfficeDimKnown113',false);
         $this->WriteAttributeString('OfficeFeedback114State','{}');
+        $this->SetBuffer('OfficeDirty116','0');
+        $this->SetTimerInterval('OfficeFast116',0);
+        foreach($this->officeSources116() as $source){
+            $this->UnregisterMessage($source,VM_UPDATE);
+            if($this->officeEnabled116()&&IPS_VariableExists($source))$this->RegisterMessage($source,VM_UPDATE);
+        }
+        if($this->officeEnabled116())$this->scheduleOffice116();
         $this->SetTimerInterval('Status',$active?max(1,min(30,$this->ReadPropertyInteger('Interval')))*1000:0);
         if(!$active) { $this->WriteAttributeString('LastSent','{}'); $this->invalidateSmartMirrors(); $this->SetValue('Report','{}'); $this->publishHallText('Unbekannt'); $this->SetValue('Summary','Statusberechnung deaktiviert. Keine Ausgaben.'); }
     }
@@ -119,6 +128,87 @@ class IPSLightingStatus extends IPSModule
         }
     }
 
+    private function officeSources116():array
+    {
+        return array_merge(IAHOfficeFeedback114::SOURCE_IDS,[13*1000+73,29*1000+962,33*1000+326]);
+    }
+
+    private function officeEnabled116():bool
+    {
+        return $this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('PublishKNX')&&$this->ReadPropertyBoolean('PublishOfficeFeedback114');
+    }
+
+    private function scheduleOffice116(bool $dirty=true):void
+    {
+        if($dirty)$this->SetBuffer('OfficeDirty116',(string)microtime(true));
+        $this->SetTimerInterval('OfficeFast116',250);
+    }
+
+    public function MessageSink($TimeStamp,$SenderID,$Message,$Data)
+    {
+        parent::MessageSink($TimeStamp,$SenderID,$Message,$Data);
+        if((int)$Message===VM_UPDATE&&in_array((int)$SenderID,$this->officeSources116(),true)&&$this->officeEnabled116()&&!empty($Data[1]))
+            $this->scheduleOffice116();
+    }
+
+    public function OfficeFast116():void
+    {
+        $previous=null;
+        $previous=set_error_handler(static function($level,$message,$file,$line)use(&$previous){
+            if($level===E_WARNING&&$file===__FILE__&&str_ends_with($message,'InstanceInterface is not available'))throw new ILSInterfaceUnavailable();
+            return $previous?$previous($level,$message,$file,$line):false;
+        });
+        try{
+            if(!$this->officeEnabled116()){$this->SetTimerInterval('OfficeFast116',0);return;}
+            if(microtime(true)-(float)$this->GetBuffer('OfficeDirty116')<0.18)return;
+            if(!IPS_SemaphoreEnter('IAHLightingStatusPublisher',0))return;
+            try{
+                $started=microtime(true);
+                $this->SetTimerInterval('OfficeFast116',0);
+                if(count(array_filter(IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}'),static fn($id)=>IPS_GetProperty($id,'Active')))!==1)return;
+                [$catalog]=IAHLightingCatalog::read(IAHLightingCatalog::resolve(0));
+                $rows=IAHLightingCatalog::rows($catalog);$triggers=[];
+                foreach(IPS_GetEventList() as $eventId){
+                    $e=IPS_GetEvent($eventId);
+                    if(!empty($e['EventActive'])){$triggers[(int)($e['TriggerVariableID']??0)]=true;$triggers[IPS_GetParent($eventId)]=true;}
+                }
+                foreach($rows as $row){
+                    if((int)($row['rule']['statusOutputId']??0)!==IAHOfficeFeedback114::SWITCH_ID)continue;
+                    $target=IAHLightingStatusPublisher::target($row,$rows,$triggers);
+                    $status=IAHLightingCatalog::status($row,[IAHLightingCatalog::class,'value']);
+                    $snapshot=IAHOfficeFeedback114::snapshot($target,$status,$triggers,$this->GetIDForIdent('OfficeDim113'));
+                    if(empty($snapshot['available']))return;
+                    $state=$this->statusData('OfficeFeedback114State');
+                    $q=IAHOfficeFeedback114::queueFast($snapshot,$state,microtime(true));
+                    if((float)$this->GetBuffer('OfficeDirty116')>$started){$this->scheduleOffice116(false);return;}
+                    $state=$q['state'];$step=$q['step'];
+                    if($step===null)return;
+                    $state=IAHOfficeFeedback114::started($state,$step,time());
+                    $state['last'][$step]['preciseAt']=microtime(true);
+                    $this->WriteAttributeString('OfficeFeedback114State',IAHLightingCatalog::json($state));
+                    try{
+                        if($step==='dim')IAHOfficeFeedback114::sendDim($snapshot['dim']);
+                        else {
+                            IAHLightingStatusPublisher::send($target,$snapshot['switch']);
+                            $last=$this->statusData('LastSent');$ref=$row['ref'];
+                            $last[$ref]=IAHLightingStatusPublisher::started($target,$snapshot['switch'],$last[$ref]??[],time());
+                            $last[$ref]['ok']=true;$last[$ref]['failures']=0;
+                            $this->WriteAttributeString('LastSent',IAHLightingCatalog::json($last));
+                        }
+                        $state=IAHOfficeFeedback114::completed($state,$step);unset($state['error']);
+                    }catch(ILSInterfaceUnavailable $e){throw $e;}
+                    catch(Throwable $e){$state['error']=$e->getMessage();}
+                    $this->WriteAttributeString('OfficeFeedback114State',IAHLightingCatalog::json($state));
+                    $this->updateOfficeDim113($triggers);
+                    if(($state['step']??'')!=='done'&&empty($state['error']))$this->scheduleOffice116(false);
+                    return;
+                }
+            }finally{IPS_SemaphoreLeave('IAHLightingStatusPublisher');}
+        }catch(ILSInterfaceUnavailable $e){return;}
+        catch(Throwable $e){$this->SendDebug('Büro Status',$e->getMessage(),0);}
+        finally{restore_error_handler();}
+    }
+
     private function publishStatus(): void
     {
         if(!$this->ReadPropertyBoolean('Active'))return;
@@ -163,45 +253,16 @@ class IPSLightingStatus extends IPSModule
                         if($officeFeedback['enabled']&&!empty($officeFeedback['available'])){
                             $paired=true;
                             $state=$this->statusData('OfficeFeedback114State');
-                            $q=IAHOfficeFeedback114::queue($officeFeedback,$state,time());$state=$q['state'];
+                            $q=IAHOfficeFeedback114::queueFast($officeFeedback,$state,microtime(true));
                             $next[$ref]=$sent;
-                            $step=$q['step'];
-                            if($busBudget>0&&$step!==null){
-                                $busBudget--;
-                                $state=IAHOfficeFeedback114::started($state,$step,time());
-                                $this->WriteAttributeString('OfficeFeedback114State',IAHLightingCatalog::json($state));
-                                try{
-                                    if($step==='dim')IAHOfficeFeedback114::sendDim($officeFeedback['dim']);
-                                    else {
-                                        IAHLightingStatusPublisher::send($target,$value);
-                                        $next[$ref]=IAHLightingStatusPublisher::started($target,$value,$sent,time());
-                                        $next[$ref]['ok']=true;$next[$ref]['failures']=0;
-                                    }
-                                    $state=IAHOfficeFeedback114::completed($state,$step);
-                                    $writes++;
-                                }catch(ILSInterfaceUnavailable $e){throw $e;}
-                                catch(Throwable $e){$officeFeedback['error']=$e->getMessage();$state['error']=$e->getMessage();}
-                            }
-                            if(($state['step']??'')==='done')unset($state['error']);
-                            // A failed dim transmission must not suppress the existing binary feedback.
-                            // The normal confirmed binary status may use a free tick during dim retry backoff.
-                            if(($state['step']??'')==='dim'&&!empty($state['error'])&&$step===null&&$busBudget>0&&
-                                IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)){
-                                $busBudget--;
-                                $next[$ref]=IAHLightingStatusPublisher::started($target,$value,$sent,time());
-                                $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
-                                try{
-                                    IAHLightingStatusPublisher::send($target,$value);
-                                    $next[$ref]['ok']=true;$next[$ref]['failures']=0;$writes++;
-                                }catch(ILSInterfaceUnavailable $e){throw $e;}
-                                catch(Throwable $e){$officeFeedback['switchError']=$e->getMessage();}
-                            }
-                            if($state!==$this->statusData('OfficeFeedback114State'))$this->WriteAttributeString('OfficeFeedback114State',IAHLightingCatalog::json($state));
+                            if($q['step']!==null)$this->scheduleOffice116(false);
+                            // Keep binary feedback available if the dim telegram fails.
+                            if(($state['step']??'')==='dim'&&!empty($state['error'])&&$q['step']===null)$paired=false;
                             $officeFeedback['sequence']=$state;
                             $officeFeedback['actualDim']=GetValue(IAHOfficeDim113::COMMAND);
                             $officeFeedback['actualSwitch']=GetValue(IAHOfficeFeedback114::SWITCH_ID);
                             $item['knx']=($state['step']??'')==='done'?'Status gesendet':'Büro: Dimmwert → Schaltstatus ausstehend';
-                        }elseif($this->ReadAttributeString('OfficeFeedback114State')!=='{}')$this->WriteAttributeString('OfficeFeedback114State','{}');
+                        }
                     }
                     if(!$paired&&$publish&&$target['ga']!=='') {
                         if($busBudget>0&&IAHLightingStatusPublisher::shouldSend($target,$value,$sent,time(),true)) {
@@ -210,6 +271,11 @@ class IPSLightingStatus extends IPSModule
                             $next[$ref]=IAHLightingStatusPublisher::started($target,$value,$sent,time());
                             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
                             IAHLightingStatusPublisher::send($target,$value);
+                            if($target['id']===IAHOfficeFeedback114::SWITCH_ID){
+                                $officeState=$this->statusData('OfficeFeedback114State');
+                                if(($officeState['step']??'')==='done'&&str_starts_with((string)($officeState['key']??''),$value?'0:':'1:'))
+                                    $this->WriteAttributeString('OfficeFeedback114State','{}');
+                            }
                             $next[$ref]['ok']=true;$next[$ref]['failures']=0;$writes++;
                             $this->WriteAttributeString('LastSent',IAHLightingCatalog::json(array_replace($last,$next)));
                         } else $next[$ref]=$sent;
@@ -292,7 +358,15 @@ class IPSLightingStatus extends IPSModule
                 IAHLightingOverview112::livingGroup($this->ReadPropertyBoolean('ConfirmLivingHueGroup112'),[IAHLightingCatalog::class,'value'],time()));
             $this->publishOverview112($overview112,$triggers);
             $this->updateOfficeDim113($triggers);
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),'groupReview108'=>IAHLightingReview109::groups($rows),'wledHall109'=>$hall,'overview112'=>$overview112,'pairs112'=>$pair112,'officeFeedback114'=>$officeFeedback,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]));
+            $oldReport=json_decode((string)$this->GetValue('Report'),true)?:[];
+            $details=array_intersect_key($oldReport,array_flip(['detailsAt116','feedbackReview','priorityReview','smartPairs107','groupReview108']));
+            if(($oldReport['catalogHash']??'')!==$hash||time()-(int)($details['detailsAt116']??0)>=15){
+                $details=['detailsAt116'=>time(),'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),
+                    'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),
+                    'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),
+                    'groupReview108'=>IAHLightingReview109::groups($rows)];
+            }
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'wledHall109'=>$hall,'overview112'=>$overview112,'pairs112'=>$pair112,'officeFeedback114'=>$officeFeedback,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]+$details));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
@@ -392,8 +466,8 @@ class IPSLightingStatus extends IPSModule
         if(!IPS_SemaphoreEnter('IAHLightingStatusPublisher',500))return 'Statusberechnung läuft gerade; bitte erneut versuchen.';
         try{$this->WriteAttributeString('OfficeFeedback114State','{}');}
         finally{IPS_SemaphoreLeave('IAHLightingStatusPublisher');}
-        $this->Tick();
-        return 'Büro-Status neu vorgemerkt: zuerst Dimmwert, danach EIN/AUS im nächsten freien Statuszyklus.';
+        $this->scheduleOffice116();
+        return 'Büro-Status neu vorgemerkt: Dimmwert und EIN/AUS werden zeitnah aus aktuellen Einzelwerten gesendet.';
     }
 
     public function PreviewLightCleanup113():string
@@ -408,10 +482,26 @@ class IPSLightingStatus extends IPSModule
 
     public function ExecuteLightCleanup113():string
     {
+        if(IPS_HasChanges($this->InstanceID))return 'Bitte offene Einstellungen zuerst übernehmen.';
         $p=json_decode($this->ReadAttributeString('Cleanup113'),true)?:[];
-        $result=IAHLightCleanup113::execute($this->OverviewPresentation112(''),$p['hash']??'',$this->GetIDForIdent('OfficeDim113'));
+        if(!IPS_SemaphoreEnter('IAHLightingStatusPublisher',500))return 'Lichtstatus läuft gerade. Bitte erneut versuchen.';
+        try{$result=IAHLightCleanup113::execute($this->OverviewPresentation112(''),$p['hash']??'',$this->GetIDForIdent('OfficeDim113'));}
+        finally{IPS_SemaphoreLeave('IAHLightingStatusPublisher');}
         $this->WriteAttributeString('Cleanup113','{}');
         return $result;
+    }
+
+    public function OptimizeTime116():string
+    {
+        if(IPS_HasChanges($this->InstanceID))return 'Bitte offene Einstellungen zuerst übernehmen.';
+        return IAHTimeSync116::install();
+    }
+
+    private function cleanupComplete116():bool
+    {
+        foreach([33*1000+564,28*1000+963,12*1000+398,43*1000+150,IAHOfficeDim113::SCRIPT,...array_keys(IAHOfficeDim113::EVENTS)] as $id)
+            if(IPS_ObjectExists($id))return false;
+        return true;
     }
 
     public function InstallLegacyLight112():string
@@ -464,7 +554,7 @@ class IPSLightingStatus extends IPSModule
         $cleanup=json_decode($this->ReadAttributeString('Cleanup113'),true)?:[];
         $office=$report['officeFeedback114']??[];
         $officeText=empty($office['available'])?($office['reason']??'Noch keine Auswertung'):('Dimmwert '.($office['dim']??'—').'% / GA 1/3/5: '.($office['actualDim']??'—').'% · EIN/AUS '.(!empty($office['switch'])?'EIN':'AUS').' / GA 1/4/32: '.(!empty($office['actualSwitch'])?'EIN':'AUS').' · '.(empty($office['enabled'])?'Vorschau':(($office['sequence']['step']??'')==='done'?'Beide Statuswerte gesendet':'Übertragung ausstehend')).(!empty($office['sequence']['error'])?' · '.$office['sequence']['error']:''));
-        return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
+        $form=['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine Schaltadressen, keine adaptive Steuerung.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus berechnen / lokale Ausgaben aktualisieren'],
@@ -486,9 +576,9 @@ class IPSLightingStatus extends IPSModule
                 'columns'=>array_map(static fn($name,$caption)=>['name'=>$name,'caption'=>$caption,'width'=>$name==='reason'?'auto':'150px','save'=>false],
                     ['floor','room','title','type','state','reason'],['Etage','Raum','Licht','Typ','Status','Befund'])],
             ['type'=>'Label','name'=>'LegacyLight112State','caption'=>'Alte Status-Sammlung: '.IAHLegacyLight112::status()],
-            ['type'=>'Button','caption'=>'Alte globale Lichtstatus-Sammlung gesichert ablösen','confirm'=>'Vorhandene IDs und Zeitereignis behalten; nur geprüften Alt-Quelltext durch lesende Kompatibilitätsbrücke ersetzen?','onClick'=>'echo ILS_InstallLegacyLight112($id); ILS_RefreshConfigurationResults($id);'],
+            ['type'=>'Button','caption'=>'Alte globale Lichtstatus-Sammlung gesichert ablösen','confirm'=>'Vorhandene IDs und Zeitereignis behalten; nur geprüften Alt-Quelltext durch lesende Kompatibilitätsbrücke ersetzen?','onClick'=>'echo ILS_InstallLegacyLight112($id); ILS_RefreshConfigurationForm($id);'],
             ['type'=>'Label','name'=>'OfficeDim113State','caption'=>'Büro Dimmwert: '.($this->GetValue('OfficeDimKnown113')?((string)$this->GetValue('OfficeDim113').'% (lokal berechnet)'):'Unbekannt').' · '.(IAHOfficeDim113::retired()?'Alt-Ereignisse deaktiviert':'Alt-Steuerung noch nicht abgelöst / bereits entfernt')],
-            ['type'=>'Button','caption'=>'Büro-Dimmerskript durch lokale Berechnung ersetzen','confirm'=>'Vorhandenen Visualisierungslink auf den neuen Gruppen-Dimmer umstellen und die drei Alt-Ereignisse deaktivieren? Keine Testfahrt, keine KNX-Schaltaktion.','onClick'=>'echo ILS_InstallOfficeDim113($id); ILS_RefreshConfigurationResults($id);'],
+            ['type'=>'Button','caption'=>'Büro-Dimmerskript durch lokale Berechnung ersetzen','confirm'=>'Vorhandenen Visualisierungslink auf den neuen Gruppen-Dimmer umstellen und die drei Alt-Ereignisse deaktivieren? Keine Testfahrt, keine KNX-Schaltaktion.','onClick'=>'echo ILS_InstallOfficeDim113($id); ILS_RefreshConfigurationForm($id);'],
             ['type'=>'ExpansionPanel','caption'=>'Alte Lichtstatus-Objekte endgültig bereinigen','items'=>[
                 ['type'=>'Label','name'=>'Cleanup113Summary','caption'=>isset($cleanup['hash'])?count($cleanup['rows']).' Altobjekte · '.count($cleanup['problems']).' Hindernisse: '.implode(' | ',$cleanup['problems']):'Zuerst Abhängigkeiten prüfen. Aktive Links, KNX-Objekte, Archivhistorie und Dimm-/Szenenskripte bleiben erhalten.'],
                 ['type'=>'Button','caption'=>'Abhängigkeiten und Löschliste prüfen','onClick'=>'echo ILS_PreviewLightCleanup113($id); ILS_RefreshConfigurationResults($id);'],
@@ -521,7 +611,30 @@ class IPSLightingStatus extends IPSModule
                     ['name'=>'commandTime','caption'=>'Letzter Schaltwert','width'=>'145px','save'=>false],
                     ['name'=>'priority','caption'=>'DPT2 Priorität','width'=>'100px','save'=>false],
                     ['name'=>'result','caption'=>'Befund','width'=>'auto','save'=>false]]]
-        ]],'ILS',true));
+        ]];
+        $main=[];$maintenance=[];$diagnostics=[];
+        $complete=$this->cleanupComplete116();
+        foreach($form['actions'] as $action){
+            $caption=$action['caption']??'';$name=$action['name']??'';
+            if(in_array($name,['LegacyLight112State','OfficeDim113State'],true)||
+                in_array($caption,['Alte globale Lichtstatus-Sammlung gesichert ablösen','Büro-Dimmerskript durch lokale Berechnung ersetzen','Alte Lichtstatus-Objekte endgültig bereinigen'],true)){
+                if($complete)continue;
+                if($caption==='Alte globale Lichtstatus-Sammlung gesichert ablösen'&&IAHLegacyLight112::status()!=='bereit')continue;
+                if($caption==='Büro-Dimmerskript durch lokale Berechnung ersetzen'&&(!IPS_ObjectExists(IAHOfficeDim113::SCRIPT)||IAHOfficeDim113::retired()))continue;
+                if($caption==='Alte Lichtstatus-Objekte endgültig bereinigen')
+                    $action['items'][3]['onClick']='echo ILS_ExecuteLightCleanup113($id); ILS_RefreshConfigurationForm($id);';
+                $maintenance[]=$action;
+            }elseif(in_array($name,['LightScripts113Rows','SmartPairs107','WledHallControls109','GroupReview108','Feedback104','Outputs'],true)||
+                $caption==='Vorhandene Lichtskripte prüfen')$diagnostics[]=$action;
+            else $main[]=$action;
+        }
+        $timeStatus=IAHTimeSync116::status();
+        $main[]=['type'=>'Label','name'=>'FinalLight116','caption'=>'Licht-Abschluss: '.($complete?'bekannte Altobjekte entfernt':'Bereinigung noch offen').' · KNX-Zeit: '.$timeStatus];
+        if($timeStatus==='Optimierung verfügbar')$maintenance[]=['type'=>'Button','caption'=>'KNX-Zeittelegramme optimieren','confirm'=>'Das vorhandene Zeit-Skript sichern und die Telegrammrate reduzieren? IDs, Zeitereignis und Ziele bleiben erhalten.','onClick'=>'echo ILS_OptimizeTime116($id); ILS_RefreshConfigurationForm($id);'];
+        if($maintenance)$main[]=['type'=>'ExpansionPanel','caption'=>'Einmalige Abschlussarbeiten','items'=>$maintenance];
+        $main[]=['type'=>'ExpansionPanel','caption'=>'Erweiterte Lichtdiagnose','items'=>$diagnostics];
+        $form['actions']=$main;
+        return IAHLightingCatalog::json($this->withFormRefresh($form,'ILS',true));
     }
 }
 

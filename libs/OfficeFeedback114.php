@@ -78,6 +78,25 @@ final class IAHOfficeFeedback114
         return ['step'=>$step,'state'=>$state];
     }
 
+    /** Fast path: preserve dim-before-switch, but skip a dim telegram already
+     * sent for the current desired level. A changed dim still reasserts switch. */
+    public static function queueFast(array $desired,array $state,float $now):array
+    {
+        $key=($desired['switch']?'1':'0').':'.$desired['dim'];
+        if(($state['key']??'')!==$key){
+            $oldKey=explode(':',(string)($state['key']??''));
+            $sameDim=isset($oldKey[1])&&(int)$oldKey[1]===$desired['dim']&&
+                in_array($state['step']??'',['switch','done'],true)&&!empty($state['last']['dim']['ok']);
+            $state['key']=$key;$state['step']=$sameDim?'switch':'dim';
+        }
+        $step=$state['step']??'dim';
+        if($step==='done')return ['step'=>null,'state'=>$state];
+        $last=$state['last'][$step]??[];
+        $delay=empty($last)?0:(!empty($last['ok'])?0.25:30*(2**min(3,max(0,(int)($last['failures']??1)-1))));
+        if($now-(float)($last['preciseAt']??$last['at']??0)<$delay)return ['step'=>null,'state'=>$state];
+        return ['step'=>$step,'state'=>$state];
+    }
+
     public static function started(array $state,string $step,int $now):array
     {
         $previous=$state['last'][$step]??[];
