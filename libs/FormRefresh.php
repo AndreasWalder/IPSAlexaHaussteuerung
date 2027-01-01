@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/FormLayout118.php';
 
 /** All project modules use the same explicit reload button. Report actions
  * update only named, read-only controls without rebuilding the editor. */
@@ -7,6 +8,7 @@ trait IAHFormRefresh
 {
     private function withFormRefresh(array $form,string $prefix,bool $liveReports=false):array
     {
+        $form=IAHFormLayout118::apply($form,$prefix,$prefix==='IJS'&&method_exists($this,'cleanupDone')&&$this->cleanupDone());
         $form['elements']??=[];
         $button=[
             'type'=>'Button','name'=>'IAHRefreshForm','caption'=>'Formular aktualisieren',
@@ -46,7 +48,7 @@ trait IAHFormRefresh
             $key=$path.'_'.$index;$type=$item['type']??'';
             if($type==='ExpansionPanel'&&isset($item['items'])){
                 // Do not change the transactional preview controls.
-                if(in_array($item['caption']??'',['RoomsCatalog – aktuelle Jalousierückmeldungen','Alte Jalousiesteuerung bereinigen'],true))continue;
+                if(in_array($item['caption']??'',['RoomsCatalog – aktuelle Jalousierückmeldungen','Alte Jalousiesteuerung bereinigen','Abgeschlossene Migration – Sicherungsnachweis'],true))continue;
                 $this->nameLiveReports($item['items'],$key);continue;
             }
             if($type==='Label'||($type==='List'&&empty($item['add'])&&empty($item['delete'])&&
@@ -78,7 +80,7 @@ trait IAHFormRefresh
             foreach($items as $item){
                 $type=$item['type']??'';
                 if($type==='ExpansionPanel'&&isset($item['items'])){
-                    if(in_array($item['caption']??'',['RoomsCatalog – aktuelle Jalousierückmeldungen','Alte Jalousiesteuerung bereinigen'],true))continue;
+                    if(in_array($item['caption']??'',['RoomsCatalog – aktuelle Jalousierückmeldungen','Alte Jalousiesteuerung bereinigen','Abgeschlossene Migration – Sicherungsnachweis'],true))continue;
                     $update($item['items']);continue;
                 }
                 $name=$item['name']??'';
