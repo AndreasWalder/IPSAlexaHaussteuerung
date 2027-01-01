@@ -3533,6 +3533,42 @@ function Execute($request = null)
                     $iahVoiceDeviceId,$iahVoiceSpoken,(int)($S['ROOMS_CATALOG']??0));
             } catch (Throwable $ignored) {}
         }
+        // IAH_CATALOG_DEVICE_VOICE_123_BEGIN
+        // Explicit, local RoomsCatalog capabilities before legacy text-only replies.
+        if(!$IS_LAUNCH&&!$IS_BACK&&!$wantsExit&&!$iahVoiceIsAplEvent&&!$iahPendingHouseLocation
+            && ($iahCurrentRequest['type']??$iahVoiceRequestType)==='IntentRequest'
+            && function_exists('IAH_RoomsCatalogDeviceVoice')){
+            $capIntent=strtolower((string)($iahCurrentRequest['intent']['name']??$intentName));
+            $capQuestion=($iahQuestionPrefixes[$capIntent]??$iahQuestionPrefix)!=='';
+            $capText=trim((string)$iahVoiceSpoken);
+            if(in_array($capIntent,['hausbefehlintent','homeagentfrageintent'],true)||$capQuestion){
+                $capText=trim((string)($iahRequestSlots['frage']??$capText));
+                $prefix=$iahQuestionPrefixes[$capIntent]??$iahQuestionPrefix;
+                if($prefix!==''&&!str_starts_with(mb_strtolower($capText,'UTF-8'),mb_strtolower($prefix,'UTF-8')))
+                    $capText=$prefix.' '.$capText;
+            }elseif($capIntent==='gethaus'){
+                $capParts=[];
+                foreach(['a','s','d','r','o','al'] as $k){
+                    $value=trim((string)($rawSlotValues[$k]??''));
+                    if($value!==''&&$value!=='?')$capParts[]=$value;
+                }
+                if(count($capParts)>1&&($capText===''||in_array($capText,$capParts,true)))
+                    $capText=implode(' ',$capParts);
+            }
+            if($capText!==''){
+                try{
+                    $capResult=json_decode(IAH_RoomsCatalogDeviceVoice($instanceId,(int)($S['ROOMS_CATALOG']??0),$capText,
+                        (bool)($ACTIONS_ENABLED['geraete']['toggle']??false),$capQuestion),true);
+                    if(!empty($capResult['handled'])){
+                        $log('info','RoomsCatalogDeviceVoice.result',['status'=>$capResult['status']??'']);
+                        $iahLastOutcome('RoomsCatalog Gerät',(string)$capResult['answer'],(string)$capResult['status']);
+                        return $kiAlexaKeepOpen((string)$capResult['answer'],(string)$capResult['status'],$capText,
+                            $iahVoiceHasScreen,'house_status',(array)($capResult['rows']??[]),(string)$capResult['title'],'device');
+                    }
+                }catch(Throwable $e){$log('warn','RoomsCatalogDeviceVoice.unavailable',['type'=>get_class($e)]);}
+            }
+        }
+        // IAH_CATALOG_DEVICE_VOICE_123_END
         // IAH_CENTRAL_BLIND_VOICE_BEGIN
         // IAH_CENTRAL_BLIND_VOICE_V101
         // Actual request envelope wins over SDK defaults. Never use session
@@ -4786,7 +4822,7 @@ function Execute($request = null)
         }
 
         if (!$insideDomainTab && gr_match_maehroboter($rawSlots['a'] ?? '', $rawUserText ?? '')) {
-            return AskResponse::CreatePlainText('Ok verstanden, mähen gestartet!')
+            return AskResponse::CreatePlainText('Der Mähroboter wurde nicht gesteuert. Bitte einen freigegebenen RoomsCatalog-Befehl verwenden.')
                 ->SetRepromptPlainText('wie kann ich helfen?');
         }
 
@@ -4802,7 +4838,7 @@ function Execute($request = null)
             $roborockRoom = (string)($roborock['room'] ?? '');
 
             return AskResponse::CreatePlainText(
-                'Ok verstanden, ich beginne mit der Reinigung' . ($roborockRoom !== '' ? ' im ' . $roborockRoom : '') . '.'
+                'Der Roboter wurde nicht gesteuert. Bitte einen freigegebenen RoomsCatalog-Befehl verwenden.'
             )->SetRepromptPlainText('wie kann ich helfen?');
         }
 

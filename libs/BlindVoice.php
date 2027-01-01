@@ -42,11 +42,17 @@ final class IJSBlindSpeech
         // Keep scene names intact even if they contain words such as "Mitte".
         $sceneCandidates=[];
         foreach($named as $group=>$def){
-            $title=self::norm((string)$def['title']);
+            $titles=array_map(static fn($v)=>self::norm((string)$v),array_merge([(string)$def['title']],(array)($def['aliases']??[])));
+            foreach($titles as $title){
+            $titlesAuto=['morgen'=>'morgens','morgens'=>'morgen','abend'=>'abends','abends'=>'abend'];
+            $variants=[$title,$titlesAuto[$title]??$title];
+            foreach(array_unique($variants) as $title){
             if($title!==''&&($title===$name||preg_match('/(?:^| )'.preg_quote($title,'/').'(?:$| )/',$s)===1)){
                 $stripped=trim(preg_replace('/\b(?:bitte|die|der|das|szene[n]?|jalousie[n]?|raffstore[ns]?|programm|aktiviere[n]?|starte[n]?|ausfuehren|ausfuehre|fahre[n]?|fahr|stoppe[n]?|stopp?|oeffne[n]?|schliesse[n]?|auf|zu|beschatten|beschatte|lueften|luefte|mitte|welche|wie|ist|sind|status|zeige[n]?|anzeigen|jetzt)\b/',' ',$s)??'');
                 $stripped=trim(preg_replace('/ +/',' ',$stripped)??'');
                 if($title===$stripped||$title===$name)$sceneCandidates[$group]=$def;
+            }
+            }
             }
         }
         if($sceneCandidates&&($sceneWord||$blind||$has('aktiviere|starte|ausfuehre|ausfuehren'))){

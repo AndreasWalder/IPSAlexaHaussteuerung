@@ -1,0 +1,33 @@
+name: RoomsCatalog Build 123
+on:
+  push:
+    paths:
+      - 'libs/RoomsCatalogDeviceActions.php'
+      - 'libs/BlindVoice.php'
+      - 'libs/BlindScenes.php'
+      - 'RoomsCatalogConfigurator/**'
+      - 'IPSAlexaHaussteuerung/module.php'
+      - 'IPSAlexaHaussteuerung/resources/action_entry.php'
+      - 'tests/test_rooms_catalog_device_actions_123.php'
+      - '.github/workflows/rooms-catalog-capabilities.yml'
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - run: |
+          php -l libs/RoomsCatalogDeviceActions.php
+          php -l libs/BlindScenes.php
+          php -l libs/BlindVoice.php
+          php -l RoomsCatalogConfigurator/libs/DeviceCapabilities.php
+          php -l RoomsCatalogConfigurator/module.php
+          php -l IPSAlexaHaussteuerung/module.php
+          php -l IPSAlexaHaussteuerung/resources/action_entry.php
+          php -l IPSJalousieSteuerung/module.php
+          php tests/test_rooms_catalog_device_actions_123.php
+          php tests/test_rooms_catalog_editor_ui.php
+          php tests/test_jalousie_runtime.php

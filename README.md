@@ -610,3 +610,11 @@ Bitte Ideen und Bugs direkt als GitHub Issue oder PR einreichen.
 
 **Letztes Update:** 2025-11-12 –  
 Initiale Version ohne internen WebHook, mit Action-Entry, automatischer Verknüpfung, V/S-Mapping und Diagnose-Dashboard.
+
+## Build 123 – Gerätefähigkeiten als gemeinsame RoomsCatalog-Quelle
+
+- Unter **Geräte bearbeiten (EDIT)** zeigt das Zahnrad alle Variablen aus den bereits gebundenen Geräteinstanzen. Typisierte Rollen bleiben erhalten. Zusätzliche Abfragen können mit Namen markiert werden; produktive Abfrage z. B. Wie ist Abfragename von Gerätename? Technisch vorhandene Aktionen werden angezeigt, aber nicht automatisch freigeschaltet.
+- RoboHub: Instanz und die gewünschten Provideraktionen im Gerät auswählen, fachlich bestätigen, Mit KI aktivieren und Nur abfragen deaktivieren. Pro Aktion können bestehende Sprachbefehle als exakte Aliase eingetragen werden. Anschließend bewusst EDIT nach PROD übernehmen und globale Geräte-Aktionsfreigabe prüfen. Start eines Outdoor-/Mähroboters benötigt eine gesonderte Freigabe und sichere Umgebung. Status bleibt lesend und wird nicht als Befehlsvariable missbraucht. Sprachbeispiele: Befehl Mova starten, Befehl stoppe Roborock, Befehl schicke Worx zur Ladestation. Keine zusätzliche Aktionsskript-Zuordnung. Stationsfunktionen werden nur angeboten, wenn die API existiert und die Geräteklasse passt; der providerseitige Befund entscheidet, ob ein Auftrag gesendet wurde.
+- Alte eigene Sprachregeln vom Typ Antwort für Roboter deaktivieren, falls sie einen Start vorspiegeln. Ein nackter Gerätename löst ohne ausdrücklich konfigurierten Aktionsalias keinen Start aus. Die alten Regeln werden nicht automatisch gelöscht.
+- Jalousieszenen unterstützen alternative Namen im Szeneneditor sowie Morgen/Morgens und Abend/Abends. Mehrdeutige Namen blockieren die Fahrt. Bestehende Schutzprüfung bleibt unverändert.
+- Neue Gerätefähigkeiten ausschließlich im RoomsCatalog pflegen; weitere Schreibadapter bei Bedarf mit den jeweiligen Modulschutzregeln ergänzen. Andere Repositories übernehmen dieses Prinzip bei ihrem nächsten Update; keine automatische Migration oder Freigabe.

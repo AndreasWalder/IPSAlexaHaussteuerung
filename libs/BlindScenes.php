@@ -102,7 +102,14 @@ final class IJSNamedScenes
             }
             // Program member list is execution order, included in the route hash.
             $group='NAMED:'.hash('sha256',serialize([$name,$keys,$targets]));
-            $out[$group]=['title'=>$name,'ident'=>'Named'.substr(hash('sha256','program:'.$name),0,24),
+            $aliases=[];
+            foreach(preg_split('/[,;]+/',(string)($row['aliases']??''))?:[] as $alias){
+                $alias=trim($alias);
+                if($alias==='')continue;
+                if(!preg_match('/^[^<>\x00-\x1f]{1,60}$/uD',$alias))throw new InvalidArgumentException('Ungültiger Szenenalias: '.$name);
+                $aliases[]=$alias;
+            }
+            $out[$group]=['title'=>$name,'aliases'=>array_values(array_unique($aliases)),'ident'=>'Named'.substr(hash('sha256','program:'.$name),0,24),
                 'refs'=>array_keys($targets),'targets'=>$targets,'modes'=>array_map(static fn($v)=>$v[1],$keys)];
         }
         return $out;
@@ -124,6 +131,7 @@ final class IJSNamedScenes
                 throw new InvalidArgumentException('Szenenname bereits vorhanden: '.$name);
         if($sourceRow===null)throw new InvalidArgumentException('Gespeicherte Ursprungsszene auswählen.');
         $sourceRow['name']=$name;
+        unset($sourceRow['aliases']);
         $rows[]=$sourceRow;
         return $rows;
     }

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/src/BlindActionPatch.php';
+require_once __DIR__.'/../libs/RoomsCatalogDeviceActions.php';
 
 require_once __DIR__ . '/src/Helpers.php';
 require_once __DIR__ . '/src/SymconScriptSource.php';
@@ -1490,6 +1491,7 @@ class IPSAlexaHaussteuerung extends IPSModule
         $this->patchActionScriptOwnAudio((int)$id);
         $this->patchActionScriptWidgets((int)$id);
         $this->patchActionScriptCentralBlindVoice((int)$id);
+        $this->patchActionScriptCatalogDeviceVoice((int)$id);
 
         $current = $this->getScriptContent((int)$id);
         if (is_string($current)) {
@@ -1538,6 +1540,48 @@ class IPSAlexaHaussteuerung extends IPSModule
                 throw new RuntimeException('Schreibprüfung fehlgeschlagen.');
             }
         }catch(Throwable $e){IPS_LogMessage('Alexa','Jalousie-Sprachpfad nicht aktualisiert: '.$e->getMessage());}
+    }
+
+    /** The normal Alexa request path can only use this instance's live PROD catalog. */
+    public function RoomsCatalogDeviceVoice(int $catalogId,string $spoken,bool $globalEnabled,bool $question=false):string
+    {
+        $settings=$this->getObjectIDByIdentOrName($this->InstanceID,'iahSettings','Einstellungen');
+        $prod=$settings>0?$this->getObjectIDByIdentOrName($settings,'roomsCatalog','RoomsCatalog'):0;
+        if($prod<=0||$prod!==$catalogId)return '{}';
+        try{
+            $catalog=IAHVoiceRuleLiteralReader::read((string)IPS_GetScriptContent($prod));
+            if(!is_array($catalog))return '{}';
+            $result=IAHRoomsCatalogDeviceActions::voice($catalog,$spoken,$globalEnabled,$question);
+            return json_encode($result??[],JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_UNICODE)?:'{}';
+        }catch(Throwable $e){return '{}';}
+    }
+
+    private function patchActionScriptCatalogDeviceVoice(int $scriptId):void
+    {
+        $current=$this->getScriptContent($scriptId);
+        $template=@file_get_contents(__DIR__.'/resources/action_entry.php');
+        if(!is_string($current)||!is_string($template))return;
+        $begin='        // IAH_CATALOG_DEVICE_VOICE_123_BEGIN';
+        $end='        // IAH_CATALOG_DEVICE_VOICE_123_END';
+        $anchor='        // IAH_CENTRAL_BLIND_VOICE_BEGIN';
+        if(str_contains($current,$begin))return;
+        $start=strpos($template,$begin);$finish=strpos($template,$end);
+        if($start===false||$finish===false||$finish<=$start||substr_count($current,$anchor)!==1)return;
+        $block=substr($template,$start,$finish+strlen($end)-$start);
+        $next=str_replace($anchor,$block."\n".$anchor,$current);
+        $next=str_replace("'Ok verstanden, mähen gestartet!'","'Der Mähroboter wurde nicht gesteuert. Bitte einen freigegebenen RoomsCatalog-Befehl verwenden.'",$next);
+        $next=str_replace("'Ok verstanden, ich beginne mit der Reinigung' . (\$roborockRoom !== '' ? ' im ' . \$roborockRoom : '') . '.'",
+            "'Der Roboter wurde nicht gesteuert. Bitte einen freigegebenen RoomsCatalog-Befehl verwenden.'",$next);
+        $next=IAHSymconScriptSource::normalize($next);
+        try{
+            $this->createNavigationCatalogBackup($scriptId,'BeforeCatalogDeviceVoice',$current);
+            if($this->getScriptContent($scriptId)!==$current)throw new RuntimeException('Action geändert.');
+            IPS_SetScriptContent($scriptId,$next);
+            if($this->getScriptContent($scriptId)!==$next){
+                IPS_SetScriptContent($scriptId,$current);
+                throw new RuntimeException('Schreibprüfung fehlgeschlagen.');
+            }
+        }catch(Throwable $e){IPS_LogMessage('Alexa','RoomsCatalog-Sprachpfad nicht aktualisiert: '.$e->getMessage());}
     }
 
     private function patchActionScriptCooking(int $scriptId): void
