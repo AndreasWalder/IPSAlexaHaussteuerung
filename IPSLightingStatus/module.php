@@ -11,6 +11,7 @@ require_once __DIR__.'/../libs/LightCleanup113.php';
 require_once __DIR__.'/../libs/OfficeDim113.php';
 require_once __DIR__.'/../libs/OfficeFeedback114.php';
 require_once __DIR__.'/../libs/TimeSync116.php';
+require_once __DIR__.'/../libs/SmartOff117.php';
 
 final class ILSInterfaceUnavailable extends RuntimeException {}
 
@@ -25,6 +26,8 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterPropertyInteger('WledHallSupply',0);
         $this->RegisterPropertyBoolean('PublishKNX',false);
         $this->RegisterPropertyBoolean('PublishOfficeFeedback114',false);
+        $this->RegisterPropertyBoolean('SyncSmartOff117',true);
+        $this->RegisterAttributeString('SmartOff117State','{}');
         $this->RegisterAttributeString('OfficeFeedback114State','{}');
         $this->RegisterPropertyInteger('Interval',2);
         $this->RegisterAttributeString('LastSent','{}');
@@ -45,6 +48,7 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterVariableString('Summary','Status Zusammenfassung','',0);
         $this->RegisterVariableString('Report','Status JSON','',1);
         $this->RegisterTimer('OfficeFast116',0,'ILS_OfficeFast116($_IPS["TARGET"]);');
+        $this->RegisterTimer('SmartOff117',0,'ILS_SmartOffTick117($_IPS["TARGET"]);');
         $this->RegisterTimer('Status',0,'ILS_Tick($_IPS["TARGET"]);');
     }
 
@@ -58,6 +62,8 @@ class IPSLightingStatus extends IPSModule
         $this->WriteAttributeString('OfficeFeedback114State','{}');
         $this->SetBuffer('OfficeDirty116','0');
         $this->SetTimerInterval('OfficeFast116',0);
+        $this->SetTimerInterval('SmartOff117',0);
+        $this->SetBuffer('SmartOffRules117','{}');
         foreach($this->officeSources116() as $source){
             $this->UnregisterMessage($source,VM_UPDATE);
             if($this->officeEnabled116()&&IPS_VariableExists($source))$this->RegisterMessage($source,VM_UPDATE);
@@ -209,6 +215,142 @@ class IPSLightingStatus extends IPSModule
         finally{restore_error_handler();}
     }
 
+    private function smartOffEnabled117():bool
+    {
+        return $this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('SyncSmartOff117');
+    }
+
+    private function smartOffRules117(?array $rows=null):array
+    {
+        if($rows===null){
+            [$catalog]=IAHLightingCatalog::read(IAHLightingCatalog::resolve(0));
+            $rows=IAHLightingCatalog::rows($catalog);
+        }
+        $confirmed=[];foreach(IAHLightingOverview112::PAIRS as $key=>$p)$confirmed[$key]=$this->ReadPropertyBoolean($key);
+        return IAHSmartOff117::rules($rows,$confirmed);
+    }
+
+    private function smartOffSingle117():bool
+    {
+        $count=0;
+        foreach(IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}') as $i)
+            if(IPS_GetProperty($i,'Active'))$count++;
+        return $count===1;
+    }
+
+    private function smartOffBadReady117(array $rule,int $now):bool
+    {
+        return empty($rule['bad'])||IAHSmartOff117::badReady([IAHSmartOff117::class,'guardRead'],$now);
+    }
+
+    private function smartOffNeeds117(array $r,array $state,int $now):bool
+    {
+        $read=[IAHLightingCatalog::class,'value'];
+        $v=$read($r['native']);
+        if(!IAHSmartOff117::known($v,$now)||$v['value']!==true||!IAHSmartOff117::allOff($r['sources'],$read,$now)||
+            !$this->smartOffBadReady117($r,$now))return false;
+        // Let the confirmed kitchen group go first; individual lamp correction is a bounded fallback.
+        if(isset($r['groupNative'])){
+            $g=$read($r['groupNative']);$groupLast=$state[$r['groupNative']]??[];
+            if(($g['value']??null)===true&&(($groupLast['cycle']??'')!==IAHSmartOff117::cycle($r,$read)||
+                (int)($groupLast['attempts']??0)<2))return false;
+        }
+        return IAHSmartOff117::eligible($state[$r['native']]??[],IAHSmartOff117::cycle($r,$read),$now);
+    }
+
+    /** A lightweight report on the existing status cycle; network writes occur only in the separate worker. */
+    private function smartOffReport117(array $rows,string $hash):array
+    {
+        // Only metadata is cached. All KNX/native values and send-time topology are live.
+        $cached=json_decode($this->GetBuffer('SmartOffRules117'),true)?:[];
+        if(($cached['hash']??'')!==$hash||time()-(int)($cached['at']??0)>=15){
+            $cached=['hash'=>$hash,'at'=>time(),'rules'=>$this->smartOffRules117($rows)];
+            $this->SetBuffer('SmartOffRules117',IAHLightingCatalog::json($cached));
+        }
+        $rules=$cached['rules'];$state=$this->statusData('SmartOff117State');$now=time();$read=[IAHLightingCatalog::class,'value'];$items=[];
+        $enabled=$this->smartOffEnabled117();$pending=false;
+        foreach($rules as $id=>$r){
+            $native=$read($id);$off=IAHSmartOff117::allOff($r['sources'],$read,$now);
+            $need=$enabled&&$this->smartOffNeeds117($r,$state,$now);$pending=$pending||$need;
+            $values=[];foreach($r['sources'] as $source=>$ga){$v=$read($source);$values[]=IAHSmartOff117::known($v,$now)?($v['value']?'EIN':'AUS'):'Unbekannt';}
+            $items[]=['name'=>$r['name'],'ga'=>implode(' + ',array_values($r['sources'])),'power'=>implode(' / ',$values),
+                'native'=>IAHSmartOff117::known($native,$now)?($native['value']?'EIN':'AUS'):'Unbekannt',
+                'result'=>!$enabled?'Deaktiviert':(!$off?'Keine AUS-Korrektur':(!$this->smartOffBadReady117($r,$now)?'Bad: Schutz / Ruhezeit':(($native['value']??null)===false?'Nativ AUS':($need?'AUS vorgemerkt':'AUS ausstehend / Wiederholung begrenzt')))),
+                'last'=>$state[$id]['result']??'','at'=>$state[$id]['at']??0];
+        }
+        foreach(IAHSmartOff117::independentGroups() as [$name,$instance,$native,$instanceName,$result]){
+            $valid=IAHSmartOff117::nativeValid(['instance'=>$instance,'native'=>$native,'name'=>$instanceName,'module'=>'HUE Grouped Light','ident'=>'on']);
+            $v=$valid?$read($native):[];
+            $items[]=['name'=>$name,'ga'=>'—','power'=>'—','native'=>IAHSmartOff117::known($v,$now)?($v['value']?'EIN':'AUS'):'Unbekannt','result'=>$result,'last'=>'','at'=>0];
+        }
+        if($pending)$this->SetTimerInterval('SmartOff117',250);
+        return ['enabled'=>$enabled,'items'=>$items,'pending'=>$pending];
+    }
+
+    /** Native OFF after confirmed power-off; never switch supply back on to repair the app. */
+    public function SmartOffTick117():void
+    {
+        $previous=null;
+        $previous=set_error_handler(static function($level,$message,$file,$line)use(&$previous){
+            if($level===E_WARNING&&$file===__FILE__&&str_ends_with($message,'InstanceInterface is not available'))throw new ILSInterfaceUnavailable();
+            return $previous?$previous($level,$message,$file,$line):false;
+        });
+        try{
+            $this->SetTimerInterval('SmartOff117',0);
+            if(!$this->smartOffEnabled117()||!$this->smartOffSingle117()||!IPS_SemaphoreEnter('IAHSmartOff117',0))return;
+            try{
+                $state=$this->statusData('SmartOff117State');
+                foreach($this->smartOffRules117() as $r){
+                    if(!$this->smartOffNeeds117($r,$state,time()))continue;
+                    if($this->smartOffSend117($r,$state,[],'KNX-Rückmeldung'))break; // No burst of bridge actions; regular status cycle schedules the next.
+                }
+            }finally{IPS_SemaphoreLeave('IAHSmartOff117');}
+        }catch(ILSInterfaceUnavailable $e){return;}
+        catch(Throwable $e){$this->SendDebug('SmartOff117',$e->getMessage(),0);}
+        finally{restore_error_handler();}
+    }
+
+    /** Called only before an already authorized central OFF command.
+     * Failure never delays/reverses the requested KNX OFF with a power-ON action. */
+    public function BeforeSmartPowerOff117(int $command):void
+    {
+        if(!in_array($command,[48*1000+901,53*1000+419,56*1000+705,16*1000+998,22*1000+660,56*1000+533,
+            51*1000+727,29*1000+546,56*1000+807,34*1000+411,22*1000+33,33*1000+392,59*1000+572],true)||
+            !$this->smartOffEnabled117()||!$this->smartOffSingle117()||!IPS_SemaphoreEnter('IAHSmartOff117',0))return;
+        try{
+            $state=$this->statusData('SmartOff117State');
+            foreach($this->smartOffRules117() as $r){
+                if(!isset($r['commands'][$command]))continue;
+                [$ga,$covered]=$r['commands'][$command];
+                if(!IAHSmartOff117::commandSafe($command,$ga))continue;
+                $this->smartOffSend117($r,$state,$covered,'Vor KNX-AUS');
+            }
+        }finally{IPS_SemaphoreLeave('IAHSmartOff117');}
+    }
+
+    private function smartOffSend117(array $r,array &$state,array $covered,string $route):bool
+    {
+        $locks=[];$read=[IAHLightingCatalog::class,'value'];$id=$r['native'];
+        try{
+            if(!empty($r['bad']))foreach(['OGBadV19AppSync','ZentraleSzenensteuerung','KuecheAllgemeinSteuerung','WLEDFarbsteuerung'] as $lock){
+                if(!IPS_SemaphoreEnter($lock,0))return false;
+                $locks[]=$lock;
+            }
+            $now=time();$v=$read($id);
+            if(!IAHSmartOff117::known($v,$now)||$v['value']!==true||!IAHSmartOff117::allOff($r['sources'],$read,$now,$covered)||
+                !$this->smartOffEnabled117()||!$this->smartOffBadReady117($r,$now))return false;
+            $cycle=IAHSmartOff117::cycle($r,$read);$last=$state[$id]??[];
+            if(!IAHSmartOff117::eligible($last,$cycle,$now))return false;
+            $state[$id]=['cycle'=>$cycle,'at'=>$now,'attempts'=>($last['cycle']??'')===$cycle?1+(int)($last['attempts']??0):1,
+                'result'=>$route.': AUS angefordert (nicht bestätigt)'];
+            $this->WriteAttributeString('SmartOff117State',IAHLightingCatalog::json($state));
+            try{IAHSmartOff117::send($r);}
+            catch(Throwable $e){$state[$id]['result']=$route.': '.$e->getMessage();}
+            $this->WriteAttributeString('SmartOff117State',IAHLightingCatalog::json($state));
+            return true;
+        }finally{foreach(array_reverse($locks) as $lock)IPS_SemaphoreLeave($lock);}
+    }
+
     private function publishStatus(): void
     {
         if(!$this->ReadPropertyBoolean('Active'))return;
@@ -357,6 +499,9 @@ class IPSLightingStatus extends IPSModule
                 static fn(int $id)=>IPS_VariableExists($id)?IPS_GetName(IPS_GetParent($id)):'',
                 IAHLightingOverview112::livingGroup($this->ReadPropertyBoolean('ConfirmLivingHueGroup112'),[IAHLightingCatalog::class,'value'],time()));
             $this->publishOverview112($overview112,$triggers);
+            try{$smartOff117=$this->smartOffReport117($rows,$hash);}
+            catch(ILSInterfaceUnavailable $e){throw $e;}
+            catch(Throwable $e){$smartOff117=['enabled'=>false,'error'=>$e->getMessage(),'items'=>[]];}
             $this->updateOfficeDim113($triggers);
             $oldReport=json_decode((string)$this->GetValue('Report'),true)?:[];
             $details=array_intersect_key($oldReport,array_flip(['detailsAt116','feedbackReview','priorityReview','smartPairs107','groupReview108']));
@@ -366,8 +511,8 @@ class IPSLightingStatus extends IPSModule
                     'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),
                     'groupReview108'=>IAHLightingReview109::groups($rows)];
             }
-            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'wledHall109'=>$hall,'overview112'=>$overview112,'pairs112'=>$pair112,'officeFeedback114'=>$officeFeedback,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]+$details));
-            $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Keine Lampen-Schaltbefehle.');
+            $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'wledHall109'=>$hall,'overview112'=>$overview112,'pairs112'=>$pair112,'officeFeedback114'=>$officeFeedback,'smartOff117'=>$smartOff117,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]+$details));
+            $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Separate native AUS-Synchronisierung: '.($this->smartOffEnabled117()?'aktiv':'deaktiviert').'.');
         } catch(ILSInterfaceUnavailable $e){throw $e;}catch(Throwable $e) {
             $this->invalidateSmartMirrors();
             $this->publishHallText('Unbekannt');
@@ -556,8 +701,9 @@ class IPSLightingStatus extends IPSModule
         $officeText=empty($office['available'])?($office['reason']??'Noch keine Auswertung'):('Dimmwert '.($office['dim']??'—').'% / GA 1/3/5: '.($office['actualDim']??'—').'% · EIN/AUS '.(!empty($office['switch'])?'EIN':'AUS').' / GA 1/4/32: '.(!empty($office['actualSwitch'])?'EIN':'AUS').' · '.(empty($office['enabled'])?'Vorschau':(($office['sequence']['step']??'')==='done'?'Beide Statuswerte gesendet':'Übertragung ausstehend')).(!empty($office['sequence']['error'])?' · '.$office['sequence']['error']:''));
         $form=['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
-            ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine Schaltadressen, keine adaptive Steuerung.'],
+            ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine KNX-Schaltadressen, keine adaptive Steuerung. Native Hue/WLED-AUS-Synchronisierung separat aktivierbar.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus berechnen / lokale Ausgaben aktualisieren'],
+            ['type'=>'CheckBox','name'=>'SyncSmartOff117','caption'=>'Hue/WLED: bei bestätigtem KNX AUS betroffene native Lampen ausschalten (kein KNX-EIN, keine Farben/Szenen)'],
             ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Explizit konfigurierte KNX-Status-GA senden (ETS-Zuordnung vorher prüfen)'],
             ['type'=>'CheckBox','name'=>'PublishOfficeFeedback114','caption'=>'Büro alle – MDT-Glastaster-Status 1/3/5 und 1/4/32 gemeinsam senden (ETS: 1/3/5 nur Statusobjekt, keine Aktoren)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30],
@@ -568,6 +714,9 @@ class IPSLightingStatus extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
+            ['type'=>'List','name'=>'SmartOff117Rows','caption'=>'Hue/WLED – zentrale AUS-Synchronisierung','rowCount'=>15,'add'=>false,'delete'=>false,
+                'values'=>$report['smartOff117']['items']??[],'columns'=>array_map(static fn($n,$c)=>['name'=>$n,'caption'=>$c,'width'=>in_array($n,['result','last'],true)?'auto':'145px','save'=>false],
+                    ['name','ga','power','native','result','last'],['Gerät','KNX Status-GA','Versorgung','Nativ','Ergebnis','Letzter Versuch'])],
             ['type'=>'Label','name'=>'OfficeFeedback114Result','caption'=>'Büro alle (MDT 1.1.70): '.$officeText],
             ['type'=>'Button','caption'=>'Büro alle – beide Statuswerte neu senden','confirm'=>'Nur bestätigte Status-GAs 1/3/5 und 1/4/32 aktualisieren? Keine Lampen-Schaltbefehle.','onClick'=>'echo ILS_ResendOfficeFeedback114($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','name'=>'Overview112Text','caption'=>'Zentrale Lichtkreise (keine physische Lampenzahl): '.($all['text']??'Noch keine Auswertung')],

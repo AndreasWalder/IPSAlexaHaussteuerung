@@ -518,6 +518,7 @@ final class IAHVoiceRuleEngine
         if($rule['kind']==='variable'){
             try{
                 $value=self::validateVariableAction($rule['variableId'],$rule['variableValue']);
+                self::beforeLightOff117($rule['variableId'],$value);
                 if(RequestAction($rule['variableId'],$value)!==true)
                     throw new RuntimeException('Variable nicht geschaltet.');
                 self::reportAcceptedAction($context, $rule['variableId'], $value);
@@ -560,6 +561,7 @@ final class IAHVoiceRuleEngine
         $completed=0;
         foreach($plan as $action){
             try {
+                self::beforeLightOff117($action['id'],$action['value']);
                 if (!RequestAction($action['id'],$action['value'])) break;
                 $completed++;
                 self::reportAcceptedAction($context, $action['id'], $action['value']);
@@ -570,6 +572,15 @@ final class IAHVoiceRuleEngine
                 'answer'=>'Szene nur teilweise ausgefuehrt. Bitte den Geraetestatus pruefen.'];
         return $base+['ok'=>true,'executed'=>$completed,'total'=>count($plan),
             'answer'=>$answer];
+    }
+
+    private static function beforeLightOff117(int $id,mixed $value):void
+    {
+        if(($value!==false&&$value!==0)||!function_exists('ILS_BeforeSmartPowerOff117'))return;
+        try{
+            $active=array_values(array_filter(IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}'),static fn($i)=>IPS_GetProperty($i,'Active')));
+            if(count($active)===1)ILS_BeforeSmartPowerOff117($active[0],$id);
+        }catch(Throwable $ignored){}
     }
 
     private static function reportAcceptedAction(array $context, int $id, mixed $value): void
