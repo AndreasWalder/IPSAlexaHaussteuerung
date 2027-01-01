@@ -105,6 +105,62 @@ trait IAHSceneRuntime126
         }catch(Throwable $e){return 'Szenenfehler · '.$e->getMessage();}
         finally{IPS_SemaphoreLeave($this->sceneLock126());}
     }
+    /** EDIT is only used for an explicit, confirmed test. Verify its owner and
+     * source hash before every execution, including a delayed continuation. */
+    private function editScene127(int $editor,int $prod,string $key,string $expected):array
+    {
+        IAHDynamicScenes126::check(in_array($editor,IPS_GetInstanceListByModuleID('{0AD6D448-0E89-4F15-AC66-2B6698E5AA60}'),true),'Konfigurator nicht gefunden');
+        $edit=IAHLightingCatalog::configuratorProperty($editor,'RoomsCatalogEditScriptID');
+        IAHDynamicScenes126::check($edit>0&&$edit!==$prod&&IAHLightingCatalog::configuratorProperty($editor,'RoomsCatalogScriptID')===$prod,'EDIT/PROD-Zuordnung abweichend');
+        [$cat,$hash]=IAHLightingCatalog::read($edit);
+        IAHDynamicScenes126::check(hash_equals($expected,$hash),'EDIT geändert – Test erneut starten');
+        $scene=IAHDynamicScenes126::scenes($cat)[$key]??null;
+        IAHDynamicScenes126::check(is_array($scene),'EDIT-Szene fehlt');
+        $rows=IAHLightingCatalog::rows($cat);
+        // Keep the stored scene untouched. Only this manual test is armed.
+        $scene['enabled']=true;
+        return [$scene,$rows,IAHDynamicScenes126::targets($rows)];
+    }
+
+    public function TestEditScene127(int $editor,string $key,string $hash):string
+    {
+        if(!IPS_SemaphoreEnter($this->sceneLock126(),300))return 'Szenensteuerung beschäftigt';
+        try{
+            IAHDynamicScenes126::check($this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('SceneActions126'),'Analyse und Szenenausführung zuerst freigeben');
+            $prod=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
+            [, $prodHash]=IAHLightingCatalog::read($prod);
+            [$scene,$rows,$targets]=$this->editScene127($editor,$prod,$key,$hash);
+            $state=$this->sceneState126($prodHash);
+            $testKey='edit:'.$key;
+            foreach($state['pending'] as $k=>$job)if(str_starts_with($k,'edit:'))throw new RuntimeException('Ein EDIT-Test wartet bereits auf die Versorgung');
+            $msg=$this->sceneExecute126($testKey,$scene,$rows,$state,'EDIT-Test',$targets);
+            if(isset($state['pending'][$testKey]))$state['pending'][$testKey]['editTest']=['editor'=>$editor,'key'=>$key,'hash'=>$hash,'name'=>$scene['name']];
+            $this->WriteAttributeString('SceneState126',IAHLightingCatalog::json($state));
+            return 'EDIT-Test · '.$msg;
+        }catch(Throwable $e){return 'EDIT-Test gesperrt · '.$e->getMessage();}
+        finally{IPS_SemaphoreLeave($this->sceneLock126());}
+    }
+
+    private function continueEditTests127(array &$state,int $prod):int
+    {
+        $actions=0;
+        foreach($state['pending'] as $k=>$job){
+            if(!str_starts_with($k,'edit:'))continue;
+            $test=$job['editTest']??[];
+            try{
+                IAHDynamicScenes126::check($this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('SceneActions126'),'Ausführung gesperrt');
+                IAHDynamicScenes126::check(time()<=$job['deadline'],'Zeitüberschreitung');
+                [$scene,$rows,$targets]=$this->editScene127($test['editor'],$prod,$test['key'],$test['hash']);
+                $result=$this->sceneExecute126($k,$scene,$rows,$state,'EDIT-Test',$targets,true);
+                if($result!=='Warten')$actions+=count($state['history'][0]['sent']??[]);
+            }catch(Throwable $e){
+                unset($state['pending'][$k]);
+                $this->sceneEvent126($state,$test['name']??$k,'EDIT-Test','Abgebrochen · '.$e->getMessage());
+            }
+        }
+        return $actions;
+    }
+
     private function sceneTick126(array $cat,array $rows,string $hash,array $mode,bool $allow):array
     {
         if(!IPS_SemaphoreEnter($this->sceneLock126(),100))return ['reason'=>'Szenensteuerung beschäftigt'];
@@ -114,6 +170,8 @@ trait IAHSceneRuntime126
             $now=time();$items=[];$actions=0;$targets=$scenes?IAHDynamicScenes126::targets($rows):[];
             $armed=$this->ReadPropertyBoolean('SceneActions126');$auto=$armed&&$this->ReadPropertyBoolean('SceneAuto126');
             $groups=[];$feedback=[];
+            if($allow&&array_filter(array_keys($state['pending']),static fn($k)=>str_starts_with($k,'edit:')))
+                $actions+=$this->continueEditTests127($state,IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID')));
             foreach($state['holds'] as $id=>$until)if($until<=$now)unset($state['holds'][$id]);
             foreach($state['verify'] as $key=>$check){
                 if($now-$check['at']>300){unset($state['verify'][$key]);continue;}
@@ -136,6 +194,7 @@ trait IAHSceneRuntime126
                         IAHDynamicScenes126::check(IAHLightingCatalog::initialized($v)&&($k==='motion'?is_bool($v['value']):is_numeric($v['value'])),'Sensor unbekannt: '.$k);
                         $inputs[$k]=$v['value'];$item[$k.'Updated']=$v['updated'];
                     }
+                    if(IAHDynamicScenes126::isPowerTrigger127($s))$inputs+=IAHDynamicScenes126::powerInputs127($s,$targets,[IAHLightingCatalog::class,'value']);
                     $item['inputs']=$inputs;
                     $item['rotation']=$s['rotation'];$item['shuffle']=$s['shuffle']??false;
                     $item['button']=$s['button'];$item['alexa']=$s['alexa'];
@@ -145,8 +204,11 @@ trait IAHSceneRuntime126
                     $item['condition']=$s['trigger']==='clock'?$s['clock']:($s['trigger']==='interval'?$s['minutes'].' min':($s['trigger']==='lux'?$s['limit'].' lx':$s['period']));
                     [$slot,$eligible]=IAHDynamicScenes126::trigger($s,$inputs,$now);
                     $prior=$state['previous'][$key]??null;
-                    $fire=$prior!==null&&$slot!==$prior&&$eligible;
-                    if($allow)$state['previous'][$key]=$slot;
+                    $powerTrigger=IAHDynamicScenes126::isPowerTrigger127($s);
+                    // A falling edge must not re-trigger another still-powered feed.
+                    if($powerTrigger)[$fire,$next]=IAHDynamicScenes126::powerEdge127($prior===null?null:(int)$prior,(int)$slot,$eligible);
+                    else{$fire=$prior!==null&&$slot!==$prior&&$eligible;$next=$slot;}
+                    if($allow)$state['previous'][$key]=$next;
                     $item['eligible']=$eligible;$item['wouldTrigger']=$fire;
                     $item['reason']=!$s['enabled']?'Entwurf':(!$armed?'Vorschau · Geräteaktionen gesperrt':($s['trigger']==='manual'?'Manuell':(!$auto?'Automatik gesperrt':(!$eligible?'Bedingung nicht erfüllt':($fire?'Auslösung':'Warte auf Wechsel')))));
                     if($fire&&(!$auto||!$s['enabled']))$item['reason'].=' · Auslöser erkannt';

@@ -7,10 +7,10 @@ require_once __DIR__.'/LivingRoomHue124.php';
 final class IAHDynamicScenes126
 {
     const MODULE='{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}';
-    const MODES=['manual'=>'Manuell','motion'=>'Neue Bewegung','clock'=>'Uhrzeit','interval'=>'Intervall','lux'=>'Unter Lux-Grenze','mode'=>'Tag-/Nachtwechsel'];
+    const MODES=['manual'=>'Manuell','motion'=>'Neue Bewegung','clock'=>'Uhrzeit','interval'=>'Intervall','lux'=>'Unter Lux-Grenze','mode'=>'Tag-/Nachtwechsel','power'=>'Bei jedem Einschalten'];
     const PERIODS=['any'=>'Immer','day'=>'Tag','night'=>'Nacht'];
     const TYPES=['on'=>'EIN','off'=>'AUS','dim'=>'Dimmen','rgb'=>'Farbe','ct'=>'Farbtemperatur','preset'=>'WLED-Preset','effect'=>'WLED-Effekt'];
-    const DEFAULTS=['room'=>'all','name'=>'','period'=>'any','trigger'=>'manual','motion'=>'','lux'=>'','limit'=>50,'clock'=>'18:00','minutes'=>30,'hold'=>30,'button'=>0,'enabled'=>false,'alexa'=>false,'rotation'=>'','shuffle'=>false];
+    const DEFAULTS=['room'=>'all','name'=>'','period'=>'any','trigger'=>'manual','motion'=>'','lux'=>'','limit'=>50,'clock'=>'18:00','minutes'=>30,'hold'=>30,'button'=>0,'enabled'=>false,'alexa'=>false,'rotation'=>'','shuffle'=>false,'powerTrigger'=>0];
     static function scenes(array $c):array{return $c['global']['dynamicScenes126']??[];}
     static function check(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
     static function writable(int $id,int $type):bool
@@ -144,6 +144,7 @@ final class IAHDynamicScenes126
             self::check(is_int($s[$k])&&$s[$k]>=$lo&&$s[$k]<=$hi,'Wertebereich '.$k);
         foreach(['motion','lux'] as $k)if($s['trigger']===$k||$s[$k]!=='')
             self::check(($rows[$s[$k]]['kind']??'')===$k,'Sensor fehlt: '.$k);
+        if(self::isPowerTrigger127($s)&&!empty($s['powerTrigger']))self::check(IPS_VariableExists($s['powerTrigger'])&&IPS_GetVariable($s['powerTrigger'])['VariableType']===0,'Einschalt-Rückmeldung muss boolesch sein');
         if($s['button'])self::check(IPS_VariableExists($s['button'])&&IPS_GetVariable($s['button'])['VariableType']===0,'Taster benötigt eine boolesche Eingangsvariable');
     }
     static function plan(array $s,array $targets,bool $auto):array
@@ -192,11 +193,51 @@ final class IAHDynamicScenes126
         return compact('writes','feeds','names','checks','wait','online');
     }
 
+    static function isPowerTrigger127(array $s):bool
+    {
+        return ($s['trigger']??'')==='power';
+    }
+
+    /** For smart lamps prefer the independent KNX feed. A user can select
+     * an explicit boolean input instead. No commands or bus reads here. */
+    static function powerInputs127(array $s,array $targets,callable $read):array
+    {
+        $groups=[];
+        if(!empty($s['powerTrigger']))$groups[]=[(int)$s['powerTrigger']];
+        else foreach($s['lamps'] as $l){
+            $t=$targets[$l['target']]??[];
+            if(!empty($t['feeds']))$groups[]=array_keys($t['feeds']);
+            elseif(!empty($t['status'])&&$t['status']!==($t['ids']['power']??0))$groups[]=[$t['status']];
+            elseif(!empty($t['instance'])&&!empty($t['ids']['power']))$groups[]=[$t['ids']['power']];
+        }
+        self::check((bool)$groups,'Keine EIN-Rückmeldung; Einschaltquelle auswählen');
+        $token=0;$values=[];
+        foreach($groups as $ids){
+            $on=true;$last=0;
+            foreach($ids as $id){
+                $v=$values[$id]??=$read($id);
+                self::check(IAHLightingCatalog::initialized($v)&&is_bool($v['value']??null)&&(!$v['value']||($v['changed']??0)>0),'Einschalt-Rückmeldung unbekannt #'.$id);
+                $on=$on&&$v['value'];
+                $last=max($last,(int)($v['changed']??0));
+            }
+            // Multiple supplies belonging to one lamp must all be on.
+            if($on)$token=max($token,$last);
+        }
+        return ['powerToken'=>$token,'powerSources'=>$values,'powerGroups'=>$groups];
+    }
+
+    static function powerEdge127(?int $previous,int $slot,bool $eligible):array
+    {
+        return [$previous!==null&&$slot>$previous&&$eligible,max($previous??0,$slot)];
+    }
+
     static function trigger(array $s,array $inputs,int $now):array
     {
         $mode=$inputs['mode'];$dark=isset($inputs['lux'])&&$inputs['lux']<$s['limit'];
-        $allowed=($s['period']==='any'||$s['period']===$mode)&&(!isset($inputs['lux'])||$dark)&&($inputs['motion']??true);
+        $period=$s['period'];
+        $allowed=($period==='any'||$period===$mode)&&(!isset($inputs['lux'])||$dark)&&($inputs['motion']??true);
         return match($s['trigger']){
+            'power'=>[(int)($inputs['powerToken']??0),$allowed&&($inputs['powerToken']??0)>0],
             'motion'=>[(int)$inputs['motion'],$allowed&&$inputs['motion']],
             'lux'=>[(int)$dark,$allowed&&$dark],
             'clock'=>[date('Y-m-d H:i',$now),$allowed&&date('H:i',$now)===$s['clock']],
