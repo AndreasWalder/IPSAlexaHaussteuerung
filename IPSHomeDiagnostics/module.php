@@ -8,6 +8,9 @@ require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
 require_once __DIR__.'/../libs/DiagnosticSnapshot107.php';
 require_once __DIR__.'/../libs/IrrigationDiagnostics120.php';
+require_once __DIR__.'/../libs/IrrigationHistory121.php';
+require_once __DIR__.'/../libs/KnxTraffic121.php';
+require_once __DIR__.'/../libs/KnxMaintenance121.php';
 require_once __DIR__.'/../libs/LightingReview109.php';
 require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 require_once __DIR__.'/../libs/LegacyMaintenance110.php';
@@ -33,6 +36,7 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterPropertyString('ReportRoom','');
         $this->RegisterAttributeString('ObservedBuilds','{}');
         $this->RegisterAttributeString('Inventory','{}');
+        $this->RegisterAttributeString('IrrigationHistory121','{}');
         $this->RegisterAttributeString('AggregateState','{}');
         $this->RegisterAttributeString('Subscribed','[]');
         $this->RegisterAttributeString('KnxCursor','{}');
@@ -334,6 +338,9 @@ class IPSHomeDiagnostics extends IPSModule
             $result['statistics']=IAHDiagnosticJournal::statistics($state,time());
             try {
                 $result['irrigation']=IAHIrrigationDiagnostics120::collect($catalog,$knx,$state,$samples,$now,(bool)($knxData['gap']??false));
+                $result['irrigation']['trafficWarnings']=IAHKnxTraffic121::irrigation($result['irrigation']);
+                foreach($result['irrigation']['trafficWarnings'] as $cycle)
+                    $result['irrigation']['findings'][]=['kind'=>'review','code'=>'irrigation_cycle121','id'=>$cycle['id'],'note'=>$cycle['ga'].' / '.$cycle['pa'].' · '.$cycle['interval'].' s · '.$cycle['note']];
                 $result['findings']=array_merge($result['findings'],$result['irrigation']['findings']);
             }catch(Throwable $e){$result['irrigation']=['state'=>'unavailable','error'=>$e->getMessage(),'deviceActions'=>0];}
             $result['knxTrafficHotspots']=IAHUnifiedHouseDiagnostics::trafficHotspots($result['statistics'],$samples['knx'],$now);
@@ -517,6 +524,9 @@ class IPSHomeDiagnostics extends IPSModule
             $warnings=IAHUnifiedHouseDiagnostics::blindCleanupContext($warnings,$report['jalousieController']??[]);
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
             $report['lightingGatewayReview']=IAHLightingMigration105::gatewayReview($warnings['incidents']??[]);
+            $report['knxTraffic121']=['timeouts'=>IAHKnxTraffic121::timeouts($warnings['incidents']??[]),'maintenance'=>IAHKnxMaintenance121::statuses(),'deviceActions'=>0];
+            $report['irrigation']['archiveHistory121']=IAHIrrigationHistory121::collect($catalog,$report['irrigation']['rows']??[],time());
+            $this->WriteAttributeString('IrrigationHistory121',IAHLightingCatalog::json(['hash'=>$hash,'history'=>$report['irrigation']['archiveHistory121']]));
             $report['maintenance110']=['actor158'=>IAHLegacyMaintenance110::actor158(),'patches'=>IAHLegacyMaintenance110::statuses(),'glastaster'=>IAHLegacyMaintenance110::gateway($warnings['incidents']??[])];
             $report['smartLegacyReview']=IAHLightingEvidence106::legacyReview(IAHLightingCatalog::rows($catalog),IAHLightingBindings::inventory(),[IAHLightingCatalog::class,'value']);
             $report['glastasterFeedbackReview']=IAHLightingEvidence106::keypadReview($report['lightingStatus']??[],$report['etsLightEvidence24h']??[]);
@@ -637,6 +647,28 @@ class IPSHomeDiagnostics extends IPSModule
             'at'=>$report['at']]);
     }
 
+    public function InstallKnxMaintenance121(): string
+    {
+        if(function_exists('IPS_HasChanges')&&IPS_HasChanges($this->InstanceID))return 'Bitte offene Einstellungen übernehmen.';
+        return IAHKnxMaintenance121::install();
+    }
+
+    /** Explicit read, never executes on the observe timer or when opening the form. */
+    public function RefreshIrrigationHistory121(): string
+    {
+        try{
+            $r=$this->readDiagnostic('Report');
+            $id=(int)($r['catalogId']??0);
+            if(!$id)return 'Bitte zuerst Diagnose + Inventar aktualisieren.';
+            [$catalog,$hash]=IAHLightingCatalog::read($id);
+            if(($r['catalogHash']??'')!==$hash)return 'Katalog geändert: bitte zuerst Diagnose aktualisieren.';
+            $history=IAHIrrigationHistory121::collect($catalog,$r['irrigation']['rows']??[],time());
+            $this->WriteAttributeString('IrrigationHistory121',IAHLightingCatalog::json(['hash'=>$hash,'history'=>$history]));
+            $this->RefreshConfigurationResults();
+            return 'Archiv lesend geprüft: '.$history['state'].'. Keine Geräteaktion.';
+        }catch(Throwable $e){return 'Archivprüfung fehlgeschlagen: '.$e->getMessage();}
+    }
+
     public function InstallMaintenance110(): string
     {
         return IAHLegacyMaintenance110::install();
@@ -739,6 +771,15 @@ class IPSHomeDiagnostics extends IPSModule
     public function GetConfigurationForm(): string
     {
         try{$report=$this->readDiagnostic('Report');}catch(Throwable $e){$report=[];$snapshotError=$e->getMessage();}
+        $cachedHistory=json_decode($this->ReadAttributeString('IrrigationHistory121'),true)?:[];
+        $history=($cachedHistory['hash']??null)===($report['catalogHash']??'')?($cachedHistory['history']??[]):[];
+        $archiveRows=[];
+        foreach($history['rows']??[] as $r){
+            $run=$r['lastCompleteRun']??null;
+            $archiveRows[]=['device'=>$r['device'],'id'=>$r['id'],'state'=>$r['state'],
+                'last'=>$run?date('d.m.Y H:i',(int)$run['start']):'—','duration'=>$run?round($run['seconds']/60,1).' min':'—',
+                'count'=>$r['observedCompleteRuns']??0,'note'=>!empty($r['limitReached'])?'Stichprobe begrenzt':'Lokaler Modulstatus'];
+        }
         $titles=[];$rooms=[];$itemsByRef=[];$idRooms=[];
         foreach(array_merge($report['items']??[],$report['jalousien']['items']??[]) as $item) {
             $titles[$item['ref']]=$item['title'];$itemsByRef[$item['ref']]=$item;
@@ -864,6 +905,20 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'Label','caption'=>'Jalousiesteuerung: '.($report['moduleSnapshots']['jalousieSteuerung']['state']??'nicht verfügbar').' | Hausmodus: '.($report['houseMode']['mode']??($report['jalousieController']['houseMode']??'unbekannt')).' (nur gelesen)'],
             ['type'=>'Label','caption'=>'Bewässerung (passiv): '.count($report['irrigation']['systems']??[]).' Anlage(n) | erfasste KNX-Zeilen: '.($report['irrigation']['traffic']['totals']['knx']??'unbekannt').' | Keine Geräteaktion'],
             ...array_map(static function($sys){$texts=[];foreach($sys['controllers']??[] as $id=>$d)$texts[]='#'.$id.' '.($d['text']??$d['state']);return ['type'=>'Label','caption'=>($sys['title']??'Bewässerung').': '.(!empty($sys['winter'])?'WINTERSPERRE':'Saisonfreigabe').' | '.implode(' | ',$texts)];},array_values($report['irrigation']['systems']??[])),
+            ['type'=>'List','name'=>'IrrigationCycles121','caption'=>'Bewässerung – auffällige zyklische Telegramme','rowCount'=>8,'add'=>false,'delete'=>false,
+                'columns'=>$columns(['ga'=>'GA','pa'=>'Absender','interval'=>'Zyklus s','retainedRows'=>'Erfasste Zeilen','perDayProjection'=>'Hochrechnung/Tag','note'=>'Prüfung']),'values'=>array_map(static fn($r)=>array_intersect_key($r,array_flip(['ga','pa','interval','retainedRows','perDayProjection','note'])),$report['irrigation']['trafficWarnings']??[])],
+            ['type'=>'ExpansionPanel','caption'=>'Bewässerung – Langzeitarchiv (nur lesen)','expanded'=>false,'items'=>[
+                ['type'=>'Label','name'=>'IrrigationHistoryState121','caption'=>'366 Tage, max. 256 Archivwerte pro Variable; vollständige AUS–EIN–AUS-Flanken. '.($history['state']??'Noch nicht abgefragt')],
+                ['type'=>'Button','caption'=>'Bewässerungsarchiv aktualisieren','onClick'=>'echo IHD_RefreshIrrigationHistory121($id);'],
+                ['type'=>'List','name'=>'IrrigationHistoryRows121','caption'=>'Letzte belegte vollständige Laufzeit','rowCount'=>12,'add'=>false,'delete'=>false,
+                    'columns'=>$columns(['device'=>'Gerät','id'=>'ID','state'=>'Archiv','last'=>'Letzter Start','duration'=>'Laufzeit','count'=>'Belegte Läufe','note'=>'Abdeckung']),'values'=>$archiveRows]
+            ]],
+            ['type'=>'ExpansionPanel','caption'=>'KNX-Optimierung – einmalige Wartung','expanded'=>false,'items'=>[
+                ['type'=>'Label','caption'=>'Temperatur: unveränderten Text nicht wiederholt senden; Änderungen bleiben erhalten. Uhrzeit: bisherige Intervalle bleiben, getrennte Fehlerdiagnose. Wind bleibt geschützt.'],
+                ['type'=>'List','name'=>'KnxMaintenance121','caption'=>'Geprüfte Skriptstände','rowCount'=>3,'add'=>false,'delete'=>false,
+                    'columns'=>$columns(['id'=>'ID','name'=>'Funktion','state'=>'Status']),'values'=>IAHKnxMaintenance121::statuses()],
+                ['type'=>'Button','caption'=>'KNX Temperatur und Zeit optimieren (Backup)','confirm'=>'Nur exakt geprüfte Quellstände mit unveränderten KNX-Zielen sichern und ersetzen? Kein Skript wird ausgeführt. Wind bleibt unverändert.','onClick'=>'echo IHD_InstallKnxMaintenance121($id); IHD_RefreshConfigurationResults($id);']
+            ]],
             ['type'=>'List','name'=>'Irrigation120','caption'=>'Bewässerung – Pumpe, Kreise, Status und KNX-Zuordnung','rowCount'=>18,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['device'=>'Gerät/Variable','id'=>'ID','ga'=>'KNX-GA','state'=>'Wert','note'=>'Prüfung']),'values'=>array_map(static fn($r)=>array_intersect_key($r,array_flip(['device','id','ga','state','note'])),$report['irrigation']['rows']??[])],
             ['type'=>'List','name'=>'JalousiePreview','caption'=>'Jalousien – passive Zuordnung und Istwerte','rowCount'=>10,'add'=>false,'delete'=>false,

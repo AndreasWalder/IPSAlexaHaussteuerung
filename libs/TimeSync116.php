@@ -39,10 +39,11 @@ SOURCE;
     {
         if(!IPS_ScriptExists(self::SCRIPT))return 'Zeit-Skript nicht vorhanden';
         $hash=IAHLegacyLightingPatch108::fingerprint((string)IPS_GetScriptContent(self::SCRIPT));
+        if($hash==='d59f9715bf2b4995e9ca28605c9579f19bf83fa0611649c3762d85f55280f564')return 'Build 121 optimiert';
         return $hash===self::OLD?'Optimierung verfügbar':($hash===IAHLegacyLightingPatch108::fingerprint(self::replacement())?'Optimiert':'Abweichender Quelltext – unverändert');
     }
 
-    private static function valid():bool
+    public static function valid():bool
     {
         if(!IPS_ScriptExists(self::SCRIPT)||IPS_GetParent(self::SCRIPT)!==self::ROOT||!IPS_InstanceExists(self::ROOT)||
             !IPS_EventExists(self::EVENT)||IPS_GetParent(self::EVENT)!==self::SCRIPT)return false;
