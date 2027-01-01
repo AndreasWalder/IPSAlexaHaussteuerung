@@ -234,7 +234,7 @@ final class IAHHomeDiagnosticsCore
         if(!class_exists(XMLReader::class)) return ['coverage'=>'xmlreader_unavailable','addresses'=>[],'missing'=>[]];
         $owners=[];
         foreach(IPS_GetInstanceListByModuleID('{0AD6D448-0E89-4F15-AC66-2B6698E5AA60}') as $instance)
-            if((int)IPS_GetProperty($instance,'RoomsCatalogScriptID')===$catalogId) $owners[]=$instance;
+            if(IAHLightingCatalog::configuratorProperty($instance,'RoomsCatalogScriptID')===$catalogId) $owners[]=$instance;
         if(count($owners)!==1) return ['coverage'=>'catalog_configurator_ambiguous','addresses'=>[],'missing'=>[]];
         $xml='';
         try {

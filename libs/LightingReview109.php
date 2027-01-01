@@ -192,7 +192,7 @@ final class IAHLightingReview109
         return IAHLightingReview108::groupState([55*1000+702,56*1000+851],[IAHLightingCatalog::class,'value']);
     }
 
-    public static function groups(array $rows):array
+    public static function groups(array $rows,array $special122=[]):array
     {
         $out=IAHLightingReview108::groups($rows);
         $evidence=self::groupEvidence();
@@ -202,6 +202,9 @@ final class IAHLightingReview109
             if($cmd===42*1000+565&&self::lEntranceVerified()&&$g['sources']===implode(', ',[55*1000+702,56*1000+851])){
                 $g['state']=self::groupStateForEntrance()['state'];
                 $g['result']='Berechnet aus beiden ETS-Ausgängen; DPT2-Funktionswert + DPT1.';
+            }elseif(isset($special122[$cmd])){
+                $v=$special122[$cmd];$g['state']=$v['state'];$g['result']=$v['reason'];
+                $g['sources']=implode(', ',array_column(array_filter($v['sources']??[],static fn($s)=>$s['verified']??false),'id'));
             }elseif($g['state']==='Unbekannt')$g['result']='Mitgliedschaft bestätigen; kein Schaltwert als Gesamtstatus.';
         }unset($g);
         return $out;

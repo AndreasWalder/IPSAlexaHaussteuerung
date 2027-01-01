@@ -289,7 +289,7 @@ if($hallText110!==null)$statusRowsByFloor['OG'][]=[
     'unit'=>'','icon'=>'','order'=>9999,'roomKey'=>'og_gang','room'=>'OG Gang'
 ];
 
-$overviewText112=null;
+$overviewText112=null;$overview112=[];
 if(function_exists('ILS_OverviewPresentation112')){
     try{
         $instances112=IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}');
@@ -376,7 +376,7 @@ if ($isTabNavigation) {
 $focusEntity = '';
 $emitLight = static function(string $speech = '', array $actionStatus = []) use (
     $aplSupported, $JFLAGS, $compose, &$activeTab, &$switchRowsByFloor, &$dimRowsByFloor,
-    &$statusRowsByFloor, &$sceneItems, &$focusEntity, $hallText110, $overviewText112
+    &$statusRowsByFloor, &$sceneItems, &$focusEntity, $hallText110, $overviewText112, $overview112
 ): void {
     $ds = ['imageListData'=>[
         'title'=>'LICHT',
@@ -388,6 +388,14 @@ $emitLight = static function(string $speech = '', array $actionStatus = []) use 
         'sceneItems'=>$sceneItems,
         'actionStatus'=>$actionStatus
     ]];
+    // The control remains a command toggle. Do not present its local value as physical feedback.
+    foreach($ds['imageListData']['switchItems'] as &$item122){
+        $command122=(int)($item122['toggleVarId']??0);
+        $special122=$overview112['special122'][$command122]??null;
+        if(!is_array($special122))continue;
+        $item122['title'].=match($special122['kind']??''){'tv'=>' · Modus','auto'=>' · Freigabe',default=>' · Schaltbefehl'};
+        $item122['statusText']=$special122['state'];
+    }unset($item122);
     // Index in the actual APL sequence, including floor headings and dividers.
     $view = &$ds['imageListData'];
     $view['focusIndex'] = -1;
@@ -1005,6 +1013,9 @@ if ($actionStatus !== []) {
     $actionStatus['message'] = $actionStatus['title'].': '.($matches
         ? 'Lokaler Wert '.$format($reported)
         : 'Soll '.$format($requested).' · '.($reported === null ? 'Keine Rückmeldung' : 'Lokaler Wert '.$format($reported).' – Rückmeldung abwarten'));
+    if($lastSwEntity!==null)foreach($switchFlat as $sw)if($sw['entityId']===$lastSwEntity&&isset($overview112['special122'][(int)$sw['toggleVarId']])){
+        $actionStatus['message']=$actionStatus['title'].': Schaltbefehl '.$format($requested).' übermittelt; Status separat.';break;
+    }
 }
 
 $emitLight('', $actionStatus);

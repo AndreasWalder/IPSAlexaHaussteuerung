@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/LightingReview109.php';
+require_once __DIR__.'/LightPresentation122.php';
 
 /** Logical light circuits, not a count of physical bulbs. No action or bus write. */
 final class IAHLightingOverview112
@@ -77,9 +78,10 @@ final class IAHLightingOverview112
 
     /** Only explicit group sources are flattened, and their IDs are deduplicated.
      * Unresolved aggregate controls are listed separately, not counted as duplicate circuits. */
-    public static function build(array $rows,array $smart,array $hall,array $pairs,callable $read,callable $sourceName,array $livingGroup=[]):array
+    public static function build(array $rows,array $smart,array $hall,array $pairs,callable $read,callable $sourceName,array $livingGroup=[],?array $special122=null):array
     {
         $units=[];$details=[];$groups=[];$hallAdded=false;
+        $special122??=IAHLightPresentation122::report($rows,$read,time(),$livingGroup);
         $add=static function(string $key,array $row,array $s,string $type='Lichtkreis')use(&$units,&$details){
             $d=['key'=>$key,'floor'=>self::floor((string)($row['floor']??'')),'room'=>$row['roomLabel']??'','title'=>$row['title']??$key,'type'=>$type]+self::state($s);
             if(isset($units[$key])){
@@ -100,16 +102,24 @@ final class IAHLightingOverview112
                 if(IAHLightingCatalog::groupTarget($rows,$ref)===null)$details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>'Alias','state'=>'Unbekannt','reason'=>'Verknüpfung prüfen'];
                 continue;
             }
-            if(in_array($cmd,[20*1000+946,55*1000+752,50*1000+694,51*1000+727,37*1000+634],true)){
-                $type=$cmd===55*1000+752?'Szene':($cmd===50*1000+694?'Automatik':'Gruppe');
-                $v=$cmd===20*1000+946?self::state($livingGroup):['state'=>$type==='Szene'?'Szenenbefehl (kein Lichtstatus)':($type==='Automatik'?'Automatik (kein Lichtstatus)':'Unbekannt'),'reason'=>$type==='Gruppe'?'Mitgliedschaft oder unabhängige Rückmeldung unvollständig':'Befehl ist kein Licht-Istzustand'];
-                if(in_array($cmd,[51*1000+727,37*1000+634],true)){
-                    $sources=$cmd===51*1000+727?[55*1000+908,48*1000+275,46*1000+538,56*1000+341,47*1000+242]:[31*1000+20];
-                    $partial=[];
-                    foreach($sources as $source){$x=$read($source);if(IAHLightingCatalog::initialized($x)&&is_bool($x['value']??null))$partial[]=$sourceName($source).' '.($x['value']?'EIN':'AUS');}
-                    if($partial)$v=['state'=>'Teilrückmeldung (Gesamtstatus offen)','reason'=>implode(' · ',$partial).' · Weiterer Ausgang ohne eigenen Status'];
+            if(isset($special122[$cmd])){
+                $v=$special122[$cmd];
+                if($v['kind']==='balcony'){
+                    // Estimated status stays outside the confirmed ON/OFF tally.
+                    $s=['available'=>is_bool($v['estimateValue']??null),'value'=>$v['estimateValue']??null,'quality'=>$v['quality'],'reason'=>$v['reason']];
+                    $add('v:'.$id,$r,$s);continue;
                 }
-                $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>$type,'state'=>$v['state'],'reason'=>$v['reason']];continue;
+                $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>$v['type'],'state'=>$v['state'],'reason'=>$v['reason']];
+                continue;
+            }
+            // If a later commissioning supplies separate feedback, still do not count
+            // these aggregate controls as additional physical circuits.
+            if(isset(IAHLightPresentation122::ROUTES[$cmd])&&IAHLightPresentation122::ROUTES[$cmd][3]!=='balcony'){
+                $kind=IAHLightPresentation122::ROUTES[$cmd][3];
+                $type=match($kind){'tv'=>'Szene','auto'=>'Automatik',default=>'Gruppe'};
+                $v=$type==='Gruppe'?self::state(IAHLightingCatalog::status($r,$read)):['state'=>'Modus/Freigabe','reason'=>'Kein Lichtkreis'];
+                $details[]=['floor'=>self::floor($r['floor']??''),'room'=>$r['roomLabel'],'title'=>$r['title'],'type'=>$type,'state'=>$v['state'],'reason'=>$v['reason']];
+                continue;
             }
             // The confirmed kitchen all-ceiling control is a group, not an extra circuit.
             if($id===51*1000+838&&$cmd===41*1000+292){
@@ -159,11 +169,11 @@ final class IAHLightingOverview112
             $unknown=count(array_filter($list,static fn($r)=>$r['value']===null));
             $estimated=count(array_filter($list,static fn($r)=>$r['quality']==='cached_feedback'));
             $unconfirmed=count(array_filter($list,static fn($r)=>is_bool($r['estimateValue']??null)));
-            $open=count(array_filter($details,static fn($r)=>($floor==='ALL'||$r['floor']===$floor)&&$r['type']==='Gruppe'&&($r['state']==='Unbekannt'||str_contains($r['state'],'geschätzt')||str_contains($r['state'],'nicht aktuell')||str_contains($r['state'],'Gesamtstatus offen'))));
+            $open=count(array_filter($details,static fn($r)=>($floor==='ALL'||$r['floor']===$floor)&&$r['type']==='Gruppe'&&($r['state']==='Unbekannt'||str_contains($r['state'],'geschätzt')||str_contains($r['state'],'nicht aktuell')||str_contains($r['state'],'Gesamtstatus offen')||str_contains($r['reason'],'nicht alle Stromversorgungen bestätigt'))));
             $floors[$floor]=['on'=>count($on),'total'=>count($list),'unknown'=>$unknown,'estimated'=>$estimated,'unconfirmedEstimates'=>$unconfirmed,'openGroups'=>$open,
                 'text'=>count($on).'/'.count($list).' an'.($unknown?' · '.$unknown.' unbestätigt'.($unconfirmed?' ('.$unconfirmed.' berechnet/geschätzt)':''):'').($estimated?' · '.$estimated.' geschätzt':'').($open?' · '.$open.' Gruppen offen':''),
                 'onList'=>array_map(static fn($r)=>$r['room'].' / '.$r['title'].($r['quality']==='cached_feedback'?' (geschätzt)':''),$on)];
         }
-        return ['items'=>$items,'details'=>$details,'floors'=>$floors,'deviceActions'=>0];
+        return ['items'=>$items,'details'=>$details,'floors'=>$floors,'special122'=>$special122,'deviceActions'=>0];
     }
 }

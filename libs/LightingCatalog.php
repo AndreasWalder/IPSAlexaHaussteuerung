@@ -6,13 +6,27 @@ require_once __DIR__.'/LightingPriority.php';
 /** Read current PROD or explicitly selected EDIT, never execute a catalog script. */
 final class IAHLightingCatalog
 {
+    /** A property can be temporarily unavailable while the configurator reloads.
+     * Scope warning conversion to this single property call; no large configuration export. */
+    public static function configuratorProperty(int $instance,string $name): ?int
+    {
+        if(!in_array($name,['RoomsCatalogScriptID','RoomsCatalogEditScriptID'],true))return null;
+        set_error_handler(static function($level,$message){throw new RuntimeException($message);},E_WARNING|E_USER_WARNING);
+        try{
+            if(!IPS_InstanceExists($instance))return null;
+            $value=IPS_GetProperty($instance,$name);
+            return is_int($value)&&$value>=0?$value:null;
+        }catch(Throwable $e){return null;}finally{restore_error_handler();}
+    }
+
     public static function resolve(int $id): int
     {
         if ($id > 0) return IPS_ScriptExists($id) ? $id : 0;
         $ids = [];
         foreach (IPS_GetInstanceListByModuleID('{0AD6D448-0E89-4F15-AC66-2B6698E5AA60}') as $instance) {
-            $candidate = (int)IPS_GetProperty($instance, 'RoomsCatalogScriptID');
-            if ($candidate > 0 && IPS_ScriptExists($candidate)) $ids[$candidate] = $candidate;
+            $candidate=self::configuratorProperty($instance,'RoomsCatalogScriptID');
+            if($candidate===null)return 0;
+            if($candidate>0){if(!IPS_ScriptExists($candidate))return 0;$ids[$candidate]=$candidate;}
         }
         return count($ids) === 1 ? (int)reset($ids) : 0;
     }

@@ -37,6 +37,7 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterVariableString('WledHallStatus','OG Gang WLED – Lichtstatus (E/F)','',2);
         foreach(IAHLightingOverview112::PAIRS as $key=>$p)$this->RegisterPropertyBoolean($key,false);
         $this->RegisterPropertyBoolean('ConfirmLivingHueGroup112',false);
+        $this->RegisterPropertyBoolean('ConfirmLivingHueAllOnRelay122',false);
         $this->RegisterVariableInteger('OfficeDim113','Büro Deckenlicht alle – berechneter Dimmwert','~Intensity.100',8);
         $this->RegisterVariableBoolean('OfficeDimKnown113','Büro Dimmwert bekannt','',9);
         $this->EnableAction('OfficeDim113');
@@ -495,9 +496,17 @@ class IPSLightingStatus extends IPSModule
             $this->publishHallText($hall['state'],$triggers);
             $confirmation=[];foreach(IAHLightingOverview112::PAIRS as $key=>$p)$confirmation[$key]=$this->ReadPropertyBoolean($key);
             $pair112=IAHLightingOverview112::pairs($confirmation,[IAHLightingCatalog::class,'value'],time());
-            $overview112=IAHLightingOverview112::build($rows,$smart['items'],$hall,$pair112,[IAHLightingCatalog::class,'value'],
-                static fn(int $id)=>IPS_VariableExists($id)?IPS_GetName(IPS_GetParent($id)):'',
-                IAHLightingOverview112::livingGroup($this->ReadPropertyBoolean('ConfirmLivingHueGroup112'),[IAHLightingCatalog::class,'value'],time()));
+            $now122=time();$read122=[IAHLightingCatalog::class,'value'];
+            $livingNative=IAHLightingOverview112::livingGroup($this->ReadPropertyBoolean('ConfirmLivingHueGroup112'),$read122,$now122);
+            $livingPair=$pair112[IAHLightPresentation122::RELAY]??[];
+            $power122=!empty($livingPair['confirmed'])&&!empty($livingPair['verified'])?$read122(IAHLightPresentation122::RELAY):[];
+            $complete122=$this->ReadPropertyBoolean('ConfirmLivingHueGroup112')&&$this->ReadPropertyBoolean('ConfirmLivingHueAllOnRelay122')&&
+                !empty($livingPair['confirmed'])&&!empty($livingPair['verified'])&&
+                ($livingNative['reason']??'')!=='Native Gruppenidentität abweichend';
+            $living122=IAHLightPresentation122::hue($livingNative,$power122,$now122,$complete122);
+            $special122=IAHLightPresentation122::report($rows,$read122,$now122,$living122);
+            $overview112=IAHLightingOverview112::build($rows,$smart['items'],$hall,$pair112,$read122,
+                static fn(int $id)=>IPS_VariableExists($id)?IPS_GetName(IPS_GetParent($id)):'',$living122,$special122);
             $this->publishOverview112($overview112,$triggers);
             try{$smartOff117=$this->smartOffReport117($rows,$hash);}
             catch(ILSInterfaceUnavailable $e){throw $e;}
@@ -509,7 +518,7 @@ class IPSLightingStatus extends IPSModule
                 $details=['detailsAt116'=>time(),'feedbackReview'=>IAHLightingMigration104::feedbackReview($rows,[IAHLightingCatalog::class,'value']),
                     'priorityReview'=>IAHLightingPriority::review([IAHLightingCatalog::class,'value']),
                     'smartPairs107'=>IAHLightingReview109::switches([28*1000+100=>$this->ReadPropertyInteger('WledBedroomSupply')],time(),$hall),
-                    'groupReview108'=>IAHLightingReview109::groups($rows)];
+                    'groupReview108'=>IAHLightingReview109::groups($rows,$special122)];
             }
             $this->SetValue('Report',IAHLightingCatalog::json(['at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'items'=>$items,'smartItems'=>$smartItems,'wledHall109'=>$hall,'overview112'=>$overview112,'pairs112'=>$pair112,'officeFeedback114'=>$officeFeedback,'smartOff117'=>$smartOff117,'knxStatusWrites'=>$writes,'localStatusUpdates'=>$local,'deviceActions'=>0]+$details));
             $this->SetValue('Summary',count($items).' Statusausgaben, '.count($smartItems).' Hue/WLED-Lichtstatus; '.$writes.' KNX-Rückmeldungen, '.$local.' lokale Updates. Separate native AUS-Synchronisierung: '.($this->smartOffEnabled117()?'aktiv':'deaktiviert').'.');
@@ -711,6 +720,7 @@ class IPSLightingStatus extends IPSModule
             ['type'=>'SelectVariable','name'=>'WledBedroomSupply','caption'=>'WLED Elternzimmer – bestätigter KNX-Versorgungsstatus'],
             ...$confirmFields,
             ['type'=>'CheckBox','name'=>'ConfirmLivingHueGroup112','caption'=>'Wohnzimmer Hue – native Gruppe als Gruppenanzeige bestätigen (keine Schaltfreigabe)'],
+            ['type'=>'CheckBox','name'=>'ConfirmLivingHueAllOnRelay122','caption'=>'Nur wenn ALLE Wohnzimmer-Hue-Gruppenmitglieder ausschließlich über 1/4/72 versorgt werden: vollständige Versorgung bestätigen (nur Anzeige)'],
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],

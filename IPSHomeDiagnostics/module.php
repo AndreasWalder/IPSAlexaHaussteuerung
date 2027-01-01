@@ -12,6 +12,7 @@ require_once __DIR__.'/../libs/IrrigationHistory121.php';
 require_once __DIR__.'/../libs/KnxTraffic121.php';
 require_once __DIR__.'/../libs/KnxMaintenance121.php';
 require_once __DIR__.'/../libs/LightingReview109.php';
+require_once __DIR__.'/../libs/LightPresentation122.php';
 require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 require_once __DIR__.'/../libs/LegacyMaintenance110.php';
 require_once __DIR__.'/../libs/BlindTelegramWindow.php';
@@ -353,12 +354,14 @@ class IPSHomeDiagnostics extends IPSModule
             $status=$this->cachedModule('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}','Report',$id,$hash,90);
             $result['adaptiveLighting']=$adaptive['report']??null;
             $result['lightingStatus']=$status['report']??null;
+            $result['statusAssociations122']=$result['lightingStatus']['overview112']['special122']??IAHLightPresentation122::report($rows,[IAHLightingCatalog::class,'value'],time());
             $result['jalousieController']=$blindController['report']??null;
             $result['houseMode']=IAHHouseMode::current();
             unset($adaptive['report'],$status['report'],$blindController['report']);
             $result['moduleSnapshots']=['adaptiveLighting'=>$adaptive,'lightingStatus'=>$status,'jalousieSteuerung'=>$blindController,'irrigation'=>['systems'=>$result['irrigation']['systems']??[],'state'=>$result['irrigation']['state']??'observed']];
             if(!in_array($result['variableObservation']['state'],['registrations_missing','metadata_ahead_of_observations','callback_without_journal'],true))
                 $result['findings']=array_merge($result['findings'],IAHHomeDiagnosticsCore::correlations($rows,$samples['variable'],time(),$result['items']));
+            $result['items']=IAHLightPresentation122::diagnosticItems($result['items'],$result['statusAssociations122']);
             $unmapped=[];
             foreach($samples['knx'] as $event) if(($event['kind']??'')==='knx'&&!in_array($event['ga'],$mappedAddresses,true)) $unmapped[$event['ga']]=true;
             $result['observedUnmappedKnxAddresses']=array_keys($unmapped);
@@ -457,7 +460,7 @@ class IPSHomeDiagnostics extends IPSModule
             if($room!=='')try{$roomReport=json_decode($this->ExportRoom($room),true);}catch(Throwable $e){$roomReport=['state'=>'unavailable','room'=>$room];}
             $editIds=[];
             foreach(IPS_GetInstanceListByModuleID('{0AD6D448-0E89-4F15-AC66-2B6698E5AA60}') as $rcc)
-                if((int)IPS_GetProperty($rcc,'RoomsCatalogScriptID')===$catalogId)$editIds[]=(int)IPS_GetProperty($rcc,'RoomsCatalogEditScriptID');
+                if(IAHLightingCatalog::configuratorProperty($rcc,'RoomsCatalogScriptID')===$catalogId){$editId=IAHLightingCatalog::configuratorProperty($rcc,'RoomsCatalogEditScriptID');if($editId!==null)$editIds[]=$editId;}
             $editIds=array_values(array_unique(array_filter($editIds)));
             $edit=count($editIds)===1&&$editIds[0]!==$catalogId?IAHUnifiedHouseDiagnostics::readCatalog($editIds[0]):['state'=>'missing_or_ambiguous'];
             $alexa=[];
@@ -536,7 +539,10 @@ class IPSHomeDiagnostics extends IPSModule
             $pairs109=IAHLightingReview109::switches([],time(),$report['wledHall109']);
             $report['smartPairs107']=$report['lightingStatus']['smartPairs107']??$pairs109;
             $report['smartPairs107']=array_values(array_merge(array_filter($report['smartPairs107'],static fn($v)=>($v['instance']??0)!==IAHLightingReview109::INSTANCE),array_filter($pairs109,static fn($v)=>($v['instance']??0)===IAHLightingReview109::INSTANCE)));
-            $report['groupReview108']=IAHLightingReview109::groups(IAHLightingCatalog::rows($catalog));
+            $rows122=IAHLightingCatalog::rows($catalog);
+            $report['statusAssociations122']=$report['lightingStatus']['overview112']['special122']??IAHLightPresentation122::report($rows122,[IAHLightingCatalog::class,'value'],time());
+            $report['groupReview108']=IAHLightingReview109::groups($rows122,$report['statusAssociations122']);
+            $report['items']=IAHLightPresentation122::diagnosticItems($report['items']??[],$report['statusAssociations122']);
             try{$report['legacyDependencies108']=IAHLegacyMaintenance110::cleanup();}catch(Throwable $e){$report['legacyDependencies108']=['error'=>$e->getMessage()];}
             $report['badReturnRoute107']=IAHLightingReview107::badRoute();
             $report['legacyPatches108']=['bad'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD),'heating'=>IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::HEATING)];
@@ -591,6 +597,7 @@ class IPSHomeDiagnostics extends IPSModule
                 $rooms[$key]['statusQuality'][$quality]=($rooms[$key]['statusQuality'][$quality]??0)+1;
                 $state=$item['states']['status'];
                 $detail=['title'=>$item['title'],'quality'=>$quality,'value'=>$state['value']??null,'partial'=>!empty($state['partial']),'updated'=>$state['updated']??0];
+                if(isset($item['presentationType122']))$detail+=['type'=>$item['presentationType122'],'state'=>$state['state']??'Unbekannt','reason'=>$state['reason']??''];
                 if(count($rooms[$key]['statusDetails'])<20) $rooms[$key]['statusDetails'][]=$detail;
                 if(count($statusDetails)<20) $statusDetails[]=$detail+['room'=>$rooms[$key]['name']];
             }
@@ -900,6 +907,9 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'Label','caption'=>'Variablenbeobachtung: '.$vmStatus.' | Registrierung '.($vm['subscription']['active']??0).'/'.($vm['subscription']['expected']??0).' | Letztes Journal: '.(!empty($vm['lastJournalEvent'])?date('d.m. H:i:s',(int)$vm['lastJournalEvent']):'keines').' | Neuere Metadaten: '.($vm['metadataAheadCount']??0)],
             ['type'=>'Label','caption'=>'Analyse-Stichprobe: KNX '.($report['analysisSampleCounts']['knx']??0).' | Variable '.($report['analysisSampleCounts']['variable']??0).' | Trace '.($report['analysisSampleCounts']['trace']??0).'. Getrennte Kontingente.'],
             ['type'=>'Label','caption'=>'24h (Stundenblöcke, erfasste Zeilen): KNX '.($stat['knx']??0).' | Variable '.($stat['variable']??0).' | Trace '.($stat['trace']??0).'. Keine vollständige Busstatistik.'],
+            ['type'=>'List','name'=>'StatusAssociations122','caption'=>'Licht – geprüfte Statuszuordnungen','rowCount'=>7,'add'=>false,'delete'=>false,
+                'columns'=>$columns(['title'=>'Licht/Modus','ga'=>'Schalt-GA','type'=>'Typ','state'=>'Status','reason'=>'Befund']),
+                'values'=>array_values(array_map(static fn($v)=>array_intersect_key($v,array_flip(['title','ga','type','state','reason'])),$report['statusAssociations122']??[]))],
             ['type'=>'List','name'=>'FindingPreview','caption'=>'Diagnosehinweise','rowCount'=>12,'add'=>false,'delete'=>false,
                 'columns'=>$columns(['severity'=>'Bewertung','code'=>'Prüfung','room'=>'Raum','device'=>'Gerät','object'=>'Objekt-ID','note'=>'Hinweis']),'values'=>$findings],
             ['type'=>'Label','caption'=>'Jalousiesteuerung: '.($report['moduleSnapshots']['jalousieSteuerung']['state']??'nicht verfügbar').' | Hausmodus: '.($report['houseMode']['mode']??($report['jalousieController']['houseMode']??'unbekannt')).' (nur gelesen)'],
