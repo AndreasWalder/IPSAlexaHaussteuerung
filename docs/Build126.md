@@ -1,0 +1,22 @@
+# Build 126 – Dynamische Lichtszenen
+
+## Erste Szene anlegen
+
+1. Im RoomsCatalog Konfigurator **Adaptive Lichtsteuerung (RoomsCatalog EDIT) → Dynamische Lichtszenen** öffnen. Über **+** einen Namen, Raum und Betriebsart wählen. Für den ersten Versuch „Manuell“ verwenden. Die Freigabe zunächst auslassen.
+2. **Markierte Szene öffnen** und über **+** unter der Szene die Lampen ergänzen. Die Auswahl nennt die vorhandenen Funktionen. Pro Lampe eine Aktion wählen. Bei Farbe, Farbtemperatur und Effekt setzt ein Prozentwert über null auch die Helligkeit. Ein Preset aktiviert die gespeicherte WLED-Einstellung. Die Nummer muss im Controller vorhanden sein.
+3. **Vorschau und Schaltwege prüfen** zeigt die geplanten Variablen und Werte. Änderungen gehen mit Sicherung direkt nach EDIT. Jede Lampenänderung setzt die Freigabe der betreffenden EDIT-Szene zurück. Eine bereits laufende PROD-Version bleibt bis zur Übernahme aktiv.
+4. In der Szenenzeile „Freigabe für PROD“ aktivieren. Bei Bedarf Alexa ausdrücklich erlauben. EDIT prüfen und über die vorhandene Übernahme nach PROD bringen. Diese Übernahme kann auch andere offene EDIT-Änderungen enthalten.
+5. In **Adaptive Lichtsteuerung** die Analyse und den Schalter für freigegebene PROD-Szenen aktivieren. „Zusätzlich automatische Szenenwechsel erlauben“ bleibt für den manuellen Test aus. Nach Übernehmen kann „Gespeicherte PROD-Szene testen“ im Konfigurator tatsächlich schalten.
+6. Im Bereich **Dynamische Lichtszenen · PROD** der adaptiven Instanz den nächsten Analysezyklus abwarten. Bei Bedarf über „Analyse jetzt aktualisieren“ die Ansicht erneuern. Der manuelle Analyseknopf führt keine Szenen aus. Erst danach automatische Wechsel freigeben.
+
+## Verhalten
+
+- Der Raum ordnet die Szene ein. Lampen aus mehreren Räumen sind möglich. Die Gerätepflege bleibt im Katalog. Veränderte Aktor- oder Gerätezuordnungen erfordern die erneute Auswahl des betreffenden Ziels. Nicht über die vorhandenen Module ansteuerbare Einzelbirnen werden nicht erfunden.
+- Beispiel für die Küche: Theke vorne auf Farbe und 35 %, hinten auf Farbtemperatur 370 Mired und 45 %. Beide nutzen dieselbe KNX-Versorgung. Die Küchen-Hue-Gruppe darf nicht zugleich als weiteres Ziel eingetragen werden.
+- Im Wohnzimmer schaltet die native Deckengruppe bei Bedarf alle sechs zugeordneten Hue-Versorgungen ein. Die LED-Schlange bleibt separat. Für individuelle KNX-Zustände die einzelnen Schaltkreise ohne diese Deckengruppe wählen. Bei „Versorgung extern“ und Gang-WLED muss die Versorgung bereits eingeschaltet sein. Vor dem Schalten prüft die Steuerung die bestätigten Statusquellen. Ein Abbruch nach dem Einschalten kann die Versorgung eingeschaltet lassen. Es gibt keine automatische Rückschaltung.
+- Automatische Auslöser werden im Analysetakt beobachtet. Kurze Bewegungen zwischen zwei Abfragen können entfallen. Nach Start oder Katalogwechsel dient die erste Messung als Ausgangswert. Ein eingetragener Bewegungsmelder bzw. Luxsensor wirkt auch bei anderen Automatik-Auslösern als Bedingung. Tag und Nacht nutzen die zentrale Hausbetriebsart. Manuelle Starts übergehen die Zeit- und Sensorbedingungen.
+- Für abwechselnde Szenen gleiche Wechselgruppe, gleiche Auslöser und Bedingungen eintragen. Bei gleichzeitig fälligen Szenen einer Gruppe kommt eine an die Reihe, optional zufällig. Die manuelle Sperrzeit gilt nach einem manuellen Szenenstart für die gemeinsam verwendeten Ziele. Ein separates manuelles Schalten einer beliebigen Lampe startet diese Szenensperre nicht.
+- Glastaster benötigen eine separate, auf EIN wechselnde boolesche Eingangsvariable. Eine bestehende Lampen- oder Rückmeldeadresse darf dafür nicht verwendet werden. Alexa verwendet die vorhandenen Lichtfreigaben, die Szenen-ID bzw. den vom Skill übermittelten Szenennamen. Keine Änderungen am Alexa-Sprachmodell.
+- Badschutz sperrt automatische AUS-, Preset- und Effektaktionen an geschützten Zielen. Die bisherigen getrennten Rückkehrregeln bleiben bestehen.
+- Hausdiagnose → vollständiger Export → houseDiagnostics.adaptiveLighting.dynamicScenes126 enthält Pläne, Auslöser, Messwerte, Zeitstempel, Sperren, ausstehende Aktionen, die letzten 30 Vorgänge und Soll/Ist-Werte der letzten fünf Minuten. Eine erfolgreiche Anforderung bestätigt keinen physischen Leuchtzustand. Für Presets gibt es hier keine unabhängige Rückmeldung.
+- Zum Stoppen der neuen Automatik deren Schalter deaktivieren und übernehmen. Zum Sperren aller neuen Szenen auch die manuelle Freigabe deaktivieren. Bestehende Lichtfunktionen bleiben separat konfiguriert.

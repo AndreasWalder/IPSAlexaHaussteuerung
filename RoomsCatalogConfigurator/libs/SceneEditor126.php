@@ -1,0 +1,135 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../../libs/DynamicScenes126.php';
+trait RCCSceneEditor126
+{
+    private function sceneEditor126(array $cat,array $motion,array $lux):array
+    {
+        try{
+            $targets=IAHDynamicScenes126::targets(IAHLightingCatalog::rows($cat));
+            $scenes=IAHDynamicScenes126::scenes($cat);$key=$this->GetBuffer('SceneSelection126');
+            if(!isset($scenes[$key]))$key=array_key_first($scenes)??'';
+            $selected=$scenes[$key]??null;
+            $hash=hash('sha256',serialize($cat));
+            $rooms=['all'=>'Raumübergreifend'];
+            foreach($cat['rooms']??$cat as $k=>$r)if(isset($r['domains']['licht'])&&$k!=='global')$rooms[$k]=$r['display']??$k;
+            $select=static fn($opts)=>['type'=>'Select','options'=>array_map(static fn($v,$c)=>['value'=>$v,'caption'=>$c],array_keys($opts),array_values($opts))];
+            $number=static fn($min,$max)=>['type'=>'NumberSpinner','minimum'=>$min,'maximum'=>$max];
+            $text=['type'=>'ValidationTextBox'];$bool=['type'=>'CheckBox'];
+            $header=[
+                'room'=>['Raum',$select($rooms)],'name'=>['Szenenname',$text],'period'=>['Betriebsart',$select(IAHDynamicScenes126::PERIODS)],
+                'trigger'=>['Szenenwechsel',$select(IAHDynamicScenes126::MODES)],'hold'=>['Manuelle Sperre (min)',$number(0,1440)],
+                'motion'=>['Bewegungsmelder',['type'=>'Select','options'=>$motion]],'lux'=>['Helligkeitssensor',['type'=>'Select','options'=>$lux]],
+                'limit'=>['Unter Lux',$number(1,200000)],'clock'=>['Uhrzeit (HH:MM)',$text],'minutes'=>['Intervall (min)',$number(1,1440)],
+                'rotation'=>['Wechselgruppe (gleicher Name = abwechselnd)',$text],'shuffle'=>['Wechselgruppe zufällig ohne direkte Wiederholung',$bool],'button'=>['Glastaster – separater EIN-Impuls',['type'=>'SelectVariable']],
+                'alexa'=>['Alexa erlauben',$bool],'enabled'=>['Freigabe für PROD',$bool]];
+            $list=static function($name,$caption,$fields,$defaults,$values,$visible)use($hash,$key){
+                $cols=[['name'=>'uid','caption'=>'ID','width'=>'0px','add'=>'','save'=>false]];
+                $pairs=['"uid" => ($'.$name.'["uid"] ?? "")'];
+                foreach($fields as $k=>[$label,$edit]){
+                    $cols[]=['name'=>$k,'caption'=>$label,'width'=>$visible[$k]??'0px','add'=>$defaults[$k],'edit'=>$edit,'save'=>false];
+                    $pairs[]='"'.$k.'" => ($'.$name.'["'.$k.'"] ?? '.var_export($defaults[$k],true).')';
+                }
+                $form=[];
+                foreach($fields as $k=>[$label,$edit])$form[]=$edit+['name'=>$k,'caption'=>$label];
+                $l=['form'=>$form,'type'=>'List','name'=>$name,'caption'=>$caption,'add'=>true,'delete'=>false,'rowCount'=>6,'columns'=>$cols,'values'=>$values];
+                foreach(['onAdd'=>'add','onEdit'=>'edit'] as $event=>$op)
+                    $l[$event]='RCC_ChangeScene126($id,"'.$hash.'","'.$key.'","'.$name.$op.'",json_encode(['.implode(',',$pairs).']));';
+                return $l;
+            };
+            $values=[];
+            foreach($scenes as $id=>$s)$values[]=['uid'=>$id]+array_intersect_key($s,$header);
+            $items=[['type'=>'Label','caption'=>'Änderungen werden sofort in EDIT gesichert. Nach der PROD-Übernahme gelten die Freigaben der adaptiven Lichtsteuerung. Raum dient der Zuordnung, Lampen dürfen aus mehreren Räumen stammen.'],
+                $list('Scenes126','Lichtszenen',$header,IAHDynamicScenes126::DEFAULTS,$values,['room'=>'155px','name'=>'auto','period'=>'100px','trigger'=>'165px','hold'=>'130px','enabled'=>'120px']),
+                ['type'=>'Button','caption'=>'Markierte Szene öffnen','onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","","open",json_encode(["uid"=>$Scenes126["uid"]??""]));']];
+            if($selected){
+                $opts=[];
+                foreach($targets as $id=>$t){
+                    $caps=array_map(static fn($role)=>['power'=>'EIN/AUS','dim'=>'%','rgb'=>'RGB','ct'=>'Weiß','effect'=>'Effekt','preset'=>'Preset'][$role],array_keys($t['ids']));
+                    $opts[$id]=$t['name'].' · '.implode(', ',$caps);
+                }
+                natcasesort($opts);
+                foreach($selected['lamps'] as $l)$opts[$l['target']]??='Nicht mehr zugeordnet · '.$l['target'];
+                $fields=['target'=>['Lampe',$select($opts)],'type'=>['Aktion',$select(IAHDynamicScenes126::TYPES)],
+                    'percent'=>['Helligkeit % (0 = beibehalten)',$number(0,100)],'color'=>['Farbe',['type'=>'SelectColor','allowTransparent'=>false]],
+                    'ct'=>['Farbtemperatur (Mired)',$number(153,500)],'preset'=>['Preset Nr.',$number(1,250)],'effect'=>['Effekt Nr.',$number(0,255)]];
+                $defaults=['target'=>array_key_first($opts)??'','type'=>'on','percent'=>0,'color'=>'#FFBB66','ct'=>370,'preset'=>1,'effect'=>0];
+                $items[]=['type'=>'Label','caption'=>$selected['name'].' · '.($rooms[$selected['room']]??$selected['room']).' · '.IAHDynamicScenes126::PERIODS[$selected['period']].' · '.count($selected['lamps']).' Lampen'];
+                $items[]=$list('Lamps126','Lampen hinzufügen oder bearbeiten',$fields,$defaults,array_values($selected['lamps']),['target'=>'auto','type'=>'130px','percent'=>'100px','color'=>'90px','ct'=>'100px','preset'=>'90px','effect'=>'90px']);
+                $items[]=['type'=>'Label','caption'=>'Nur die gewählte Aktion gilt. Farbe, Weiß und Effekt erlauben zusätzlich Prozent. Ein Preset bleibt unverändert. Lampenänderungen setzen die Szenenfreigabe zurück.'];
+                foreach(['remove'=>'Markierte Lampe entfernen','preview'=>'Vorschau und Schaltwege prüfen','copy'=>'Szene duplizieren','delete'=>'Szene löschen'] as $op=>$caption){
+                    $b=['type'=>'Button','caption'=>$caption,'onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","'.$key.'","'.$op.'",'.($op==='remove'?'json_encode(["uid"=>$Lamps126["uid"]??""])':'"{}"').');'];
+                    if(in_array($op,['remove','delete'],true))$b['confirm']=$caption.' in EDIT?';
+                    $items[]=$b;
+                }
+                $items[]=['type'=>'Button','caption'=>'Gespeicherte PROD-Szene testen','confirm'=>'Diese Szene jetzt tatsächlich schalten?','onClick'=>'RCC_ChangeScene126($id,"'.$hash.'","'.$key.'","test","{}");'];
+            }
+            return ['type'=>'ExpansionPanel','caption'=>'Dynamische Lichtszenen','expanded'=>$this->GetBuffer('SceneSelection126')!=='','items'=>$items];
+        }catch(Throwable $e){return ['type'=>'Label','caption'=>'Szeneneditor · '.$e->getMessage()];}
+    }
+
+    public function ChangeScene126(string $hash,string $key,string $op,string $json):void
+    {
+        try{
+            $edit=$this->ReadPropertyInteger('RoomsCatalogEditScriptID');$prod=$this->ReadPropertyInteger('RoomsCatalogScriptID');
+            IAHDynamicScenes126::check($edit>0&&$prod>0&&$edit!==$prod&&IPS_ScriptExists($prod),'EDIT und PROD prüfen');
+            [$cat,$version]=IAHLightingCatalog::read($edit);$original=IPS_GetScriptContent($edit);
+            IAHDynamicScenes126::check(hash('sha256',serialize($cat))===$hash&&hash('sha256',$original)===$version,'EDIT wurde geändert. Formular neu laden.');
+            $input=json_decode($json,true,16,JSON_THROW_ON_ERROR);
+            $scenes=IAHDynamicScenes126::scenes($cat);$rows=IAHLightingCatalog::rows($cat);
+            $uid=$input['uid']??'';
+            if($op==='open'||$op==='Scenes126edit')$key=$uid;
+            if($op!=='Scenes126add')IAHDynamicScenes126::check(isset($scenes[$key]),'Szene markieren');
+            if($op==='open'){$this->SetBuffer('SceneSelection126',$key);$this->ReloadForm();return;}
+            if($op==='Scenes126add'||$op==='Scenes126edit'){
+                if($op==='Scenes126add')$key='ds'.bin2hex(random_bytes(6));
+                $s=array_replace(IAHDynamicScenes126::DEFAULTS,array_intersect_key($input,IAHDynamicScenes126::DEFAULTS));
+                $s['rotation']=trim($s['rotation']);
+                $s['name']=trim($s['name']);$s['lamps']=$scenes[$key]['lamps']??[];
+                IAHDynamicScenes126::header($s,$rows);
+                foreach($scenes as $id=>$other)if($id!==$key){
+                    IAHDynamicScenes126::check(strcasecmp($s['name'],$other['name'])!==0,'Name bereits vergeben');
+                    if($s['rotation']!==''&&$s['rotation']===$other['rotation'])
+                        IAHDynamicScenes126::check($s['shuffle']===($other['shuffle']??false),'Zufall für dieselbe Wechselgruppe einheitlich wählen');
+                    IAHDynamicScenes126::check(!$s['button']||$s['button']!==$other['button'],'Taster bereits belegt');
+                }
+                if($s['enabled'])IAHDynamicScenes126::plan($s,IAHDynamicScenes126::targets($rows),$s['trigger']!=='manual');
+                $scenes[$key]=$s;
+            }elseif($op==='copy'){
+                $s=$scenes[$key];$key='ds'.bin2hex(random_bytes(6));$s['name'].=' Kopie '.substr($key,-4);
+                $s['button']=0;$s['enabled']=$s['alexa']=false;$scenes[$key]=$s;
+            }elseif($op==='delete'){unset($scenes[$key]);$key='';}
+            elseif($op==='remove'){
+                IAHDynamicScenes126::check(isset($scenes[$key]['lamps'][$uid]),'Lampe markieren');
+                unset($scenes[$key]['lamps'][$uid]);$scenes[$key]['enabled']=false;
+            }elseif(in_array($op,['Lamps126add','Lamps126edit'],true)){
+                if($op==='Lamps126add')$uid='l'.bin2hex(random_bytes(5));
+                else IAHDynamicScenes126::check(isset($scenes[$key]['lamps'][$uid]),'Lampe fehlt');
+                $targets=IAHDynamicScenes126::targets($rows);
+                IAHDynamicScenes126::check(isset($targets[$input['target']]),'Ziel nicht verfügbar');
+                $input['uid']=$uid;$input['signature']=$targets[$input['target']]['signature'];
+                $scenes[$key]['lamps'][$uid]=$input;$scenes[$key]['enabled']=false;
+                IAHDynamicScenes126::plan($scenes[$key],$targets,false);
+            }elseif($op==='preview'||$op==='test'){
+                $s=$scenes[$key];$plan=IAHDynamicScenes126::plan($s,IAHDynamicScenes126::targets($rows),$s['trigger']!=='manual');
+                if($op==='preview'){
+                    $lines=['Vorschau ohne Geräteaktion'];
+                    foreach($plan['feeds'] as $id=>$cmd)$lines[]='Versorgung #'.$id.' · '.($cmd?'bei Bedarf EIN über #'.$cmd:'extern einschalten');
+                    foreach($plan['writes'] as $id=>$v)$lines[]=$plan['checks'][$id][0].' · '.$plan['checks'][$id][1].' #'.$id.' → '.json_encode($v);
+                    echo implode("\n",$lines);return;
+                }
+                [$live]=IAHLightingCatalog::read($prod);
+                $ids=IPS_GetInstanceListByModuleID(IAHDynamicScenes126::MODULE);
+                IAHDynamicScenes126::check((IAHDynamicScenes126::scenes($live)[$key]??null)===$s&&count($ids)===1&&function_exists('IAL_RunScene126')&&IAHLightingCatalog::resolve(IPS_GetProperty($ids[0],'CatalogScriptID'))===$prod,'PROD-Szene oder Lichtinstanz abweichend');
+                echo IAL_RunScene126($ids[0],$key,'Symcon');return;
+            }else throw new RuntimeException('Unbekannte Aktion');
+            $cat['global']['dynamicScenes126']=$scenes;$next=IAHLightingCatalog::encode($cat);
+            IAHDynamicScenes126::check(IPS_GetScriptContent($edit)===$original,'EDIT veraltet');
+            $backup=$this->catalogBackupCurrentEdit($edit,$original,'before_scene126');
+            IAHDynamicScenes126::check($backup>0&&IPS_GetScriptContent($edit)===$original,'Backup oder EDIT prüfen');
+            IPS_SetScriptContent($edit,$next);
+            IAHDynamicScenes126::check(IPS_GetScriptContent($edit)===$next,'Schreibprüfung fehlgeschlagen · Backup #'.$backup);
+            $this->SetBuffer('SceneSelection126',$key);$this->ReloadForm();
+        }catch(Throwable $e){$this->ReloadForm();echo 'Szene · '.$e->getMessage();}
+    }
+}

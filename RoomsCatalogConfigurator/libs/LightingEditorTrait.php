@@ -8,8 +8,10 @@ require_once __DIR__.'/../../libs/LightingMigration106.php';
 require_once __DIR__.'/../../libs/LightingEvidence106.php';
 require_once __DIR__.'/../../libs/LightingReview109.php';
 
+require_once __DIR__.'/SceneEditor126.php';
 trait RCCLightingEditorTrait
 {
+    use RCCSceneEditor126;
     public function ReloadLightingEditView(): void
     {
         echo $this->refreshLightingView('Gespeicherten Licht-EDIT neu geladen. Keine Katalogänderung.');
@@ -130,7 +132,8 @@ trait RCCLightingEditorTrait
             $discovery=IAHSmartLightingStatus::evaluate(IAHLightingCatalog::rows($cat),[IAHLightingCatalog::class,'value'],time(),IAHLightingBindings::inventory());
             $unassigned=[];
             foreach($discovery['unassigned'] as $d)$unassigned[]=['name'=>$d['name'],'module'=>$d['module'],'instance'=>$d['instance'],'status'=>implode(', ',array_column($d['properties']['status']??[],'id'))];
-            return ['type'=>'ExpansionPanel','caption'=>'Adaptive Lichtsteuerung (RoomsCatalog EDIT)','expanded'=>false,'items'=>[
+            return ['type'=>'ExpansionPanel','caption'=>'Adaptive Lichtsteuerung (RoomsCatalog EDIT)','expanded'=>$this->GetBuffer('SceneSelection126')!=='','items'=>[
+                $this->sceneEditor126($cat,$motion,$lux),
                 ['type'=>'Button','caption'=>'Gespeicherten Licht-EDIT neu laden','onClick'=>'RCC_ReloadLightingEditView($id);'],
                 ['type'=>'Label','name'=>'LightingNotice','caption'=>'Nur Analyse. Keine Geraeteaktionen. Speichern aendert ausschliesslich EDIT; PROD-Uebernahme wie bisher.'],
                 ['type'=>'Label','caption'=>'Haus-/Raumvorgaben werden geerbt. Nur geaenderte Werte werden als eigene Vorgabe gespeichert. Vorgaben zurücksetzen entfernt eigene Lichtregeln, nicht den Katalogeintrag oder die explizite Hue-Stromversorgung oder Statusableitung.'],

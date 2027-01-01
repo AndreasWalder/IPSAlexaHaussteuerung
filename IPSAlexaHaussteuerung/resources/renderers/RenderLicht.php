@@ -327,6 +327,16 @@ if (is_array($sceneItems)) {
 }
 
 /* Render the same control view for successful and rejected commands. */
+$dynamic126=[];
+foreach(($CATALOG['global']['dynamicScenes126']??[]) as $key126=>$s126){
+    if(empty($s126['enabled'])||empty($s126['alexa'])||!preg_match('/^ds[a-f0-9]{12}$/D',(string)$key126))continue;
+    $label126=l_norm($s126['name']);
+    if(isset($sceneItems[$key126])||isset($sceneTitleMap[$label126]))continue;
+    $sceneItems[$key126]=['title'=>$s126['name'],'entityId'=>'szene.'.$key126];
+    $sceneTitleMap[$label126]='szene.'.$key126;
+    $dynamic126['szene.'.$key126]=$key126;
+}
+
 $compose = static function(array &$byFloor, string $labelSuffix = '') use ($floorOrder,$floorLabels,$floorSectionStyle,$unknownFloorKey,$unknownFloorLabel) {
     foreach ($byFloor as $fk=>&$list) {
         usort($list, static function($a,$b){
@@ -427,6 +437,30 @@ $fail = static function(string $message) use ($emitLight): void {
 
 // Tab navigation is read-only, even if a stale slider value is present.
 if ($isTabNavigation) { $emitLight(); return; }
+
+// Dynamic scenes share the light action permission and require an explicit selection.
+$requested126=is_string($args2)?trim($args2):'';
+$target126=preg_replace('/^scene\./i','szene.',$requested126);
+if(!isset($dynamic126[$target126]))$target126=$sceneTitleMap[l_norm($requested126)]??$device;
+if(isset($dynamic126[$target126])){
+    $explicit126=preg_match('/^(scene|szene)\.ds[a-f0-9]{12}$/iD',$requested126)
+        ||in_array(l_norm($action),['an','ein','einschalten','on','aktivieren','starte','starten','szene'],true)
+        ||in_array(l_norm((string)$args1),['an','ein','on','aktivieren'],true);
+    $needsDim126=false;
+    foreach($CATALOG['global']['dynamicScenes126'][$dynamic126[$target126]]['lamps']??[] as $l126)
+        if(!in_array($l126['type']??'',['on','off'],true))$needsDim126=true;
+    if(!$CAN_SWITCH||($needsDim126&&!$CAN_DIM)||!$explicit126||in_array(l_norm($action),['aus','off','ausschalten'],true)
+        ||in_array(l_norm((string)$args1),['aus','off','ausschalten'],true)||($powerStr??'')==='off'){
+        $fail('Szene wurde nicht aktiviert.');return;
+    }
+    try{
+        $owners126=IPS_GetInstanceListByModuleID('{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}');
+        if(count($owners126)!==1||!function_exists('IAL_RunScene126'))throw new RuntimeException('Instanz prüfen');
+        $message126=IAL_RunScene126($owners126[0],$dynamic126[$target126],'Alexa');
+        $emitLight($message126,['message'=>$message126]);
+    }catch(Throwable $e){$fail('Szenensteuerung nicht verfügbar.');}
+    return;
+}
 
 // NEU: Reiner Scene-Tap? -> nur quittieren, nichts schalten
 if (is_string($args2) && preg_match('/^(szene|scene)\.[a-z0-9_]+$/i', $args2)) {

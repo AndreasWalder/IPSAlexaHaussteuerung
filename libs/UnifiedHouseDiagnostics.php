@@ -14,6 +14,11 @@ final class IAHUnifiedHouseDiagnostics
         $actions=$r['deviceActions']??-1;
         $allowedRecovery=$lightRecovery&&($r['mode']??'')==='analysis_with_opt_in_recovery'&&is_int($actions)&&$actions>=0&&$actions<=2
             &&($r['transitions']['deviceActions']??-1)===$actions;
+        $sceneCount=$r['dynamicScenes126']['deviceActions']??0;
+        $recoveryCount=$r['transitions']['deviceActions']??-1;
+        if($lightRecovery&&($r['mode']??'')==='opt_in_scenes'&&($r['dynamicScenes126']['actionsEnabled']??false)===true
+            &&is_int($sceneCount)&&$sceneCount>=0&&is_int($recoveryCount)&&$recoveryCount>=0&&$recoveryCount<=2
+            &&$actions===$sceneCount+$recoveryCount)$allowedRecovery=true;
         $state=match(true){
             !$at=>'unavailable',
             ($r['catalogId']??0)!==$catalogId||($r['catalogHash']??'')!==$hash=>'catalog_mismatch',

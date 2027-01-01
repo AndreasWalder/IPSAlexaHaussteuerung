@@ -8,12 +8,17 @@ require_once __DIR__.'/../libs/LightingRecovery106.php';
 require_once __DIR__.'/../libs/LightingReview107.php';
 require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 
+require_once __DIR__.'/../libs/SceneRuntime126.php';
 class IPSAdaptiveLighting extends IPSModule
 {
-    use IAHFormRefresh;
+    use IAHFormRefresh, IAHSceneRuntime126;
     public function Create()
     {
         parent::Create();
+        $this->RegisterPropertyBoolean('SceneActions126',false);
+        $this->RegisterPropertyBoolean('SceneAuto126',false);
+        $this->RegisterAttributeString('SceneButtons126','{}');
+        $this->RegisterAttributeString('SceneState126','{}');
         $this->RegisterPropertyBoolean('Active',false);
         $this->RegisterPropertyInteger('CatalogScriptID',0);
         $this->RegisterPropertyInteger('Interval',10);
@@ -33,6 +38,10 @@ class IPSAdaptiveLighting extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        $this->sceneButtons126([]);
+        $state=json_decode($this->ReadAttributeString('SceneState126'),true)?:[];
+        unset($state['pending'],$state['previous']);
+        $this->WriteAttributeString('SceneState126',json_encode($state));
         $this->SetTimerInterval('Analyse',$this->ReadPropertyBoolean('Active')?max(5,min(60,$this->ReadPropertyInteger('Interval')))*1000:0);
         if (!$this->ReadPropertyBoolean('Active')) {
             $this->WriteAttributeString('Memory','{}');
@@ -58,11 +67,22 @@ class IPSAdaptiveLighting extends IPSModule
             unset($diag['memory']);
             $result['transitions']=$diag;
             $result['deviceActions']=$diag['deviceActions']??0;
+            $result['dynamicScenes126']=$this->sceneTick126($catalog,$rows,$hash,$houseMode??[],$allowActions);
+            $result['deviceActions']+=$result['dynamicScenes126']['deviceActions']??0;
             unset($result['memory']);
             $counts=array_count_values(array_column($result['items'],'proposal'));
             $result+=['schema'=>1,'mode'=>($this->ReadPropertyBoolean('KitchenSceneReturn')||$this->ReadPropertyBoolean('CorridorHandoverCorrection')||$this->ReadPropertyBoolean('BadSceneReturn108'))?'analysis_with_opt_in_recovery':'analysis_only','at'=>time(),'catalogId'=>$id,'catalogHash'=>$hash,'counts'=>$counts];
-            $summary=(count($result['items'])-($counts['linked']??0)).' selbststaendige Lichtregeln, '.($counts['linked']??0).' verknuepfte Eintraege; '.($counts['would_on']??0).' Einschaltvorschlaege; '.($counts['disabled']??0).' noch nicht konfiguriert. '.($result['deviceActions']??0).' gesondert freigegebene Rückkehr-/Übergangsaktionen.';
-            $this->SetValue('Analysis',IAHLightingCatalog::json($result));
+            if($this->ReadPropertyBoolean('SceneActions126'))$result['mode']='opt_in_scenes';
+            $summary=(count($result['items'])-($counts['linked']??0)).' selbststaendige Lichtregeln, '.($counts['linked']??0).' verknuepfte Eintraege; '.($counts['would_on']??0).' Einschaltvorschlaege; '.($counts['disabled']??0).' noch nicht konfiguriert. '.($result['deviceActions']??0).' angeforderte Aktionen im Analysezyklus.';
+            $payload=IAHLightingCatalog::json($result);
+            if(strlen($payload)>950000){
+                $result['dynamicScenes126']['reason']='Anzeige gekürzt · Größenlimit';
+                foreach($result['dynamicScenes126']['items']??[] as $idx=>$row)
+                    unset($result['dynamicScenes126']['items'][$idx]['plan'],$result['dynamicScenes126']['items'][$idx]['feeds'],$result['dynamicScenes126']['items'][$idx]['supplyValues'],$result['dynamicScenes126']['items'][$idx]['targets']);
+                $payload=IAHLightingCatalog::json($result);
+                if(strlen($payload)>950000)throw new RuntimeException('Lichtanalyse zu groß. Szenenumfang prüfen.');
+            }
+            $this->SetValue('Analysis',$payload);
             $this->SetValue('Summary',$summary);
         } catch(Throwable $e) {
             $this->SetValue('Analysis','{}');
@@ -252,6 +272,8 @@ class IPSAdaptiveLighting extends IPSModule
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
             ['type'=>'Label','caption'=>'Standard: Analyse. Bestehende Rückkehrfreigaben bleiben erhalten; OG Bad ist separat opt-in. Lichtregeln im RoomsCatalog (EDIT).'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Analyse aktivieren'],
+            ['type'=>'CheckBox','name'=>'SceneActions126','caption'=>'Freigegebene PROD-Szenen über Symcon, Taster und Alexa ausführen'],
+            ['type'=>'CheckBox','name'=>'SceneAuto126','caption'=>'Zusätzlich automatische Szenenwechsel erlauben'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>5,'maximum'=>60],
             ['type'=>'NumberSpinner','name'=>'HandoverGraceSeconds','caption'=>'Tag/Nacht: Nachlauf bis Diagnose (Sekunden)','minimum'=>60,'maximum'=>600],
@@ -267,6 +289,7 @@ class IPSAdaptiveLighting extends IPSModule
                 ['name'=>'idle','caption'=>'Ruhezeit (Min.)','width'=>'120px','add'=>30,'edit'=>['type'=>'NumberSpinner','minimum'=>5,'maximum'=>180]]]],
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options],
         ],'actions'=>[
+            ...$this->sceneResults126($report['dynamicScenes126']??[]),
             ['type'=>'Label','name'=>'BadPatch108','caption'=>'OG Bad Rückkehrroute: '.IAHLegacyLightingPatch108::status(IAHLegacyLightingPatch108::BAD)['state']],
             ['type'=>'Button','caption'=>'OG Bad – sichere Rückkehrroute installieren (mit Backup, keine Testfahrt)','confirm'=>'Geprüftes Bestandsskript mit neuer Rückkehrroute ergänzen und Original sichern?','onClick'=>'echo IAL_InstallBadReturn108($id); IAL_Tick($id, false); IAL_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Analyse jetzt aktualisieren','onClick'=>'IAL_Tick($id, false); IAL_RefreshConfigurationResults($id);'],
