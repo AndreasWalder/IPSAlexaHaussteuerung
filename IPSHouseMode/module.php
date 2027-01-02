@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/HouseMode.php';
+require_once __DIR__.'/../libs/HouseModeSchedule133.php';
 
 class IPSHouseMode extends IPSModule
 {
@@ -16,6 +17,12 @@ class IPSHouseMode extends IPSModule
         $this->RegisterPropertyInteger('DayVariableID',IAHHouseMode::DAY_ID);
         $this->RegisterPropertyBoolean('RulesEnabled',false);
         $this->RegisterPropertyString('ModeRules','[]');
+        foreach(IAHHouseModeSchedule133::DEFAULTS as $key=>$value){
+            if(is_bool($value))$this->RegisterPropertyBoolean($key,$value);
+            elseif(is_int($value))$this->RegisterPropertyInteger($key,$value);
+            else $this->RegisterPropertyString($key,$value);
+        }
+        $this->RegisterAttributeString('AutoState133','{}');
         $this->RegisterAttributeString('StableMode','');
         $this->RegisterAttributeString('Candidate','');
         $this->RegisterAttributeString('LastCommand','{}');
@@ -31,6 +38,13 @@ class IPSHouseMode extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        $cfg=$this->autoConfig();
+        $state=$this->autoState();
+        $signature=hash('sha256',IAHLightingCatalog::json($cfg));
+        if(($state['signature']??'')!==$signature){
+            // New configuration starts a new evaluation, not a stale pending command.
+            $this->saveAutoState(['signature'=>$signature]);
+        }
         $this->WriteAttributeString('StableMode','');
         $this->WriteAttributeString('Candidate','');
         $can=$this->ReadPropertyBoolean('Active')&&$this->ReadPropertyBoolean('PublishKNX')&&$this->ReadPropertyBoolean('LegacyReviewed');
@@ -81,11 +95,21 @@ class IPSHouseMode extends IPSModule
 
     public function SetMode(string $mode): bool
     {
+        $lock='IHM_'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,1000))throw new RuntimeException('Hausbetriebsart beschäftigt.');
+        try{
+            $result=$this->sendMode($mode,'manual');
+            if($this->ReadPropertyBoolean('AutoModeEnabled'))
+                $this->saveAutoState(IAHHouseModeSchedule133::hold($this->autoState(),time(),$this->ReadPropertyInteger('AutoManualMinutes')));
+            return $result;
+        }finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    private function sendMode(string $mode,string $source): bool
+    {
         if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('PublishKNX')||!$this->ReadPropertyBoolean('LegacyReviewed'))
             throw new RuntimeException('KNX-Schreiben erst nach Prüfung der Alt-Skripte freigeben.');
         if(count(IPS_GetInstanceListByModuleID(IAHHouseMode::MODULE))!==1)throw new RuntimeException('Nur eine zentrale Instanz zulässig.');
-        $lock='IHM_'.$this->InstanceID;
-        if(!IPS_SemaphoreEnter($lock,1000))throw new RuntimeException('Hausbetriebsart beschäftigt.');
         $done=[];$plan=[];
         try{
             [$n,$d]=$this->ids();
@@ -98,12 +122,65 @@ class IPSHouseMode extends IPSModule
                 if(!RequestAction($step['id'],$step['value']))throw new RuntimeException('KNX-Aktion fehlgeschlagen: '.$step['id']);
                 $done[]=$step;
             }
-            $this->WriteAttributeString('LastCommand',IAHLightingCatalog::json(['at'=>time(),'mode'=>$mode,'sent'=>$done,'state'=>$plan?'sent_pending_feedback':'already_matches']));
+            $this->WriteAttributeString('LastCommand',IAHLightingCatalog::json(['at'=>time(),'mode'=>$mode,'source'=>$source,'sent'=>$done,'state'=>$plan?'sent_pending_feedback':'already_matches']));
             return true;
         }catch(Throwable $e){
-            $this->WriteAttributeString('LastCommand',IAHLightingCatalog::json(['at'=>time(),'mode'=>$mode,'sent'=>$done,'state'=>'error','reason'=>$e->getMessage()]));
+            $this->WriteAttributeString('LastCommand',IAHLightingCatalog::json(['at'=>time(),'mode'=>$mode,'source'=>$source,'sent'=>$done,'state'=>'error','reason'=>$e->getMessage()]));
             throw $e;
-        }finally{IPS_SemaphoreLeave($lock);}
+        }
+    }
+
+    private function autoConfig(): array
+    {
+        $cfg=[];
+        foreach(IAHHouseModeSchedule133::DEFAULTS as $key=>$value){
+            $cfg[$key]=is_bool($value)?$this->ReadPropertyBoolean($key):(is_int($value)?$this->ReadPropertyInteger($key):$this->ReadPropertyString($key));
+        }
+        return $cfg;
+    }
+    private function autoState(): array
+    {
+        return json_decode($this->ReadAttributeString('AutoState133'),true)?:[];
+    }
+    private function saveAutoState(array $state): void
+    {
+        $json=IAHLightingCatalog::json($state);
+        if($json!==$this->ReadAttributeString('AutoState133'))$this->WriteAttributeString('AutoState133',$json);
+    }
+
+    private function evaluateAuto(array $mode,?string $changed): array
+    {
+        $cfg=$this->autoConfig();$state=$this->autoState();$now=new DateTimeImmutable();
+        $allowed=$cfg['AutoModeEnabled']&&$this->ReadPropertyBoolean('PublishKNX')&&$this->ReadPropertyBoolean('LegacyReviewed');
+        $inputs=[];
+        [$n,$d]=$this->ids();
+        foreach(['AutoSunriseID'=>'sunrise','AutoSunsetID'=>'sunset','AutoLuxID'=>'lux'] as $key=>$name){
+            $id=$cfg[$key];
+            if($id>0&&!in_array($id,[$n,$d],true)&&IPS_VariableExists($id)&&IPS_GetParent($id)!==$this->InstanceID)
+                $inputs[$name]=IAHLightingCatalog::value($id);
+        }
+        $evaluation=IAHHouseModeSchedule133::evaluate($cfg,$inputs,$now,$state);
+        $state=$evaluation['state'];unset($evaluation['state']);
+        $last=json_decode($this->ReadAttributeString('LastCommand'),true)?:[];
+        if($cfg['AutoModeEnabled']&&$changed!==null&&!(($last['source']??'')==='auto'&&($last['mode']??'')===$changed
+            &&time()-(int)($last['at']??0)<=30&&in_array($last['state']??'',['sent_pending_feedback','local_feedback_matches'],true))){
+            // An independently observed KNX change is manual, including external scripts.
+            // A simultaneous scheduled boundary is already the new phase for this override.
+            if($evaluation['desired']!==null)$state['phase']=$evaluation['desired'];
+            $state=IAHHouseModeSchedule133::hold($state,time(),$cfg['AutoManualMinutes']);
+        }
+        if($cfg['AutoManualMinutes']<0||$cfg['AutoManualMinutes']>1440){$allowed=false;$evaluation['reason']='Ungültige manuelle Sperrdauer.';}
+        $decision=IAHHouseModeSchedule133::decide($state,$evaluation['desired'],!empty($mode['known'])?$mode['mode']:null,time(),$allowed);
+        $state=$decision['state'];
+        $this->saveAutoState($state); // persist attempt before any bus action; also retain passive Lux preview
+        $result=null;
+        if($decision['action']!==null){
+            try{$result=$this->sendMode($decision['action'],'auto')?'angefordert':'fehlgeschlagen';}
+            catch(Throwable $e){$result=$e->getMessage();}
+        }
+        return $evaluation+['enabled'=>$cfg['AutoModeEnabled'],'allowed'=>$allowed,'inputs'=>$inputs,'configuration'=>$cfg,'decision'=>$decision['reason'],
+            'action'=>$decision['action'],'result'=>$result,'manualUntil'=>$state['manualUntil']??null,
+            'manualPhase'=>$state['manualPhase']??null,'attempted'=>!empty($state['attempted'])];
     }
 
     public function RequestAction($Ident,$Value)
@@ -146,11 +223,11 @@ class IPSHouseMode extends IPSModule
 
     public function Tick(): void
     {
-        if(!$this->ReadPropertyBoolean('Active'))return;
+        if(!$this->ReadPropertyBoolean('Active')||!IAHHouseMode::kernelReady())return;
         $lock='IHM_'.$this->InstanceID;
         if(!IPS_SemaphoreEnter($lock,100))return;
         try{
-            $r=$this->readMode();
+            $r=$this->readMode();$change=null;
             $candidate=$this->ReadAttributeString('Candidate');
             $prev=$this->ReadAttributeString('StableMode');
             if(!$r['known']){
@@ -173,6 +250,7 @@ class IPSHouseMode extends IPSModule
                     if($this->GetValue('Mode')!=='unknown')$this->SetValue('Mode','unknown');
                 }
             }
+            $r['automation']=$this->evaluateAuto($r,$change);
             $last=json_decode($this->ReadAttributeString('LastCommand'),true)?:[];
             if(($last['state']??'')==='sent_pending_feedback'){
                 if($r['known']&&$r['mode']===($last['mode']??null))$last['state']='local_feedback_matches';
@@ -213,6 +291,20 @@ class IPSHouseMode extends IPSModule
             ['type'=>'Label','caption'=>'Vor Freigabe konkurrierende Alt-Skripte, Alexa-Aktionen und Zeitereignisse prüfen.'],
             ['type'=>'CheckBox','name'=>'LegacyReviewed','caption'=>'Alt-Steuerung geprüft, konkurrierende Schreiber deaktiviert'],
             ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Manuelle/Alexa-Tag-Nacht-Befehle auf KNX freigeben'],
+            ['type'=>'ExpansionPanel','caption'=>'Automatischer Tag-/Nachtwechsel','items'=>[
+                ['type'=>'CheckBox','name'=>'AutoModeEnabled','caption'=>'Automatische Hausbetriebsart aktivieren'],
+                ['type'=>'ValidationTextBox','name'=>'AutoDayStart','caption'=>'Tag frühestens (HH:MM)'],
+                ['type'=>'ValidationTextBox','name'=>'AutoNightStart','caption'=>'Nacht spätestens (HH:MM)'],
+                ['type'=>'SelectVariable','name'=>'AutoSunriseID','caption'=>'Sonnenaufgang (Zeitstempel, optional)'],
+                ['type'=>'SelectVariable','name'=>'AutoSunsetID','caption'=>'Sonnenuntergang (Zeitstempel, optional)'],
+                ['type'=>'SelectVariable','name'=>'AutoLuxID','caption'=>'Außenhelligkeit (Lux, optional)'],
+                ['type'=>'NumberSpinner','name'=>'AutoLuxDay','caption'=>'Tag ab Lux','minimum'=>1,'suffix'=>' lx'],
+                ['type'=>'NumberSpinner','name'=>'AutoLuxNight','caption'=>'Nacht bis Lux','minimum'=>0,'suffix'=>' lx'],
+                ['type'=>'NumberSpinner','name'=>'AutoLuxDelay','caption'=>'Lux stabil für','minimum'=>0,'maximum'=>60,'suffix'=>' min'],
+                ['type'=>'NumberSpinner','name'=>'AutoLuxMaxAge','caption'=>'Lux maximal alt (0 = unbegrenzt)','minimum'=>0,'maximum'=>1440,'suffix'=>' min'],
+                ['type'=>'NumberSpinner','name'=>'AutoManualMinutes','caption'=>'Manuelle Sperre (0 = bis Sollwechsel)','minimum'=>0,'maximum'=>1440,'suffix'=>' min'],
+                ['type'=>'Label','caption'=>'Automatik nur mit geprüften Alt-Skripten und KNX-Schreibfreigabe. Beim Aktivieren kann der aktuelle Sollmodus angefordert werden.']
+            ]],
             ['type'=>'CheckBox','name'=>'RulesEnabled','caption'=>'Zusatzregeln bei eindeutigem Wechsel freigeben (standardmäßig aus)'],
             ['type'=>'List','name'=>'ModeRules','caption'=>'Optionale Aktionen bei bestätigtem Moduswechsel','rowCount'=>10,'add'=>true,'delete'=>true,'columns'=>[
                 ['name'=>'enabled','caption'=>'Aktiv','width'=>'65px','add'=>false,'edit'=>['type'=>'CheckBox']],
@@ -224,6 +316,11 @@ class IPSHouseMode extends IPSModule
             ]]
         ],'actions'=>[
             ['type'=>'Label','caption'=>'Aktueller Modus: '.($r['mode']??'unknown').' – '.($r['reason']??'Noch nicht beobachtet')],
+            ['type'=>'Label','caption'=>'Automatik: '.($r['automation']['decision']??$r['automation']['reason']??'Noch nicht ausgewertet')],
+            ['type'=>'Label','caption'=>'Soll: '.($r['automation']['desired']??'unbekannt').' · Fenster: '.($r['automation']['dayFrom']??'–').' bis '.($r['automation']['nightFrom']??'–')],
+            ['type'=>'Label','caption'=>'Berechnung: '.($r['automation']['reason']??'Noch nicht ausgewertet')],
+            ['type'=>'Label','caption'=>'Manuelle Sperre: '.(isset($r['automation']['manualUntil'])?($r['automation']['manualUntil']>0?date('d.m. H:i',$r['automation']['manualUntil']):'Bis zum Wechsel des Automatik-Solls'):'Keine')],
+            ['type'=>'Label','caption'=>'Letzter Modusauftrag: '.($r['lastCommand']['source']??'–').' / '.($r['lastCommand']['mode']??'–').' / '.($r['lastCommand']['state']??'–').(isset($r['lastCommand']['reason'])?' · '.$r['lastCommand']['reason']:'')],
             ['type'=>'Button','caption'=>'Tag anfordern','onClick'=>'IHM_SetMode($id, "day"); IHM_RefreshConfigurationResults($id);'],
             ['type'=>'Button','caption'=>'Nacht anfordern','onClick'=>'IHM_SetMode($id, "night"); IHM_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>'Alexa: vorhandene Sprachregeln auf die aktionsfähige Variable Nacht (true/false) dieser Instanz umstellen.'],
