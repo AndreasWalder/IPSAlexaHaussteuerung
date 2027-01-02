@@ -291,6 +291,7 @@ class IPSLightingStatus extends IPSModule
                 'last'=>$state[$id]['result']??'','at'=>$state[$id]['at']??0];
         }
         foreach(IAHSmartOff117::independentGroups() as [$name,$instance,$native,$instanceName,$result]){
+            if(isset($rules[$native]))continue;
             $valid=IAHSmartOff117::nativeValid(['instance'=>$instance,'native'=>$native,'name'=>$instanceName,'module'=>'HUE Grouped Light','ident'=>'on']);
             $v=$valid?$read($native):[];
             $items[]=['name'=>$name,'ga'=>'—','power'=>'—','native'=>IAHSmartOff117::known($v,$now)?($v['value']?'EIN':'AUS'):'Unbekannt','result'=>$result,'last'=>'','at'=>0];

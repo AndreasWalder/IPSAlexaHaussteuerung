@@ -109,9 +109,14 @@ final class IAHUnifiedHouseDiagnostics
 
     /** Redact credential fields and opaque values before writing a user-shareable file.
      * Raw request bodies, auth headers, transcripts and arbitrary string variable values are not exported. */
+    public static function redactedKey(string $key): bool
+    {
+        return (bool)preg_match('/password|passwort|secret|token|api.?key|authorization|cookie|credential|signing.?key|private.?key|session.?id|raw.?request|raw.?response|transcript|(?:^|_)url$|(?:^|_)host$|webhook|email/i',$key);
+    }
+
     public static function redact(mixed $v,string $key='',int $depth=0): mixed
     {
-        if(preg_match('/password|passwort|secret|token|api.?key|authorization|cookie|credential|signing.?key|private.?key|session.?id|raw.?request|raw.?response|transcript|(?:^|_)url$|(?:^|_)host$|webhook|email/i',$key))return '[ausgeblendet]';
+        if(self::redactedKey($key))return '[ausgeblendet]';
         if($depth>30)return '[Tiefenlimit]';
         if(is_array($v)){
             $out=[];foreach($v as $k=>$x)$out[$k]=self::redact($x,(string)$k,$depth+1);
@@ -130,12 +135,12 @@ final class IAHUnifiedHouseDiagnostics
         return mb_substr($v,0,8*1024);
     }
 
-    public static function readCatalog(int $id): array
+    public static function readCatalog(int $id,bool $redact=true): array
     {
         if($id<=0||!IPS_ScriptExists($id))return ['id'=>$id,'state'=>'missing'];
         try {
             [$catalog,$hash]=IAHLightingCatalog::read($id);
-            return ['id'=>$id,'state'=>'available','hash'=>$hash,'catalog'=>self::redact($catalog)];
+            return ['id'=>$id,'state'=>'available','hash'=>$hash,'catalog'=>$redact?self::redact($catalog):$catalog];
         }catch(Throwable $e){return ['id'=>$id,'state'=>'not_static_or_unavailable'];}
     }
 

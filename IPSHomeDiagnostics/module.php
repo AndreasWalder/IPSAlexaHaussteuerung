@@ -19,6 +19,7 @@ require_once __DIR__.'/../libs/LegacyLightingPatch108.php';
 require_once __DIR__.'/../libs/LegacyMaintenance110.php';
 require_once __DIR__.'/../libs/BlindTelegramWindow.php';
 require_once __DIR__.'/../libs/UnifiedHouseDiagnostics.php';
+require_once __DIR__.'/../libs/HouseDiagnosticsStream135.php';
 require_once __DIR__.'/../libs/TimerDiagnostics125.php';
 require_once __DIR__.'/../libs/HouseHealth.php';
 require_once __DIR__.'/../libs/HouseMode.php';
@@ -609,6 +610,8 @@ class IPSHomeDiagnostics extends IPSModule
     /** Create or overwrite precisely one local, hidden document owned by this diagnostic instance. */
     public function ExportComplete(): string
     {
+        $exportLock='IHDCompleteExport'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($exportLock,0))return 'Ein Gesamtexport läuft bereits.';
         try {
             if(!$this->ReadPropertyBoolean('Active'))throw new RuntimeException('Hausdiagnose aktivieren.');
             $report=$this->readDiagnostic('Report');
@@ -635,7 +638,7 @@ class IPSHomeDiagnostics extends IPSModule
             foreach(IPS_GetInstanceListByModuleID('{0AD6D448-0E89-4F15-AC66-2B6698E5AA60}') as $rcc)
                 if(IAHLightingCatalog::configuratorProperty($rcc,'RoomsCatalogScriptID')===$catalogId){$editId=IAHLightingCatalog::configuratorProperty($rcc,'RoomsCatalogEditScriptID');if($editId!==null)$editIds[]=$editId;}
             $editIds=array_values(array_unique(array_filter($editIds)));
-            $edit=count($editIds)===1&&$editIds[0]!==$catalogId?IAHUnifiedHouseDiagnostics::readCatalog($editIds[0]):['state'=>'missing_or_ambiguous'];
+            $edit=count($editIds)===1&&$editIds[0]!==$catalogId?IAHUnifiedHouseDiagnostics::readCatalog($editIds[0],false):['state'=>'missing_or_ambiguous'];
             $alexa=[];
             foreach(IPS_GetInstanceListByModuleID('{F528D4D0-5729-4315-AE88-9BBABDBD0392}') as $instance) {
                 try {
@@ -669,10 +672,10 @@ class IPSHomeDiagnostics extends IPSModule
                         }catch(Throwable $ignored){}
                     }
                     $alexa[]=['voiceRouting'=>['actionScript'=>$action,'bridgeAvailable'=>function_exists('IJS_VoiceCommand'),'intents'=>$routes,
-                            'lastVoice'=>IAHUnifiedHouseDiagnostics::redact($lastVoice),'lastInteraction'=>IAHUnifiedHouseDiagnostics::redact($lastInteraction)],
+                            'lastVoice'=>$lastVoice,'lastInteraction'=>$lastInteraction],
                         'windNotice'=>$windNotice,'instance'=>$instance,'status'=>IPS_GetInstance($instance)['InstanceStatus']??null,'configuration'=>$selected,
                         'roomsCatalogId'=>$settings?IAHUnifiedHouseDiagnostics::child($settings,'roomsCatalog'):0,
-                        'systemConfiguration'=>IAHUnifiedHouseDiagnostics::readCatalog($systemProd),'systemConfigurationEdit'=>IAHUnifiedHouseDiagnostics::readCatalog($systemEdit),
+                        'systemConfiguration'=>IAHUnifiedHouseDiagnostics::readCatalog($systemProd,false),'systemConfigurationEdit'=>IAHUnifiedHouseDiagnostics::readCatalog($systemEdit,false),
                         'skillActive'=>IAHUnifiedHouseDiagnostics::variable($instance,'skillActive'),
                         'widgetDiagnostics'=>json_decode((string)IAHUnifiedHouseDiagnostics::variable($instance,'WidgetDiagnosticReport'),true),
                         'recentLog'=>is_string($log)?IAHUnifiedHouseDiagnostics::recentLogs($log):[],
@@ -732,11 +735,12 @@ class IPSHomeDiagnostics extends IPSModule
             $result=['schema'=>'IAH-house-diagnostics-1','generatedAt'=>date(DATE_ATOM),'catalogId'=>$catalogId,'catalogHash'=>$hash,
                 'deviceActions'=>0,'scope'=>'Lokale Diagnose: alle Katalog-Domänen, Licht, Jalousien, KNX/Hue/WLED, Alexa, Heizungsanalyse soweit verfügbar. Keine Roh-Zugangsdaten.',
                 'houseDiagnostics'=>$report,'selectedRoomDiagnostics'=>$roomReport,'reviewChanges'=>IAHUnifiedHouseDiagnostics::changes($state),
-                'roomsCatalog'=>['prod'=>['id'=>$catalogId,'hash'=>$hash,'catalog'=>IAHUnifiedHouseDiagnostics::redact($catalog)],
+                'roomsCatalog'=>['prod'=>['id'=>$catalogId,'hash'=>$hash,'catalog'=>$catalog],
                     'edit'=>$edit,'sameContent'=>isset($edit['hash'])?$edit['hash']===$hash:null,'bindings'=>IAHUnifiedHouseDiagnostics::catalogVariables($catalog)],
                 'alexaHaussteuerung'=>$alexa,'adaptiveHeating'=>$heating,
-                'timerMonitoring'=>$this->timerReport125(true),'stability131'=>$this->stabilityReport131(),'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health,'installedLibraries'=>$builds,'houseBuild'=>$lib['build']];
-            $json=json_encode(IAHUnifiedHouseDiagnostics::redact($result),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
+                'timerMonitoring'=>$this->timerReport125(true),'stability131'=>$report['stability131'],'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health,'installedLibraries'=>$builds,'houseBuild'=>$lib['build']];
+            // Stream redacted JSON directly to disk. No full-size redacted array, JSON or base64 copy.
+            unset($report,$catalog,$roomReport,$edit,$alexa,$heating,$health,$warnings,$rows122,$pairs109);
             $media=IAHUnifiedHouseDiagnostics::child($this->InstanceID,'CompleteDiagnosticFile');
             $file='media/Hausanalyse-'.$this->InstanceID.'.txt';
             if(!$media){
@@ -746,10 +750,18 @@ class IPSHomeDiagnostics extends IPSModule
                 if(!IPS_SetMediaFile($media,$file,false))throw new RuntimeException('Medienpfad konnte nicht eingerichtet werden.');
             }elseif(!IPS_MediaExists($media)||(int)(IPS_GetMedia($media)['MediaType']??-1)!==5||basename(str_replace('\\','/',(string)(IPS_GetMedia($media)['MediaFile']??'')))!==basename($file))
                 throw new RuntimeException('Vorhandenes Exportobjekt ist nicht die erwartete Diagnosedatei.');
-            if(!IPS_SetMediaContent($media,base64_encode($json)))throw new RuntimeException('Datei konnte nicht geschrieben werden.');
+            $absolute=rtrim(IPS_GetKernelDir(),'/\\').DIRECTORY_SEPARATOR.str_replace('/',DIRECTORY_SEPARATOR,$file);
+            $mediaPath=str_replace('\\','/',(string)(IPS_GetMedia($media)['MediaFile']??''));
+            if(strcasecmp($mediaPath,$file)!==0&&strcasecmp($mediaPath,str_replace('\\','/',$absolute))!==0)
+                throw new RuntimeException('Diagnosemedium ist nicht an den erwarteten lokalen Pfad gebunden.');
+            if(!IPS_SetMediaCached($media,false))throw new RuntimeException('Dateibasierter Medienmodus konnte nicht eingerichtet werden.');
+            $bytes=IAHHouseDiagnosticsStream135::write($absolute,$result);
+            unset($result);
+            if(!IPS_SendMediaEvent($media))throw new RuntimeException('Datei geschrieben, aber Medienaktualisierung fehlgeschlagen.');
             $this->WriteAttributeString('ReviewExportState',IAHLightingCatalog::json(IAHUnifiedHouseDiagnostics::exported($state)));
-            return 'Hausanalyse.txt erstellt (Medienobjekt #'.$media.'). Im Objektbaum öffnen oder herunterladen. Nur diese eine Datei weitergeben.';
+            return 'Hausanalyse.txt erstellt (Medienobjekt #'.$media.', '.round($bytes/1024/1024,2).' MB). Im Objektbaum öffnen oder herunterladen. Nur diese eine Datei weitergeben.';
         }catch(Throwable $e){return 'Gesamtexport nicht verfügbar: '.$e->getMessage();}
+        finally{IPS_SemaphoreLeave($exportLock);}
     }
 
     public function GetVoiceSummary(int $catalogId): string

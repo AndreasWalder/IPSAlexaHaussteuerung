@@ -119,7 +119,11 @@ final class IAHSmartOff117
             if(in_array($top['instance'],[13*1000+726,48*1000+819,12*1000+35,28*1000+100,57*1000+965],true))continue;
             $add(self::rule($top['instance'],$top['ids']['status'],$top['name'],'WLED',[$s['id']=>$s['ga']]));
         }
-        // No mapping for separate Elternzimmer Hue or incompletely proven Wohnzimmer/Treppenhaus groups.
+        // Owner-confirmed: stairway Hue group follows the independently received side-light status.
+        // Never actuate a KNX relay from the Hue reconciliation.
+        if(IAHLightingMigration103::checkSource(46*1000+538,'1/4/22','OG Stiegenhaus Seitenlicht Status'))
+            $add(self::rule(21*1000+248,26*1000+798,'Treppenhaus Grouped Light','HUE Grouped Light',[46*1000+538=>'1/4/22']));
+        // No mapping for separate Elternzimmer Hue or incomplete Wohnzimmer groups.
         return $result;
     }
 
@@ -128,7 +132,7 @@ final class IAHSmartOff117
         return [
             ['Elternzimmer Hue',35*1000+947,56*1000+164,'Elternzimmer Grouped Light','Separate Lampen – keine KNX-Kopplung'],
             ['Wohnzimmer Hue gesamt',57*1000+815,55*1000+957,'Wohnzimmer Grouped_light','Mitgliedschaft / Versorgung unvollständig'],
-            ['Treppenhaus Hue',21*1000+248,26*1000+798,'Treppenhaus Grouped Light','Gemeinsame Versorgung nicht vollständig nachgewiesen']
+            ['Treppenhaus Hue',21*1000+248,26*1000+798,'Treppenhaus Grouped Light','Bestätigt: GA 1/4/22; Zuordnung in PROD oder native Aktion fehlt']
         ];
     }
 
