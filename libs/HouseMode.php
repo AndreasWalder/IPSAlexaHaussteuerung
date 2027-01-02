@@ -30,6 +30,12 @@ final class IAHHouseMode
         return $out;
     }
 
+    /** An explicit request always addresses both outputs, with the old flag off first. */
+    public static function pairPlan(string $mode,int $nightId,int $dayId): array
+    {
+        return self::plan($mode,$nightId,$dayId,[],[]);
+    }
+
     /** Cross-instance reads are not safe during kernel initialization / shutdown. */
     public static function kernelReady(): bool
     {

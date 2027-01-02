@@ -1,0 +1,6 @@
+# Build 134 – KNX-Hausbetriebsart und Alt-Ereignisse
+
+- Ein expliziter Tag-/Nacht-Schaltauftrag adressiert immer beide geprüften KNX-Ausgänge in komplementärer Reihenfolge: alten Modus AUS, neuen EIN. Das gilt auch bei bereits passendem Einzelwert; der Automatik-Timer erzeugt weiterhin keine zyklischen Schaltaufträge für einen bereits erreichten Modus. Bei Teilfehler keine automatische Wiederholung.
+- Die Instanz zeigt eine lesende Vorschau der klassischen Location-Alt-Ereignisse unter den beiden zugeordneten KNX-Instanzen. Es müssen vier eindeutige Treffer vorhanden sein: je ein Skript Tag und Nacht, Ereignis auf bestimmten booleschen Wert, dieselbe Location-Variable mit Name Ist es Tag. Abweichende Strukturen nicht automatisch deaktivieren. Keine anlagenspezifischen Ereignis-IDs im veröffentlichten Code.
+- Der bestätigte Button deaktiviert die vier geprüften Ereignisse, sichert ursprüngliche Aktivzustände im Instanzattribut und kontrolliert den Erfolg. Kein Löschen, kein Ausführen der Alt-Skripte, keine Geräteaktion. Konkurrierende erkennbare Alt-Ereignisse blockieren zentrale Schaltaufträge. Die bestehenden Freigaben bleiben separat erforderlich. Andere externe Schreiber weiterhin manuell prüfen.
+- Manuelle Formularaktionen fangen Schutzfehler ab und zeigen die Meldung statt eines PHP-Fatal-Errors.

@@ -23,6 +23,7 @@ class IPSHouseMode extends IPSModule
             else $this->RegisterPropertyString($key,$value);
         }
         $this->RegisterAttributeString('AutoState133','{}');
+        $this->RegisterAttributeString('LegacyEvents134','{}');
         $this->RegisterAttributeString('StableMode','');
         $this->RegisterAttributeString('Candidate','');
         $this->RegisterAttributeString('LastCommand','{}');
@@ -117,7 +118,10 @@ class IPSHouseMode extends IPSModule
             $this->target($n,'5/0/3',41*1000+815);$this->target($d,'5/0/2',38*1000+400);
             $old=json_decode($this->ReadAttributeString('LastCommand'),true)?:[];
             if(!empty($old['at'])&&time()-(int)$old['at']<5)throw new RuntimeException('Vorherigen Auftrag abwarten.');
-            $plan=IAHHouseMode::plan($mode,$n,$d,IAHLightingCatalog::value($n),IAHLightingCatalog::value($d));
+            $legacy=$this->legacyCandidates134();
+            if(array_filter($legacy['rows'],static fn($r)=>$r['active']))
+                throw new RuntimeException('Alte Tag-/Nacht-Ereignisse sind noch aktiv. Zuerst deaktivieren.');
+            $plan=IAHHouseMode::pairPlan($mode,$n,$d);
             foreach($plan as $step){
                 if(!RequestAction($step['id'],$step['value']))throw new RuntimeException('KNX-Aktion fehlgeschlagen: '.$step['id']);
                 $done[]=$step;
@@ -266,6 +270,74 @@ class IPSHouseMode extends IPSModule
 
     public function GetReport(): string {return (string)$this->GetValue('Report');}
 
+    /** Only the four classic Tag/Nacht events directly beneath the two configured KNX
+     * instances, using the same Location boolean and matching specific trigger values. */
+    private function legacyCandidates134(): array
+    {
+        $rows=[];$errors=[];$sources=[];$parents=[];
+        foreach($this->ids() as $id){
+            if($id<=0||!IPS_VariableExists($id)){$errors[]='KNX-Rückmeldung fehlt.';continue;}
+            $parent=IPS_GetParent($id);
+            if(!IPS_InstanceExists($parent)||isset($parents[$parent])){$errors[]='KNX-Instanzen nicht eindeutig.';continue;}
+            $parents[$parent]=true;
+            foreach(['Tag'=>true,'Nacht'=>false] as $name=>$value){
+                $matches=[];
+                foreach(IPS_GetChildrenIDs($parent) as $script){
+                    if(!IPS_ScriptExists($script)||strcasecmp(IPS_GetName($script),$name)!==0)continue;
+                    foreach(IPS_GetChildrenIDs($script) as $eid){
+                        if(!IPS_EventExists($eid))continue;
+                        $ev=IPS_GetEvent($eid);$source=(int)($ev['TriggerVariableID']??0);
+                        if(($ev['EventType']??-1)!==0||($ev['TriggerType']??-1)!==4||
+                            ($ev['TriggerValue']??null)!==$value||!is_bool($ev['EventActive']??null)||
+                            !$source||!IPS_VariableExists($source)||IPS_GetVariable($source)['VariableType']!==0||
+                            !in_array(strtolower(trim(IPS_GetName($source))),['ist es tag','ist es tag (location)'],true))continue;
+                        $matches[]=['id'=>$eid,'script'=>$script,'instance'=>$parent,'name'=>$name,'source'=>$source,'active'=>$ev['EventActive']];
+                    }
+                }
+                if(count($matches)!==1)$errors[]='Nicht genau ein eindeutiges '.$name.'-Ereignis unter #'.$parent;
+                foreach($matches as $row){$rows[]=$row;$sources[$row['source']]=true;}
+            }
+        }
+        if(count($sources)!==1)$errors[]='Keine gemeinsame Location-Variable.';
+        return ['rows'=>$rows,'ready'=>count($rows)===4&&count($parents)===2&&!$errors,'errors'=>$errors];
+    }
+
+    /** Explicit form action only: no script execution, no property apply, no telegram. */
+    public function DisableLegacyEvents134(string $signature): bool
+    {
+        if(function_exists('IPS_HasChanges')&&IPS_HasChanges($this->InstanceID)){echo 'Zuerst offene Einstellungen übernehmen.';return false;}
+        $lock='IHM_'.$this->InstanceID;
+        if(!IPS_SemaphoreEnter($lock,1000)){echo 'Hausbetriebsart beschäftigt.';return false;}
+        try{
+            $current=$this->legacyCandidates134();
+            if(!$current['ready']||!hash_equals(hash('sha256',IAHLightingCatalog::json($current['rows'])),$signature))
+                throw new RuntimeException('Alt-Ereignisse nicht eindeutig oder Vorschau geändert. Formular aktualisieren.');
+            // Verify configured targets and preserve the original event states before changes.
+            [$n,$d]=$this->ids();$this->target($n,'5/0/3',41*1000+815);$this->target($d,'5/0/2',38*1000+400);
+            $backup=json_decode($this->ReadAttributeString('LegacyEvents134'),true)?:[];
+            if(empty($backup['original']))$backup=['at'=>time(),'original'=>$current['rows']];
+            $this->WriteAttributeString('LegacyEvents134',IAHLightingCatalog::json($backup));
+            foreach($current['rows'] as $row){
+                if($row['active']&&!IPS_SetEventActive($row['id'],false))throw new RuntimeException('Deaktivierung fehlgeschlagen: #'.$row['id']);
+            }
+            $after=$this->legacyCandidates134();
+            if(!$after['ready']||array_filter($after['rows'],static fn($r)=>$r['active']))
+                throw new RuntimeException('Nicht alle Ereignisse nachweislich inaktiv. Bestand prüfen.');
+            echo 'Vier Alt-Ereignisse inaktiv. Skripte und Ereignisse bleiben erhalten. Keine Geräteaktion.';
+            return true;
+        }catch(Throwable $e){echo $e->getMessage();return false;}
+        finally{IPS_SemaphoreLeave($lock);}
+    }
+
+    public function RequestModeFromForm134(string $mode): bool
+    {
+        try{
+            $ok=$this->SetMode($mode);
+            echo $ok?'Beide KNX-Ausgänge angefordert. Rückmeldung abwarten.':'Moduswechsel fehlgeschlagen.';
+            return $ok;
+        }catch(Throwable $e){echo $e->getMessage();return false;}
+    }
+
     private function legacyInventory(): array
     {
         $legacy=[];
@@ -281,6 +353,7 @@ class IPSHouseMode extends IPSModule
     public function GetConfigurationForm(): string
     {
         $legacy=$this->legacyInventory();
+        $migration=$this->legacyCandidates134();
         $r=json_decode((string)$this->GetValue('Report'),true)?:[];
         return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
@@ -321,10 +394,20 @@ class IPSHouseMode extends IPSModule
             ['type'=>'Label','caption'=>'Berechnung: '.($r['automation']['reason']??'Noch nicht ausgewertet')],
             ['type'=>'Label','caption'=>'Manuelle Sperre: '.(isset($r['automation']['manualUntil'])?($r['automation']['manualUntil']>0?date('d.m. H:i',$r['automation']['manualUntil']):'Bis zum Wechsel des Automatik-Solls'):'Keine')],
             ['type'=>'Label','caption'=>'Letzter Modusauftrag: '.($r['lastCommand']['source']??'–').' / '.($r['lastCommand']['mode']??'–').' / '.($r['lastCommand']['state']??'–').(isset($r['lastCommand']['reason'])?' · '.$r['lastCommand']['reason']:'')],
-            ['type'=>'Button','caption'=>'Tag anfordern','onClick'=>'IHM_SetMode($id, "day"); IHM_RefreshConfigurationResults($id);'],
-            ['type'=>'Button','caption'=>'Nacht anfordern','onClick'=>'IHM_SetMode($id, "night"); IHM_RefreshConfigurationResults($id);'],
+            ['type'=>'Button','caption'=>'Tag anfordern','onClick'=>'IHM_RequestModeFromForm134($id, "day"); IHM_RefreshConfigurationResults($id);'],
+            ['type'=>'Button','caption'=>'Nacht anfordern','onClick'=>'IHM_RequestModeFromForm134($id, "night"); IHM_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>'Alexa: vorhandene Sprachregeln auf die aktionsfähige Variable Nacht (true/false) dieser Instanz umstellen.'],
-            ['type'=>'Label','caption'=>'Altbestand (nur lesend): '.IAHLightingCatalog::json($legacy)]
+            ['type'=>'Label','caption'=>'Altbestand (nur lesend): '.IAHLightingCatalog::json($legacy)],
+            ['type'=>'Label','caption'=>'Location-Alt-Ereignisse: '.($migration['ready']?'Vier eindeutig erkannt':implode(' · ',$migration['errors']))],
+            ['type'=>'List','caption'=>'Vorschau Alt-Ereignisse (nur deaktivieren)','rowCount'=>4,'add'=>false,'delete'=>false,
+                'columns'=>[['name'=>'id','caption'=>'Ereignis-ID','width'=>'100px'],['name'=>'instance','caption'=>'KNX-Instanz','width'=>'100px'],
+                    ['name'=>'script','caption'=>'Skript-ID','width'=>'100px'],['name'=>'name','caption'=>'Name','width'=>'auto'],
+                    ['name'=>'source','caption'=>'Quelle-ID','width'=>'100px'],['name'=>'activeText','caption'=>'Status','width'=>'100px']],
+                'values'=>array_map(static fn($v)=>$v+['activeText'=>$v['active']?'Aktiv':'Inaktiv'],$migration['rows'])],
+            ['type'=>'Button','caption'=>'Vier erkannte Alt-Ereignisse deaktivieren',
+                'enabled'=>$migration['ready']&&!!array_filter($migration['rows'],static fn($v)=>$v['active']),
+                'confirm'=>'Nur die angezeigten vier Ereignisse deaktivieren? Skripte bleiben erhalten, keine Geräteaktion. Danach zentrale Automatik/Freigaben prüfen.',
+                'onClick'=>'if (IHM_DisableLegacyEvents134($id, "'.hash('sha256',IAHLightingCatalog::json($migration['rows'])).'")) { IHM_RefreshConfigurationForm($id); }']
         ]],'IHM',true));
     }
 }
