@@ -24,7 +24,8 @@ final class AWSettingsHelp128
                 'Interval'=>'Abstand der Statusberechnung in Sekunden. Standard 2. Die Analyse läuft nicht schneller, indem 0 gesetzt wird.',
                 'PublishKNX'=>'EIN erlaubt ausschließlich konfigurierte und geprüfte Status-Gruppenadressen. AUS = nur lokale Statusberechnung.',
                 'PublishOfficeFeedback114'=>'EIN veröffentlicht die bestätigte Büro-Gesamtrückmeldung; AUS = keine Büro-Status-Telegramme.',
-                'SyncSmartOff117'=>'EIN gleicht betroffene Hue/WLED-Leuchten bei bestätigtem KNX AUS ab. AUS = kein automatischer AUS-Abgleich.'
+                'SyncSmartOff117'=>'EIN gleicht betroffene Hue/WLED-Leuchten bei bestätigtem KNX AUS ab. AUS = kein automatischer AUS-Abgleich.',
+                'WledOffWait136'=>'0–500 ms, Standard 500. Nur bei zentral angefordertem KNX AUS für WLED Dusche und Elternzimmer, wenn die Versorgung noch EIN ist. 0 = natives AUS ohne Rückmeldewartezeit. Bei fehlender Rückmeldung folgt der ursprünglich angeforderte KNX-AUS-Befehl trotzdem; Schutzregeln bleiben aktiv. Keine Verzögerung direkter KNX-Taster.'
             ],
             'IHD'=>[
                 'Active'=>'EIN startet die passive Hausdiagnose. AUS stoppt den periodischen Analyse-Timer.',

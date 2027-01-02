@@ -84,12 +84,12 @@ final class IAHSmartOff117
             if(empty($confirmed[$key])||!IAHLightingOverview112::pairVerified($p))continue;
             [$cmd,$ga]=$map[$key];$sources=[$p[2]=>$p[3]];
             $add(self::rule($p[0],$p[1],$p[4],$p[6],$sources,[$cmd=>[$ga,array_keys($sources)]],
-                in_array($key,['ConfirmShowerWled112','ConfirmWhirlpoolWled112'],true)));
+                in_array($key,['ConfirmShowerWled112','ConfirmWhirlpoolWled112'],true))+['preOff136'=>$key==='ConfirmShowerWled112']);
         }
         if(IAHLightingReview108::bedroomVerified()){
             $sources=[59*1000+968=>'1/4/54'];
             $add(self::rule(28*1000+100,25*1000+415,'WLed Elternzimmer','WLED',$sources,
-                [56*1000+533=>['1/1/70',array_keys($sources)]]));
+                [56*1000+533=>['1/1/70',array_keys($sources)]])+['preOff136'=>true]);
         }
         if(IAHLightingReview109::verified()){
             $sources=[];foreach(IAHLightingReview109::RELAYS as $id=>$p)$sources[$id]=$p[0];

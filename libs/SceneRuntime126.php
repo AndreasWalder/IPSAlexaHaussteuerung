@@ -87,6 +87,13 @@ trait IAHSceneRuntime126
     private function sceneSend126(int $id,$value,array &$sent):void
     {
         IAHDynamicScenes126::check(IAHDynamicScenes126::writable($id,is_bool($value)?0:(is_string($value)?3:1))&&(!is_string($value)||($value==='activate'&&IAHSceneInstance130::profile($id)==='PhilipsHUE.Scene')),'Ziel gesperrt #'.$id);
+        if(($value===false||$value===0)&&function_exists('ILS_BeforeSmartPowerOff117')){
+            // Only already validated scene writes: ILS checks command identity and the existing protection.
+            try{
+                $active=array_values(array_filter(IPS_GetInstanceListByModuleID('{9DA74B88-6C84-4C5A-B9D1-45B6A598DA1A}'),static fn($i)=>IPS_GetProperty($i,'Active')));
+                if(count($active)===1)ILS_BeforeSmartPowerOff117($active[0],$id);
+            }catch(Throwable $ignored){}
+        }
         if(RequestAction($id,$value)===false)throw new RuntimeException('Aktion abgelehnt #'.$id);
         $sent[$id]=$value;
     }

@@ -12,7 +12,7 @@ require_once __DIR__.'/../libs/LightCleanup113.php';
 require_once __DIR__.'/../libs/OfficeDim113.php';
 require_once __DIR__.'/../libs/OfficeFeedback114.php';
 require_once __DIR__.'/../libs/TimeSync116.php';
-require_once __DIR__.'/../libs/SmartOff117.php';
+require_once __DIR__.'/../libs/WledOff136.php';
 
 final class ILSInterfaceUnavailable extends RuntimeException {}
 
@@ -29,6 +29,8 @@ class IPSLightingStatus extends IPSModule
         $this->RegisterPropertyBoolean('PublishOfficeFeedback114',false);
         $this->RegisterPropertyBoolean('SyncSmartOff117',true);
         $this->RegisterAttributeString('SmartOff117State','{}');
+        $this->RegisterPropertyInteger('WledOffWait136',500);
+        $this->RegisterAttributeString('WledOff136History','[]');
         $this->RegisterAttributeString('OfficeFeedback114State','{}');
         $this->RegisterPropertyInteger('Interval',2);
         $this->RegisterAttributeString('LastSent','{}');
@@ -297,7 +299,7 @@ class IPSLightingStatus extends IPSModule
             $items[]=['name'=>$name,'ga'=>'—','power'=>'—','native'=>IAHSmartOff117::known($v,$now)?($v['value']?'EIN':'AUS'):'Unbekannt','result'=>$result,'last'=>'','at'=>0];
         }
         if($pending)$this->SetTimerInterval('SmartOff117',250);
-        return ['enabled'=>$enabled,'items'=>$items,'pending'=>$pending];
+        return ['enabled'=>$enabled,'items'=>$items,'pending'=>$pending,'preOff136'=>$this->statusData('WledOff136History')];
     }
 
     /** Native OFF after confirmed power-off; never switch supply back on to repair the app. */
@@ -329,7 +331,7 @@ class IPSLightingStatus extends IPSModule
     }
 
     /** Called only before an already authorized central OFF command.
-     * Failure never delays/reverses the requested KNX OFF with a power-ON action. */
+     * A bounded WLED feedback observation may precede the original OFF; no power-ON action. */
     public function BeforeSmartPowerOff117(int $command):void
     {
         if(!in_array($command,[48*1000+901,53*1000+419,56*1000+705,16*1000+998,22*1000+660,56*1000+533,
@@ -341,12 +343,20 @@ class IPSLightingStatus extends IPSModule
                 if(!isset($r['commands'][$command]))continue;
                 [$ga,$covered]=$r['commands'][$command];
                 if(!IAHSmartOff117::commandSafe($command,$ga))continue;
-                $this->smartOffSend117($r,$state,$covered,'Vor KNX-AUS');
+                if(!$this->smartOffSend117($r,$state,$covered,'Vor KNX-AUS',$command)&&!empty($r['preOff136']))
+                    $this->recordWledOff136($r,$command,['result'=>'Keine native Aktion (Schutz, Rückmeldung, Sperre oder Wiederholungsgrenze)','waitMs'=>0]);
             }
         }finally{IPS_SemaphoreLeave('IAHSmartOff117');}
     }
 
-    private function smartOffSend117(array $r,array &$state,array $covered,string $route):bool
+    private function recordWledOff136(array $r,int $command,array $detail):void
+    {
+        $history=$this->statusData('WledOff136History');
+        array_unshift($history,['at'=>time(),'time'=>date('d.m. H:i:s'),'name'=>$r['name'],'command'=>$command,'native'=>$r['native'],'knx'=>'Ursprünglicher AUS-Aufruf folgt im Aufrufer (nicht bestätigt)']+$detail);
+        $this->WriteAttributeString('WledOff136History',IAHLightingCatalog::json(array_slice($history,0,20)));
+    }
+
+    private function smartOffSend117(array $r,array &$state,array $covered,string $route,int $command=0):bool
     {
         $locks=[];$read=[IAHLightingCatalog::class,'value'];$id=$r['native'];
         try{
@@ -362,8 +372,22 @@ class IPSLightingStatus extends IPSModule
             $state[$id]=['cycle'=>$cycle,'at'=>$now,'attempts'=>($last['cycle']??'')===$cycle?1+(int)($last['attempts']??0):1,
                 'result'=>$route.': AUS angefordert (nicht bestätigt)'];
             $this->WriteAttributeString('SmartOff117State',IAHLightingCatalog::json($state));
-            try{IAHSmartOff117::send($r);}
-            catch(Throwable $e){$state[$id]['result']=$route.': '.$e->getMessage();}
+            $preOff=$command>0&&!empty($r['preOff136']);
+            $observe=$preOff&&IAHWledOff136::powered($r,$covered,$read,$now);
+            $detail=['nativeBefore'=>$v,'waitMs'=>0,'result'=>'Versorgung nicht als EIN bestätigt: keine Wartezeit'];
+            try{
+                $requestedAt=time();
+                IAHSmartOff117::send($r);
+                if($observe){
+                    $detail=IAHWledOff136::wait($this->ReadPropertyInteger('WledOffWait136'),$v,$requestedAt,fn()=>$read($id),
+                        fn()=>IAHWledOff136::powered($r,$covered,$read,time()))+$detail;
+                    $state[$id]['result']=$route.': '.$detail['result'];
+                }
+            }catch(Throwable $e){
+                $state[$id]['result']=$route.': '.$e->getMessage();
+                $detail['result']='Native Aktion oder Rückmeldeprüfung fehlgeschlagen';
+            }
+            if($preOff)$this->recordWledOff136($r,$command,$detail);
             $this->WriteAttributeString('SmartOff117State',IAHLightingCatalog::json($state));
             return true;
         }finally{foreach(array_reverse($locks) as $lock)IPS_SemaphoreLeave($lock);}
@@ -730,6 +754,7 @@ class IPSLightingStatus extends IPSModule
             ['type'=>'Label','caption'=>'Ausgaben ausschließlich aus RoomsCatalog PROD. KNX nur separat bestätigte DPT 1.011 Status-GA (1/4/x). Hue/WLED-Lichtstatus separat von der Stromversorgung; unbekannt lässt den Boolean stehen und setzt Status bekannt auf AUS. Keine KNX-Schaltadressen, keine adaptive Steuerung. Native Hue/WLED-AUS-Synchronisierung separat aktivierbar.'],
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Lichtstatus berechnen / lokale Ausgaben aktualisieren'],
             ['type'=>'CheckBox','name'=>'SyncSmartOff117','caption'=>'Hue/WLED: bei bestätigtem KNX AUS betroffene native Lampen ausschalten (kein KNX-EIN, keine Farben/Szenen)'],
+            ['type'=>'NumberSpinner','name'=>'WledOffWait136','caption'=>'WLED Dusche / Elternzimmer: maximale AUS-Rückmeldewartezeit (ms)','minimum'=>0,'maximum'=>500],
             ['type'=>'CheckBox','name'=>'PublishKNX','caption'=>'Explizit konfigurierte KNX-Status-GA senden (ETS-Zuordnung vorher prüfen)'],
             ['type'=>'CheckBox','name'=>'PublishOfficeFeedback114','caption'=>'Büro alle – MDT-Glastaster-Status 1/3/5 und 1/4/32 gemeinsam senden (ETS: 1/3/5 nur Statusobjekt, keine Aktoren)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>1,'maximum'=>30],
@@ -740,6 +765,9 @@ class IPSLightingStatus extends IPSModule
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Status jetzt aktualisieren','onClick'=>'ILS_Tick($id); ILS_RefreshConfigurationResults($id);'],
             ['type'=>'Label','caption'=>(string)$this->GetValue('Summary')],
+            ['type'=>'List','name'=>'WledOff136Rows','caption'=>'WLED – zentrale Ausschaltreihenfolge (letzte 20 Versuche)','rowCount'=>8,'add'=>false,'delete'=>false,
+                'values'=>array_map(static fn($r)=>array_intersect_key($r,array_flip(['time','name','command','native','waitMs','result'])),$this->statusData('WledOff136History')),'columns'=>array_map(static fn($n,$c)=>['name'=>$n,'caption'=>$c,'width'=>$n==='result'?'auto':'130px','save'=>false],
+                    ['time','name','command','native','waitMs','result'],['Zeit','Gerät','KNX Schalt-ID','Native ID','Wartezeit (ms)','Befund'])],
             ['type'=>'List','name'=>'SmartOff117Rows','caption'=>'Hue/WLED – zentrale AUS-Synchronisierung','rowCount'=>15,'add'=>false,'delete'=>false,
                 'values'=>$report['smartOff117']['items']??[],'columns'=>array_map(static fn($n,$c)=>['name'=>$n,'caption'=>$c,'width'=>in_array($n,['result','last'],true)?'auto':'145px','save'=>false],
                     ['name','ga','power','native','result','last'],['Gerät','KNX Status-GA','Versorgung','Nativ','Ergebnis','Letzter Versuch'])],
