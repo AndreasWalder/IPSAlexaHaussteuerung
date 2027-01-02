@@ -19,7 +19,7 @@ ok126($c::feedSnapshot($feed,static fn($id)=>['available'=>true,'value'=>false,'
 $t=['w'=>['name'=>'Streifen','signature'=>'sig','protect'=>false,'ids'=>['power'=>1,'preset'=>2],'scale'=>255,'feeds'=>[5=>0],'wait'=>4,'wled'=>true,'instance'=>800]];
 $s=['name'=>'Nacht','enabled'=>true,'lamps'=>[['target'=>'w','signature'=>'sig','type'=>'preset','preset'=>5,'percent'=>0,'offAfter'=>20,'wledAddress'=>'192.168.1.25']]]+IAHDynamicScenes126::DEFAULTS;
 $plan=IAHDynamicScenes126::plan($s,$t,true);
-ok126($plan['wait']===4&&$plan['follow']['w']['offAfter']===20&&$plan['writes']===[1=>true,2=>5],'normal scene writes and separate followup');
+ok126($plan['wait']===4&&$plan['follow']['w']['offAfter']===20&&$plan['writes']===[2=>5]&&$plan['touched']===[1,2],'normal scene writes and separate followup');
 $s['lamps'][0]['wledAddress']='';ok126(IAHDynamicScenes126::plan($s,$t,true)['wait']===15,'safe fallback boot wait without readback');
 $t['w']['protect']=true;reject126(fn()=>IAHDynamicScenes126::plan($s,$t,false),'protected lamp timed off blocked even in manual scene');
 $t['w']['protect']=false;$s['lamps'][0]['offAfter']=1;reject126(fn()=>IAHDynamicScenes126::plan($s,$t,false),'off delay range validated');

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__."/../libs/Stability131.php";
 require_once __DIR__.'/../libs/LightingMigration104.php';
 require_once __DIR__.'/../libs/FormRefresh.php';
 require_once __DIR__.'/../libs/LightingStatusPublisher.php';
@@ -117,10 +118,15 @@ class IPSLightingStatus extends IPSModule
 
     public function Tick(): void
     {
+        IAHStability131::guard("ILSTick131.".$this->InstanceID,fn()=> $this->TickOnce131());
+    }
+
+    private function TickOnce131():void
+    {
         // A module reload can detach the instance during an already running timer.
         $previous=null;
         $previous=set_error_handler(static function($level,$message,$file,$line)use(&$previous){
-            if($level===E_WARNING&&$file===__FILE__&&str_ends_with($message,'InstanceInterface is not available')){
+            if($level===E_WARNING&&str_contains($message,'InstanceInterface is not available')){
                 throw new ILSInterfaceUnavailable();
             }
             return $previous?$previous($level,$message,$file,$line):false;
@@ -160,9 +166,14 @@ class IPSLightingStatus extends IPSModule
 
     public function OfficeFast116():void
     {
+        IAHStability131::guard("ILSOfficeFast116131.".$this->InstanceID,fn()=> $this->OfficeFast116Once131());
+    }
+
+    private function OfficeFast116Once131():void
+    {
         $previous=null;
         $previous=set_error_handler(static function($level,$message,$file,$line)use(&$previous){
-            if($level===E_WARNING&&$file===__FILE__&&str_ends_with($message,'InstanceInterface is not available'))throw new ILSInterfaceUnavailable();
+            if($level===E_WARNING&&str_contains($message,'InstanceInterface is not available'))throw new ILSInterfaceUnavailable();
             return $previous?$previous($level,$message,$file,$line):false;
         });
         try{
@@ -291,9 +302,14 @@ class IPSLightingStatus extends IPSModule
     /** Native OFF after confirmed power-off; never switch supply back on to repair the app. */
     public function SmartOffTick117():void
     {
+        IAHStability131::guard("ILSSmartOffTick117131.".$this->InstanceID,fn()=> $this->SmartOffTick117Once131());
+    }
+
+    private function SmartOffTick117Once131():void
+    {
         $previous=null;
         $previous=set_error_handler(static function($level,$message,$file,$line)use(&$previous){
-            if($level===E_WARNING&&$file===__FILE__&&str_ends_with($message,'InstanceInterface is not available'))throw new ILSInterfaceUnavailable();
+            if($level===E_WARNING&&str_contains($message,'InstanceInterface is not available'))throw new ILSInterfaceUnavailable();
             return $previous?$previous($level,$message,$file,$line):false;
         });
         try{
@@ -528,6 +544,11 @@ class IPSLightingStatus extends IPSModule
 
     /** All consumers share a single, fresh PROD snapshot. No device action. */
     public function OverviewPresentation112(string $catalogHash):string
+    {
+        return IAHStability131::guard('ILSOverview131.'.$this->InstanceID,fn()=> $this->overviewOnce131($catalogHash),'{}');
+    }
+
+    private function overviewOnce131(string $catalogHash):string
     {
         if(!$this->ReadPropertyBoolean('Active'))return '{}';
         try{

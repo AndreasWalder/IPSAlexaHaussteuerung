@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../libs/FormRefresh.php';
+require_once __DIR__.'/../libs/Stability131.php';
 require_once __DIR__.'/../libs/AdaptiveLightingCore.php';
 require_once __DIR__.'/../libs/HouseMode.php';
 require_once __DIR__.'/../libs/LightingTransition.php';
@@ -55,6 +56,11 @@ class IPSAdaptiveLighting extends IPSModule
 
     public function Tick(bool $allowActions=false): void
     {
+        IAHStability131::guard("IALTick131.".$this->InstanceID,fn()=> $this->tickOnce131($allowActions));
+    }
+
+    private function tickOnce131(bool $allowActions):void
+    {
         if (!$this->ReadPropertyBoolean('Active')) return;
         try {
             $id=IAHLightingCatalog::resolve($this->ReadPropertyInteger('CatalogScriptID'));
@@ -88,6 +94,7 @@ class IPSAdaptiveLighting extends IPSModule
             $this->SetValue('Analysis',$payload);
             $this->SetValue('Summary',$summary);
         } catch(Throwable $e) {
+            if(IAHStability131::lost($e))throw $e;
             $this->SetValue('Analysis','{}');
             $this->SetValue('Summary','Analyse nicht verfuegbar: '.$e->getMessage());
         }

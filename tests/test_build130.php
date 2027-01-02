@@ -37,7 +37,7 @@ $l=reset($lamps);
 ok($l['target']===$key&&$l['instancePick']===100&&$l['signature']===$target['signature'],'selected instance is persisted in EDIT scene');
 $s=['name'=>'Gang','lamps'=>$lamps]+IAHDynamicScenes126::DEFAULTS;
 $plan=IAHDynamicScenes126::plan($s,[$key=>$target],true);
-ok($plan['writes']===[105=>500,101=>true,102=>45,103=>0xff4400],'profile-specific RGB, brightness and transition plan');
+ok($plan['writes']===[105=>500,102=>45,103=>0xff4400,101=>true],'profile-specific RGB, brightness and transition plan');
 $bad=$s;$bad['lamps'][array_key_first($lamps)]['offAfter']=20;
 reject(fn()=>IAHDynamicScenes126::plan($bad,[$key=>$target],true),'new unknown group cannot receive delayed OFF');
 [$key,$target]=$cls::target(200,'',true,[],[]);

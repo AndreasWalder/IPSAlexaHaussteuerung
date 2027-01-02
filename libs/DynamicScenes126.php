@@ -167,7 +167,7 @@ final class IAHDynamicScenes126
     static function plan(array $s,array $targets,bool $auto):array
     {
         self::check(!empty($s['lamps']),'Keine Lampen in der Szene');
-        $writes=[];$feeds=[];$names=[];$checks=[];$wait=0;$online=[];$members=[];$follow=[];
+        $writes=[];$feeds=[];$names=[];$checks=[];$wait=0;$online=[];$members=[];$follow=[];$touched=[];
         foreach($s['lamps'] as $l){
             $key=$l['target'];$t=$targets[$key]??null;
             self::check($t&&$t['signature']===($l['signature']??''),'Zuordnung geändert – Lampe erneut auswählen');
@@ -214,10 +214,17 @@ final class IAHDynamicScenes126
                 self::check(is_int($l[$k])&&$l[$k]>=$lo&&$l[$k]<=$hi,'Bereich '.$k);
                 $steps[$k]=$l[$k];
             }
+            // A native WLED preset owns its complete state. Sending ON first
+            // would restore the previous brightness/preset and visibly flash.
+            if($m==='preset'&&!empty($t['wled']))unset($steps['power']);
+            elseif(!empty($t['instance'])&&empty($t['wled'])&&in_array($m,['dim','rgb','ct'],true)&&isset($steps['power'])){
+                unset($steps['power']);$steps['power']=true;
+            }
+            if(!empty($ids['power']))$touched[]=$ids['power'];
             foreach($steps as $role=>$value){
                 $id=$ids[$role]??0;
                 self::check($id&&!isset($writes[$id]),$name.' · Funktion fehlt oder Ziel doppelt: '.$role);
-                $writes[$id]=$value;
+                $writes[$id]=$value;$touched[]=$id;
                 $checks[$id]=[$name,$role,$role==='power'?($t['status']??$id):($role==='hueScene'?0:$id)];
             }
         }
@@ -225,7 +232,9 @@ final class IAHDynamicScenes126
         foreach($feeds as $cmd)self::check(!$cmd||!isset($writes[$cmd]),'Versorgung nicht zusätzlich als Lampe schalten');
         self::check(!isset($members['n41087'])||(!isset($members['n31672'])&&!isset($members['n42353'])),'Küche: Gruppe und Einzellicht überlappen');
         self::check(empty($s['button'])||(!isset($writes[$s['button']])&&!isset($feeds[$s['button']])&&!in_array($s['button'],$feeds,true)),'Taster ist zugleich Ziel');
-        return compact('writes','feeds','names','checks','wait','online','follow');
+        $touched=array_values(array_unique($touched));
+        self::check(empty($s['button'])||!in_array($s['button'],$touched,true),'Taster ist zugleich Ziel');
+        return compact('writes','feeds','names','checks','wait','online','follow','touched');
     }
 
     static function isPowerTrigger127(array $s):bool

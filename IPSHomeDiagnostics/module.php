@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../libs/LightingMigration106.php';
 require_once __DIR__.'/../libs/LightingEvidence106.php';
 require_once __DIR__.'/../libs/FormRefresh.php';
+require_once __DIR__.'/../libs/Stability131.php';
 require_once __DIR__.'/../libs/SmartLightingStatus.php';
 require_once __DIR__.'/../libs/HomeDiagnosticsCore.php';
 require_once __DIR__.'/../libs/DiagnosticJournal.php';
@@ -36,6 +37,9 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterPropertyBoolean('AllowVoiceSummary',false);
         $this->RegisterPropertyInteger('Interval',20);
         $this->RegisterPropertyBoolean('TimerMonitoring',true);
+        $this->RegisterPropertyBoolean('StabilityMonitoring131',true);
+        $this->RegisterPropertyInteger('RestartPushInstance131',0);
+        $this->RegisterAttributeString('StabilityState131','{}');
         $this->RegisterPropertyInteger('TimerMonitorInterval',60);
         $this->RegisterAttributeString('TimerMonitorState125','{}');
         $this->RegisterPropertyInteger('KnxLightingMainGroup',1);
@@ -59,6 +63,8 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterVariableString('Statistics','24h Statistik JSON','',3);
         $this->RegisterVariableString('TimerSummary','Timerüberwachung Zusammenfassung','',4);
         $this->RegisterVariableString('TimerReport','Timerüberwachung JSON','',5);
+        $this->RegisterVariableString('StabilitySummary131','Stabilität Zusammenfassung','',6);
+        $this->RegisterVariableString('StabilityReport131','Stabilität JSON','',7);
         $this->RegisterTimer('Observe',0,'IHD_Tick($_IPS["TARGET"]);');
     }
 
@@ -66,6 +72,10 @@ class IPSHomeDiagnostics extends IPSModule
     {
         parent::ApplyChanges();
         $this->captureBuilds();
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('StabilityMonitoring131')){
+            $this->SetValue('StabilitySummary131','Stabilitätsüberwachung deaktiviert.');
+            $this->SetValue('StabilityReport131','{}');
+        }
         if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('TimerMonitoring')){
             $this->SetValue('TimerSummary','Timerüberwachung deaktiviert – Historie bleibt erhalten.');
             $this->SetValue('TimerReport','{}');
@@ -194,22 +204,51 @@ class IPSHomeDiagnostics extends IPSModule
 
     public function Tick(): void
     {
-        // A running timer can lose its own module interface during a reload.
-        // Do not call another SDK method on the detached instance.
-        $previous=null;
-        $previous=set_error_handler(static function(int $level,string $message,string $file,int $line)use(&$previous){
-            if(in_array($level,[E_WARNING,E_USER_WARNING],true)&&$file===__FILE__&&str_contains($message,'InstanceInterface is not available')){
-                throw new ErrorException($message,0,$level,$file,$line);
+        IAHStability131::guard('IHDTick131.'.$this->InstanceID,fn()=> $this->observeOnce());
+    }
+
+    private function stabilityReport131():array
+    {
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('StabilityMonitoring131'))return ['state'=>'disabled'];
+        $r=json_decode($this->ReadAttributeString('StabilityState131'),true)?:[];
+        if(!empty($r['at'])&&time()-$r['at']>180)$r['state']='stale';
+        return $r;
+    }
+
+    private function monitorStability131():void
+    {
+        if(!$this->ReadPropertyBoolean('Active')||!$this->ReadPropertyBoolean('StabilityMonitoring131'))return;
+        $now=time();$old=$this->stabilityReport131();
+        $boot=function_exists('IPS_GetKernelStartTime')?(int)IPS_GetKernelStartTime():0;
+        if($boot===($old['boot']??0)&&$now-($old['at']??0)<60)return;
+        $r=IAHStability131::observe($old,$boot,$now,IAHStability131::sampleThreads($now),IAHStability131::readProcess($now));
+        if($r['restartDetected']){
+            $id=$this->ReadPropertyInteger('RestartPushInstance131');
+            $r['restarts'][0]['push']='disabled';
+            if($id>0)$r['restarts'][0]['push']='not_sent';
+            // Persist first, so a failed push cannot produce repeated notifications.
+            $this->WriteAttributeString('StabilityState131',IAHLightingCatalog::json($r));
+            IPS_LogMessage('Hausdiagnose','Symcon-Neustart erkannt. Ursache unbekannt; Windows-Ereignisse prüfen.');
+            if($id>0){
+                try{
+                    if(IPS_InstanceExists($id)&&function_exists('WFC_PushNotification')&&(IPS_GetInstance($id)['ModuleInfo']['ModuleName']??'')==='WebFront Configurator'){
+                        $ok=WFC_PushNotification($id,'Symcon Neustart','Symcon wurde neu gestartet. Ursache unbekannt.','',0);
+                        $r['restarts'][0]['push']=$ok===false?'failed':'requested';
+                    }elseif(IPS_InstanceExists($id)&&function_exists('VISU_PostNotificationEx')&&in_array(IPS_GetInstance($id)['ModuleInfo']['ModuleName']??'',['Visualization','Tile Visualization','Kachel-Visualisierung'],true)){
+                        $ok=VISU_PostNotificationEx($id,'Symcon Neustart','Symcon wurde neu gestartet. Ursache unbekannt.','','',0);
+                        $r['restarts'][0]['push']=$ok===false?'failed':'requested';
+                    }else $r['restarts'][0]['push']='unsupported_visualization';
+                }catch(Throwable $e){if(IAHStability131::lost($e))throw $e;$r['restarts'][0]['push']='failed';}
             }
-            return $previous?$previous($level,$message,$file,$line):false;
-        });
-        try{
-            $this->observeOnce();
-        }catch(Throwable $e){
-            if(!self::lostInterface($e))throw $e;
-        }finally{
-            restore_error_handler();
         }
+        $this->WriteAttributeString('StabilityState131',IAHLightingCatalog::json($r));
+        $this->SetValue('StabilitySummary131',IAHStability131::summary($r));
+        $this->SetValue('StabilityReport131',IAHLightingCatalog::json($r));
+    }
+
+    public function GetStabilityReport131():string
+    {
+        return IAHLightingCatalog::json($this->stabilityReport131());
     }
 
     /** System infrastructure: no RoomsCatalog device mappings and no timer actions. */
@@ -308,6 +347,7 @@ class IPSHomeDiagnostics extends IPSModule
     private function observeOnce(): void
     {
         if (!$this->ReadPropertyBoolean('Active')) return;
+        try{$this->monitorStability131();}catch(Throwable $e){if(self::lostInterface($e))throw $e;$this->SetValue('StabilitySummary131','Stabilitätsstichprobe fehlgeschlagen: '.$e->getMessage());}
         try{$this->monitorTimers125(false);}catch(Throwable $e){if(self::lostInterface($e))throw $e;
             $this->SetValue('TimerSummary','Timerüberwachung: Stichprobe fehlgeschlagen; letzter Bericht bleibt erhalten.');
             $this->SetBuffer('TimerScan125',(string)time());}
@@ -466,6 +506,7 @@ class IPSHomeDiagnostics extends IPSModule
             $this->WriteAttributeString('ReviewExportState',IAHLightingCatalog::json($reviewState));
             $result['reviewChanges']=IAHUnifiedHouseDiagnostics::changes($reviewState);
             $result['timerMonitoring']=$this->timerReport125();
+            $result['stability131']=$this->stabilityReport131();
             $this->storeDiagnostic('Report',$result);
             $this->SetValue('Summary',count($result['items']).' Licht/Sensor-Katalogeinträge, '.($result['jalousien']['counts']['devices']??0).' Jalousien, '.($result['findingCounts']['review']??0).' zu prüfen, '.($result['findingCounts']['info']??0).' Informationen, '.count($recent).' Ereignisse. Keine Geraeteaktionen.');
             $this->WriteAttributeString('CatalogHash',$hash);
@@ -619,6 +660,7 @@ class IPSHomeDiagnostics extends IPSModule
             $warnings=IAHUnifiedHouseDiagnostics::blindCleanupContext($warnings,$report['jalousieController']??[]);
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
             $report['timerMonitoring']=$this->timerReport125();
+            $report['stability131']=$this->stabilityReport131();
             $report['lightingGatewayReview']=IAHLightingMigration105::gatewayReview($warnings['incidents']??[]);
             $report['knxTraffic121']=['timeouts'=>IAHKnxTraffic121::timeouts($warnings['incidents']??[]),'maintenance'=>IAHKnxMaintenance121::statuses(),'deviceActions'=>0];
             $report['irrigation']['archiveHistory121']=IAHIrrigationHistory121::collect($catalog,$report['irrigation']['rows']??[],time());
@@ -652,7 +694,7 @@ class IPSHomeDiagnostics extends IPSModule
                 'roomsCatalog'=>['prod'=>['id'=>$catalogId,'hash'=>$hash,'catalog'=>IAHUnifiedHouseDiagnostics::redact($catalog)],
                     'edit'=>$edit,'sameContent'=>isset($edit['hash'])?$edit['hash']===$hash:null,'bindings'=>IAHUnifiedHouseDiagnostics::catalogVariables($catalog)],
                 'alexaHaussteuerung'=>$alexa,'adaptiveHeating'=>$heating,
-                'timerMonitoring'=>$this->timerReport125(true),'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health,'installedLibraries'=>$builds,'houseBuild'=>$lib['build']];
+                'timerMonitoring'=>$this->timerReport125(true),'stability131'=>$this->stabilityReport131(),'houseMode'=>$houseMode,'symconWarnings'=>$warnings,'systemHealth'=>$health,'installedLibraries'=>$builds,'houseBuild'=>$lib['build']];
             $json=json_encode(IAHUnifiedHouseDiagnostics::redact($result),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
             $media=IAHUnifiedHouseDiagnostics::child($this->InstanceID,'CompleteDiagnosticFile');
             $file='media/Hausanalyse-'.$this->InstanceID.'.txt';
@@ -968,6 +1010,8 @@ class IPSHomeDiagnostics extends IPSModule
             'callback_without_journal'=>'Nachrichten empfangen, Journal hinkt nach','recent_observation'=>'Aktuelle Beobachtungen',
             'no_recent_observation'=>'Keine aktuelle Beobachtung',default=>'Noch unbekannt'};
         $timers=$this->timerReport125();
+        $stability=$this->stabilityReport131();
+        $restartRows=[];foreach($stability['restarts']??[] as $r)$restartRows[]=['at'=>date('d.m.Y H:i:s',$r['at']),'note'=>$r['reason'],'push'=>$r['push']??'—'];
         $timerColumns=$columns(['id'=>'Timer-ID','instance'=>'Instanz-ID','owner'=>'Instanz','module'=>'Modul','name'=>'Timer','interval'=>'Intervall','lastRun'=>'Letzter Lauf','nextRun'=>'Nächster Lauf','note'=>'Beobachtung']);
         return IAHLightingCatalog::json($this->withFormRefresh(['elements'=>[
             (require dirname(__DIR__).'/libs/ModuleVersion.php'),
@@ -980,10 +1024,18 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'CheckBox','name'=>'AllowVoiceSummary','caption'=>'Alexa aggregierte Diagnose erlauben (nur lesend)'],
             ['type'=>'NumberSpinner','name'=>'Interval','caption'=>'Intervall (Sekunden)','minimum'=>10,'maximum'=>120],
             ['type'=>'CheckBox','name'=>'TimerMonitoring','caption'=>'Zentrale Timerüberwachung (nur lesen)'],
+            ['type'=>'CheckBox','name'=>'StabilityMonitoring131','caption'=>'Stabilitätsüberwachung (passiv)'],
+            ['type'=>'SelectInstance','name'=>'RestartPushInstance131','caption'=>'Neustart-Push: Visualisierung (0 = aus)'],
             ['type'=>'NumberSpinner','name'=>'TimerMonitorInterval','caption'=>'Timer-Stichprobe (Sekunden)','minimum'=>60,'maximum'=>300],
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options]
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); IHD_RefreshConfigurationResults($id);'],
+            ['type'=>'ExpansionPanel','caption'=>'Symcon-Stabilität (passiv)','expanded'=>false,'items'=>[
+                ['type'=>'Label','caption'=>IAHStability131::summary($stability)],
+                ['type'=>'Label','caption'=>'Thread-Stichprobe alle 60 s; kurze Überlappungen können unentdeckt bleiben. Windows-Prozessdaten nur mit optionalem externen Sampler.'],
+                ['type'=>'List','name'=>'RestartList131','caption'=>'Erkannte Neustarts','rowCount'=>5,'add'=>false,'delete'=>false,'columns'=>$columns(['at'=>'Start','note'=>'Befund','push'=>'Push']),'values'=>$restartRows],
+                ['type'=>'List','name'=>'ThreadList131','caption'=>'Laufende Threads ≥ 10 s','rowCount'=>8,'add'=>false,'delete'=>false,'columns'=>$columns(['thread'=>'Thread','sender'=>'Auslöser','owner'=>'ID','function'=>'Funktion','seconds'=>'Sekunden']),'values'=>array_map(static fn($v)=>array_intersect_key($v,array_flip(['thread','sender','owner','function','seconds'])),$stability['threads']['long']??[])]
+            ]],
             ['type'=>'ExpansionPanel','caption'=>'Zentrale Timerüberwachung (passiv)','expanded'=>false,'items'=>[
                 ['type'=>'Label','name'=>'TimerSummary125','caption'=>IAHTimerDiagnostics125::summary($timers)],
                 ['type'=>'Label','name'=>'TimerCoverage125','caption'=>$this->timerCoverage125($timers)],

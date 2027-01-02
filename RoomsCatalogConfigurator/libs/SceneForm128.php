@@ -25,7 +25,7 @@ final class RCCSceneForm128
         'instanceConfirmed'=>'Nur neue direkte Instanzen: bestätigen, dass die Instanz zur gewählten Versorgung gehört, alle betroffenen Verbraucher bekannt sind und keine unerkannte Bad-/Duschschutzgruppe betroffen ist. Aus = keine Freigabe.',
         'transitionMs'=>'Hue-Übergang in Millisekunden. 0 = vorgegebenen Übergang nicht ändern; 1–60000 = Übergang setzen, wenn die Instanz diese Funktion unterstützt.',
         'target'=>'Konkretes Ziel aus den geprüften Katalog-Schaltwegen. Lampen können aus unterschiedlichen Räumen stammen. Verfügbare Funktionen stehen im Namen.',
-        'type'=>'Nur die gewählte Aktion ist wirksam. EIN/AUS schaltet; Dimmen setzt Prozent; Farbe/Weiß/Effekt ggf. zusätzlich Prozent; WLED-Preset übernimmt das Preset unverändert.',
+        'type'=>'Nur die gewählte Aktion ist wirksam. EIN/AUS schaltet; Dimmen setzt Prozent; Farbe/Weiß/Effekt ggf. zusätzlich Prozent; WLED-Preset übernimmt das Preset unverändert und sendet kein vorheriges EIN. Damit Licht angeht, muss EIN im WLED-Preset gespeichert sein. Bei ausgeschalteter KNX-Versorgung gelten bis zur Erreichbarkeit die Startwerte des Geräts.',
         'percent'=>'0 = unverändert bei Farbe, Farbtemperatur und Effekt; beim Dimmen 1–100 erforderlich. EIN/AUS und Preset ignorieren diesen Wert.',
         'color'=>'Nur bei Aktion Farbe. RGB-Farbe, Schwarz (0) ist eine echte Farbe, nicht AUS. Andere Aktionen ignorieren den Wert.',
         'ct'=>'Nur bei Farbtemperatur: 153–500 Mired; kleinere Werte kälter, größere wärmer. Standard 370, 0 nicht zulässig.',
