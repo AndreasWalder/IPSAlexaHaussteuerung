@@ -14,8 +14,8 @@ trait RCCSceneEditor126
     private function sceneLampOptions130(array $targets,array $scenes):array
     {
         $opts=[];
-        foreach($targets as $id=>$t)$opts[$id]=$t['name'].' · '.implode(', ',IAHSceneInstance130::capabilities($t));
-        natcasesort($opts);
+        uasort($targets,static fn($a,$b)=>strnatcasecmp($a['name'],$b['name']));
+        foreach($targets as $id=>$t)$opts[$id]=RCCSceneForm128::targetCaption($t);
         foreach($scenes as $s)foreach($s['lamps'] as $l)$opts[$l['target']]??='Nicht mehr zugeordnet · '.$l['target'];
         return $opts;
     }
@@ -43,7 +43,7 @@ trait RCCSceneEditor126
                 if($known!==null)$t=$targets[$known];
                 else{$direct=true;$t=IAHSceneInstance130::inspect($instance);}
             }else $t=$targets[$l['target']??'']??[];
-            if($t)$message=$t['name'].' · '.implode(', ',IAHSceneInstance130::capabilities($t));
+            if($t)$message=RCCSceneForm128::targetCaption($t);
             if($direct)$message.=' · Versorgung und Verbraucher vor dem Speichern bestätigen.';
         }catch(Throwable $e){$message=$e->getMessage();}
         $caps=IAHSceneInstance130::capabilities($t);

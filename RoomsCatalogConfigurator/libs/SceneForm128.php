@@ -35,6 +35,23 @@ final class RCCSceneForm128
         'wledAddress'=>'Lokale IPv4 des exakt ausgewählten WLED-Controllers (z. B. aus der WLED-App); leer = keine echte Preset-Bestätigung, konservative Startwartezeit. Nur lesender Zugriff auf /json/state; bei Abweichung höchstens zwei Wiederholungen über Symcon.',
         'rebind'=>'Nur aktivieren, wenn die neue Zuordnung fachlich geprüft wurde. Übernimmt die aktuell ermittelte Zielsignatur beim Speichern.'
     ];
+    /** Display only. The option value and the persisted catalog reference never change. */
+    public static function objectCaption(string $name,int $id):string
+    {
+        return $id>0?'#'.$id.' · '.$name:$name.' · keine Objekt-ID';
+    }
+    public static function catalogOption(string $ref,array $row):array
+    {
+        $kind=$row['kind'];
+        $id=(int)($row['ids'][$kind==='light'?'command':$kind]??0);
+        if($kind==='light'&&!$id)$id=(int)($row['ids']['status']??0);
+        return ['caption'=>self::objectCaption($row['roomLabel'].' / '.$row['title'],$id),'value'=>$ref];
+    }
+    public static function targetCaption(array $t):string
+    {
+        $id=(int)($t['instance']??$t['ids']['power']??$t['ids']['dim']??$t['ids']['hueScene']??0);
+        return self::objectCaption($t['name'],$id).' · '.implode(', ',IAHSceneInstance130::capabilities($t));
+    }
     public static function help(string $key,string $label):array
     {
         return ['type'=>'PopupButton','caption'=>'?','width'=>'36px','popup'=>['caption'=>$label,'items'=>[['type'=>'Label','caption'=>self::HELP[$key]]]]];

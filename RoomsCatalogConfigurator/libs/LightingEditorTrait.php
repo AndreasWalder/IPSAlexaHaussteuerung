@@ -59,7 +59,7 @@ trait RCCLightingEditorTrait
         $motion=[['caption'=>'Nicht zugeordnet','value'=>'']];
         $lux=$motion;$values=[];$groups=[['caption'=>'Eigene Lichtregel','value'=>'']];
         foreach($rows as $ref=>$row) {
-            $option=['caption'=>$row['roomLabel'].' / '.$row['title'],'value'=>$ref];
+            $option=RCCSceneForm128::catalogOption($ref,$row);
             if($row['kind']==='motion') $motion[]=$option;
             if($row['kind']==='lux') $lux[]=$option;
             if($row['kind']!=='light') continue;

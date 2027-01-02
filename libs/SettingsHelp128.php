@@ -31,6 +31,7 @@ final class AWSettingsHelp128
                 'Interval'=>'Analyseintervall in Sekunden, Standard 20. Nicht als Geräte-Schaltintervall verwenden.',
                 'CatalogScriptID'=>'RoomsCatalog PROD; 0 = automatisch ermitteln, sofern eindeutig.',
                 'KnxLoggerInstance'=>'KNX-Logger-Instanz; keine Auswahl/0 = keine explizite Logger-Instanz.',
+                'KnxNames132'=>'Optionale lokale JSON-Datei mit ETS-Teilnehmer- und Gruppenadressnamen. Leer = nur Adressen anzeigen. Die Namen ändern keine Zuordnung und keine Schaltberechtigung. Nur die gültigen Gruppen-Telegrammzeilen des gewählten Loggers werden gezählt.',
                 'StabilityMonitoring131'=>'Standard EIN: alle 60 Sekunden Neustarts und laufende Threads beobachten. AUS stoppt die Stichproben; keine Geräteaktion. Windows-CPU/RAM nur mit optionalem externen Sampler.',
                 'RestartPushInstance131'=>'0/Keine = kein Push. Eine unterstützte WebFront- oder Kachelvisualisierungsinstanz auswählen, um nach einem erkannten Neustart eine Meldung anzufordern. Erstmessung ohne Push; Zustellung erst nach dem Neustart.',
                 'TimerMonitoring'=>'EIN analysiert die registrierten Modul-Timer; AUS deaktiviert die Timerüberwachung.',

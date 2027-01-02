@@ -40,7 +40,7 @@ final class IAHSceneInstance130
         $out=[''=>'Dauerhaft versorgt / extern eingeschaltet'];
         foreach($rows as $ref=>$r)if(($r['kind']??'')==='light'&&empty($r['rule']['groupRef'])&&empty($r['rule']['statusOnly'])&&
             IAHHuePowerTopology::knxPair($r)&&($r['rule']['statusMode']??'direct')==='direct')
-            $out[$ref]=$r['roomLabel'].' / '.$r['title'];
+            $out[$ref]='#'.$r['ids']['status'].' · '.$r['roomLabel'].' / '.$r['title'];
         return $out;
     }
     static function capabilities(array $t):array

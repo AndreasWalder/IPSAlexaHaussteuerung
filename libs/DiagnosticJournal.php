@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/HomeDiagnosticsCore.php';
+require_once __DIR__.'/KnxBus132.php';
 
 /** Bounded, local, per-instance JSONL ring. No raw script/trace/config dumps. */
 final class IAHDiagnosticJournal
@@ -157,7 +158,7 @@ final class IAHDiagnosticJournal
         $files=glob(rtrim($dir,'/\\').DIRECTORY_SEPARATOR.'*_KNXTrafficLog.jsonl')?:[];
         $files=array_values(array_filter($files,static fn($f)=>!is_link($f)&&preg_match('/^[0-9]{8}-[0-9]{6}_KNXTrafficLog\.jsonl$/D',basename($f))));
         sort($files,SORT_STRING);
-        $file=end($files);$rows=[];$gap=false;
+        $file=end($files);$rows=[];$allRows=[];$unclassified=0;$gap=false;
         if (!$file) return ['rows'=>[],'cursor'=>$cursor,'coverage'=>'no_logger_file','gap'=>false];
         $name=basename($file);clearstatcache(true,$file);$size=(int)filesize($file);$mtime=(int)filemtime($file);
         $same=($cursor['file']??'')===$name;
@@ -210,6 +211,8 @@ final class IAHDiagnosticJournal
                 $lastTelegram=max($lastTelegram,(float)$raw['unix']);
                 $limit=null; // Also valid for resumed traffic outside the light filter.
             }
+            $all=IAHKnxBus132::row($raw);
+            if($all!==null)$allRows[]=$all;else $unclassified++;
             $reason=IAHHomeDiagnosticsCore::telegramRejection($raw,$addressSet);
             if($reason!==null) {
                 $rejections[$reason]=($rejections[$reason]??0)+1;
@@ -235,7 +238,7 @@ final class IAHDiagnosticJournal
             'systemRows'=>$systemRows,'systemEventCounts'=>$systemEvents,'normalizedAddresses'=>$normalized,'rejectedReasons'=>$rejections,'outsideScopeTop'=>array_slice($outside,0,30,true),
             'invalidGaFormsTop'=>array_slice($forms,0,20,true)];
         $cursor=['file'=>$name,'offset'=>$offset,'discarding'=>$discarding,'lastRawAt'=>$lastRaw,'lastAcceptedAt'=>$lastAccepted,'lastTelegramAt'=>$lastTelegram,'activeLineLimit'=>$limit,'lastFilterRead'=>$filterRead];
-        return ['rows'=>$rows,'cursor'=>$cursor,'coverage'=>$addresses?'filtered':'no_mapped_addresses','gap'=>$gap||$limit!==null,
+        return ['rows'=>$rows,'allRows'=>$allRows,'unclassified'=>$unclassified,'cursor'=>$cursor,'coverage'=>$addresses?'filtered':'no_mapped_addresses','gap'=>$gap||$limit!==null,
             'observation'=>['file'=>$name,'fileMtime'=>$mtime?:null,'fileBytes'=>$size,'offset'=>$offset,'pendingBytes'=>max(0,$size-$offset),
                 'rawRowsRead'=>$count,'acceptedRows'=>count($rows),'invalidRows'=>$invalid,'incompleteTail'=>$incomplete,'discarding'=>$discarding,
                 'lastRawAt'=>$lastRaw?:null,'lastAcceptedAt'=>$lastAccepted?:null,'lastTelegramAt'=>$lastTelegram?:null,'activeLineLimit'=>$limit,'addressFilterCount'=>count($addressSet),'lastFilterRead'=>$filterRead]];

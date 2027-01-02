@@ -33,6 +33,8 @@ class IPSHomeDiagnostics extends IPSModule
         $this->RegisterPropertyBoolean('Active',false);
         $this->RegisterPropertyInteger('CatalogScriptID',0);
         $this->RegisterPropertyInteger('KnxLoggerInstance',0);
+        $this->RegisterPropertyString('KnxNames132','');
+        $this->RegisterAttributeString('KnxBaseline132','{}');
         $this->RegisterPropertyBoolean('UseTrace',true);
         $this->RegisterPropertyBoolean('AllowVoiceSummary',false);
         $this->RegisterPropertyInteger('Interval',20);
@@ -421,20 +423,32 @@ class IPSHomeDiagnostics extends IPSModule
                 if (count($loggers)===1) $logger=(int)reset($loggers);
             }
             $knxData=['coverage'=>'logger_not_selected','gap'=>false,'rows'=>[]];
+            $cursor=json_decode($this->ReadAttributeString('KnxCursor'),true)?:[];
+            $bus=IAHKnxBus132::unpack($cursor['bus132']??null);
             if ($logger>0 && IPS_InstanceExists($logger) && strcasecmp((string)(IPS_GetInstance($logger)['ModuleInfo']['ModuleID']??''),'{E26AE98C-1FC9-755B-E766-3FB448A345A7}')===0) {
                 $dir=(string)IPS_GetProperty($logger,'LogPath');
                 if ($dir==='') $dir=rtrim(IPS_GetKernelDir(),'/\\').DIRECTORY_SEPARATOR.'logs'.DIRECTORY_SEPARATOR.'knx';
                 $scopeGA=array_values(array_unique(array_merge($knx['addresses'],IJSBlindTelegramWindow::addresses())));
-                $knxData=IAHDiagnosticJournal::readKnx($dir,json_decode($this->ReadAttributeString('KnxCursor'),true)?:[],$scopeGA);
+                $loggerKey=hash('sha256',$logger.'|'.$dir);
+                if(isset($cursor['loggerKey132'])&&$cursor['loggerKey132']!==$loggerKey){$cursor=[];$bus=[];}
+                $knxData=IAHDiagnosticJournal::readKnx($dir,$cursor,$scopeGA);
                 $blindCache=IJSBlindTelegramWindow::collect(json_decode($this->GetBuffer('BlindKnx'),true)?:[],
                     $knxData['rows'],time(),$knxData['gap']);
                 $this->SetBuffer('BlindKnx',IAHLightingCatalog::json($blindCache));
                 $knxData['rows']=array_values(array_filter($knxData['rows'],static fn($r)=>in_array($r['ga'],$knx['addresses'],true)));
                 $journal->append($knxData['rows']);
-                $this->WriteAttributeString('KnxCursor',IAHLightingCatalog::json($knxData['cursor']));
                 $knxData['loggerActive']=(bool)IPS_GetProperty($logger,'Active');
                 $knxData['observation']['configuredMaxLines']=(int)IPS_GetProperty($logger,'MaxLinesPerFile');
+                $cursor=$knxData['cursor'];$cursor['loggerKey132']=$loggerKey;
             }
+            // All group telegrams are counted before the existing RoomsCatalog filter; no second journal.
+            $bus=IAHKnxBus132::observe($bus,$knxData['allRows']??[],time(),(bool)($knxData['gap']??false)||!isset($knxData['observation']['file']),
+                (bool)($knxData['loggerActive']??false),(int)($knxData['observation']['pendingBytes']??0),(int)($knxData['unclassified']??0));
+            $cursor['bus132']=IAHKnxBus132::pack($bus);
+            $this->WriteAttributeString('KnxCursor',IAHLightingCatalog::json($cursor));
+            unset($knxData['allRows'],$cursor);
+            $result['knxBus132']=$this->knxBusReport132($bus);
+            unset($bus);
             $trace=$this->traces($result['variables']);
             $journal->append($trace['rows']);
             $scope=self::eventFilter($result['variables'],$knx['addresses']);
@@ -547,6 +561,32 @@ class IPSHomeDiagnostics extends IPSModule
         }
     }
 
+    private function knxBusReport132(?array $state=null):array
+    {
+        if($state===null){
+            $cursor=json_decode($this->ReadAttributeString('KnxCursor'),true)?:[];
+            $state=IAHKnxBus132::unpack($cursor['bus132']??null);
+        }
+        $baseline=json_decode($this->ReadAttributeString('KnxBaseline132'),true)?:[];
+        if(($baseline['startedAt']??null)!==($state['startedAt']??0))$baseline=[];
+        $r=IAHKnxBus132::report($state,time(),IAHKnxBus132::names($this->ReadPropertyString('KnxNames132')),$baseline);
+        $r['state']=!$this->ReadPropertyBoolean('Active')?'disabled':(empty($r['at'])?'not_started':(time()-$r['at']>180?'stale':(!$r['loggerActive']?'logger_inactive':'observing')));
+        return $r;
+    }
+
+    public function GetKnxBus132():string
+    {
+        return IAHLightingCatalog::json($this->knxBusReport132());
+    }
+
+    public function SaveKnxBaseline132():string
+    {
+        $r=$this->knxBusReport132();
+        $count=$r['comparison']['current24Complete'];
+        if($r['state']!=='observing'||$count===null)return 'Noch keine 24 vollständigen Beobachtungsstunden ohne erkannte Lücke.';
+        $this->WriteAttributeString('KnxBaseline132',IAHLightingCatalog::json(['at'=>time(),'end'=>intdiv(time(),3600)*3600,'count'=>$count,'startedAt'=>$r['startedAt']]));
+        return 'Vergleichsbasis gespeichert: '.$count.' Telegrammzeilen in 24 vollständigen Stunden. Keine Geräteaktion.';
+    }
     public function GetReport(): string
     {
         return IAHLightingCatalog::json($this->readDiagnostic('Report'));
@@ -661,6 +701,7 @@ class IPSHomeDiagnostics extends IPSModule
             $warnings['comparison']=IAHUnifiedHouseDiagnostics::warningSummary($warnings['messages']??[],(int)($state['baselineAt']??0),time());
             $report['timerMonitoring']=$this->timerReport125();
             $report['stability131']=$this->stabilityReport131();
+            $report['knxBus132']=$this->knxBusReport132();
             $report['lightingGatewayReview']=IAHLightingMigration105::gatewayReview($warnings['incidents']??[]);
             $report['knxTraffic121']=['timeouts'=>IAHKnxTraffic121::timeouts($warnings['incidents']??[]),'maintenance'=>IAHKnxMaintenance121::statuses(),'deviceActions'=>0];
             $report['irrigation']['archiveHistory121']=IAHIrrigationHistory121::collect($catalog,$report['irrigation']['rows']??[],time());
@@ -1010,6 +1051,12 @@ class IPSHomeDiagnostics extends IPSModule
             'callback_without_journal'=>'Nachrichten empfangen, Journal hinkt nach','recent_observation'=>'Aktuelle Beobachtungen',
             'no_recent_observation'=>'Keine aktuelle Beobachtung',default=>'Noch unbekannt'};
         $timers=$this->timerReport125();
+        $bus=$this->knxBusReport132();
+        $comparison=$bus['comparison'];
+        $busColumns=static function(array $fields):array{
+            $cols=[];foreach($fields as $key=>$label)$cols[]=['name'=>$key,'caption'=>$label,'width'=>$key==='note'?'auto':($key==='name'?(isset($fields['note'])?'260px':'auto'):'115px'),'save'=>false];return $cols;
+        };
+        $hourRows=[];foreach(array_reverse($bus['hourly']) as $row)$hourRows[]=['hour'=>date('d.m. H:i',$row['hour']),'count'=>$row['count'],'complete'=>$row['complete']?'Ja':'Teil/Lücke'];
         $stability=$this->stabilityReport131();
         $restartRows=[];foreach($stability['restarts']??[] as $r)$restartRows[]=['at'=>date('d.m.Y H:i:s',$r['at']),'note'=>$r['reason'],'push'=>$r['push']??'—'];
         $timerColumns=$columns(['id'=>'Timer-ID','instance'=>'Instanz-ID','owner'=>'Instanz','module'=>'Modul','name'=>'Timer','interval'=>'Intervall','lastRun'=>'Letzter Lauf','nextRun'=>'Nächster Lauf','note'=>'Beobachtung']);
@@ -1019,6 +1066,7 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'CheckBox','name'=>'Active','caption'=>'Diagnose aktivieren'],
             ['type'=>'SelectScript','name'=>'CatalogScriptID','caption'=>'RoomsCatalog PROD (0 = automatisch)'],
             ['type'=>'SelectInstance','name'=>'KnxLoggerInstance','caption'=>'KNXDeviceTools Traffic Logger (0 = automatisch)'],
+            ['type'=>'SelectFile','name'=>'KnxNames132','caption'=>'ETS-Teilnehmer- und GA-Namen (JSON, optional)','extensions'=>'.json'],
             ['type'=>'NumberSpinner','name'=>'KnxLightingMainGroup','caption'=>'KNX-Licht-Hauptgruppe für Suchkandidaten (-1 = aus)','minimum'=>-1,'maximum'=>31],
             ['type'=>'CheckBox','name'=>'UseTrace','caption'=>'Insight-Traces nutzen falls verfügbar'],
             ['type'=>'CheckBox','name'=>'AllowVoiceSummary','caption'=>'Alexa aggregierte Diagnose erlauben (nur lesend)'],
@@ -1030,6 +1078,18 @@ class IPSHomeDiagnostics extends IPSModule
             ['type'=>'Select','name'=>'ReportRoom','caption'=>'Raumfilter (Übernehmen)','options'=>$options]
         ],'actions'=>[
             ['type'=>'Button','caption'=>'Diagnose + Inventar aktualisieren','onClick'=>'IHD_RefreshInventory($id); IHD_RefreshConfigurationResults($id);'],
+            ['type'=>'ExpansionPanel','caption'=>'KNX-Verkehr – alle Gruppenadressen (passiv)','expanded'=>false,'items'=>[
+                ['type'=>'Label','caption'=>'Status: '.$bus['state'].' · Namensdatei: '.$bus['namesState'].' · Ist-Zähler: '.$bus['total'].' Telegrammzeilen · Messbeginn: '.($bus['startedAt']?date('d.m.Y H:i',$bus['startedAt']):'—').' · Nicht klassifizierte Zeilen seit Beginn: '.$bus['unclassifiedSinceStart'].' · Begrenzte Ranglistenzeilen: '.$bus['droppedRankRows']],
+                ['type'=>'Label','caption'=>$bus['note']],
+                ['type'=>'Label','caption'=>'Letzte 24 vollständige Stunden: '.($comparison['current24Complete']??'noch keine vollständige Messung').' · Vorherige 24 Stunden: '.($comparison['previous24Complete']??'—').' · Änderung: '.($comparison['changePct']===null?'—':$comparison['changePct'].' %') .' · Vergleich gleicher lückenfreier Stunden: '.$comparison['matchedHours'].' h · '.($comparison['matchedChangePct']===null?'—':$comparison['matchedChangePct'].' %').' · Gespeicherte Vergleichsbasis: '.($comparison['baseline']['count']??'—').' · Differenz: '.($comparison['baselineChangePct']===null?'—':$comparison['baselineChangePct'].' %')],
+                ['type'=>'Button','caption'=>'Aktuelle 24h als Vergleichsbasis speichern','confirm'=>'Vorhandene Vergleichsbasis durch die letzten 24 vollständigen Stunden ersetzen?','onClick'=>'echo IHD_SaveKnxBaseline132($id); IHD_RefreshConfigurationResults($id);'],
+                ['type'=>'Button','caption'=>'KNX-Verkehr JSON anzeigen','onClick'=>'echo IHD_GetKnxBus132($id);'],
+                ['type'=>'List','name'=>'KnxParticipants132','caption'=>'Teilnehmer – erfasste Telegramme','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>$busColumns(['pa'=>'Phys. Adresse','name'=>'ETS-Teilnehmer','count'=>'24h-Blöcke','lastHour'=>'Letzte Stunde','share'=>'Anteil %']),'values'=>$bus['participants']],
+                ['type'=>'List','name'=>'KnxGroups132','caption'=>'Gruppenadressen – erfasste Telegramme','rowCount'=>18,'add'=>false,'delete'=>false,'columns'=>$busColumns(['ga'=>'GA','name'=>'ETS-Name','count'=>'24h-Blöcke','lastHour'=>'Letzte Stunde','share'=>'Anteil %']),'values'=>$bus['groups']],
+                ['type'=>'List','name'=>'KnxRoutes132','caption'=>'Häufigste Teilnehmer/GA-Kombinationen (max. 200)','rowCount'=>15,'add'=>false,'delete'=>false,'columns'=>$busColumns(['pa'=>'Absender','ga'=>'GA','name'=>'ETS-Name','count'=>'Telegramme','note'=>'Prüfvorschlag']),'values'=>$bus['routes']],
+                ['type'=>'List','name'=>'KnxCycles132','caption'=>'Zyklisch unveränderte Werte – aktuelle Folge','rowCount'=>15,'add'=>false,'delete'=>false,'columns'=>$busColumns(['pa'=>'Absender','ga'=>'GA','name'=>'ETS-Name','interval'=>'Intervall s','run'=>'Folge','count'=>'Telegramme','perDayProjection'=>'Projektion/Tag','note'=>'Prüfung']),'values'=>$bus['cycles']],
+                ['type'=>'List','name'=>'KnxHourly132','caption'=>'Stundenhistorie (7 Tage)','rowCount'=>24,'add'=>false,'delete'=>false,'columns'=>$busColumns(['hour'=>'Stunde','count'=>'Telegramme','complete'=>'Vollständig']),'values'=>$hourRows]
+            ]],
             ['type'=>'ExpansionPanel','caption'=>'Symcon-Stabilität (passiv)','expanded'=>false,'items'=>[
                 ['type'=>'Label','caption'=>IAHStability131::summary($stability)],
                 ['type'=>'Label','caption'=>'Thread-Stichprobe alle 60 s; kurze Überlappungen können unentdeckt bleiben. Windows-Prozessdaten nur mit optionalem externen Sampler.'],
