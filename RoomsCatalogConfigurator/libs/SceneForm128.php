@@ -20,6 +20,10 @@ final class RCCSceneForm128
         'button'=>'Optionale separate boolesche EIN-Impulsvariable des Glastasters. Keine/0 = kein direkter Taster-Auslöser. Nicht die Schalt- oder Statusvariable einer Ziellampe verwenden.',
         'alexa'=>'EIN = diese freigegebene PROD-Szene darf über Alexa gestartet werden. AUS = keine Alexa-Ausführung.',
         'enabled'=>'EIN = nach PROD-Übernahme ausführbar, sofern zentral freigegeben. AUS = Entwurf. EDIT-Livetest bleibt bewusst separat. Geänderte Lampen einer bereits freigegebenen Szene setzen die Freigabe zurück.',
+        'instancePick'=>'Keine/0 = bisherige Kataloglampe verwenden. Andernfalls eine Symcon-Instanz aus dem Objektbaum auswählen. Unterstützte Lichtfunktionen werden aus den nativen Variablen und Profilen ermittelt. Vorhandene Katalog-Schaltwege haben Vorrang.',
+        'supplyRef'=>'Nur neue direkte Instanzen: bestätigte separate KNX-Lichtstatus-Rückmeldung. Leer = dauerhaft versorgt oder extern eingeschaltet. Diese Auswahl schaltet keine KNX-Versorgung ein.',
+        'instanceConfirmed'=>'Nur neue direkte Instanzen: bestätigen, dass die Instanz zur gewählten Versorgung gehört, alle betroffenen Verbraucher bekannt sind und keine unerkannte Bad-/Duschschutzgruppe betroffen ist. Aus = keine Freigabe.',
+        'transitionMs'=>'Hue-Übergang in Millisekunden. 0 = vorgegebenen Übergang nicht ändern; 1–60000 = Übergang setzen, wenn die Instanz diese Funktion unterstützt.',
         'target'=>'Konkretes Ziel aus den geprüften Katalog-Schaltwegen. Lampen können aus unterschiedlichen Räumen stammen. Verfügbare Funktionen stehen im Namen.',
         'type'=>'Nur die gewählte Aktion ist wirksam. EIN/AUS schaltet; Dimmen setzt Prozent; Farbe/Weiß/Effekt ggf. zusätzlich Prozent; WLED-Preset übernimmt das Preset unverändert.',
         'percent'=>'0 = unverändert bei Farbe, Farbtemperatur und Effekt; beim Dimmen 1–100 erforderlich. EIN/AUS und Preset ignorieren diesen Wert.',
@@ -49,7 +53,7 @@ final class RCCSceneForm128
     {
         $rows=[];
         foreach($lamps as $uid=>$l){
-            $l['uid']=(string)$uid;$l['rebind']=false;$l['offAfter']??=0;$l['wledAddress']??='';
+            $l['uid']=(string)$uid;$l['rebind']=false;$l['offAfter']??=0;$l['wledAddress']??='';$l['instancePick']??=0;$l['supplyRef']??='';$l['instanceConfirmed']??=false;$l['transitionMs']??=0;
             $l['color']=self::rgb($l['color']??0);
             unset($l['signature']);$rows[]=$l;
         }
@@ -58,7 +62,7 @@ final class RCCSceneForm128
 
     /** Normalize only the submitted settings; never accept an arbitrary
      * signature from the frontend or silently refresh an old binding. */
-    public static function saveLamps(array $input,array $existing,array $targets):array
+    public static function saveLamps(array $input,array $existing,array $targets,?array $catalogRows=null):array
     {
         $out=[];
         foreach($input as $l){
@@ -69,14 +73,24 @@ final class RCCSceneForm128
             IAHDynamicScenes126::check(!isset($out[$uid]),'Lampenzeile doppelt');
             $old=$existing[$uid]??[];
             $target=$l['target']??'';
+            $instance=$l['instancePick']??0;$direct=[];
+            if($instance!==0){
+                IAHDynamicScenes126::check(is_int($instance)&&$instance>0&&$catalogRows!==null,'Instanzauswahl ungültig');
+                $supply=$l['supplyRef']??'';$confirmed=$l['instanceConfirmed']??false;
+                IAHDynamicScenes126::check(is_string($supply)&&is_bool($confirmed),'Instanzzuordnung ungültig');
+                [$target,$resolved]=IAHSceneInstance130::target($instance,$supply,$confirmed,$catalogRows,$targets);
+                $targets[$target]=$resolved;
+                if(!empty($resolved['direct130']))$direct=['instancePick'=>$instance,'supplyRef'=>$supply,'instanceConfirmed'=>$confirmed];
+            }
             $sameTarget=($old['target']??null)===$target&&!($l['rebind']??false);
             IAHDynamicScenes126::check(is_string($target)&&($sameTarget||isset($targets[$target])),'Ziel nicht verfügbar');
             $entry=['uid'=>$uid,'target'=>$target,'type'=>$l['type']??'on','percent'=>$l['percent']??0,
                 'color'=>self::rgb($l['color']??0),'ct'=>$l['ct']??370,'preset'=>$l['preset']??1,'effect'=>$l['effect']??0];
-            foreach(['offAfter'=>0,'wledAddress'=>''] as $k=>$default){
+            foreach(['offAfter'=>0,'wledAddress'=>'','transitionMs'=>0] as $k=>$default){
                 $value=$l[$k]??$old[$k]??$default;
                 if($value!==$default||array_key_exists($k,$old))$entry[$k]=$value;
             }
+            $entry+=$direct;
             $entry['signature']=$sameTarget?($old['signature']??''):$targets[$target]['signature'];
             // Keep the existing representation when the numeric RGB value did
             // not change, except when correcting a legacy integer RGB action.

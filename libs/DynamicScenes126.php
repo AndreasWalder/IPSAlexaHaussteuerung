@@ -4,13 +4,14 @@ require_once __DIR__.'/SmartOff117.php';
 require_once __DIR__.'/SmartLightingStatus.php';
 require_once __DIR__.'/LivingRoomHue124.php';
 require_once __DIR__.'/SceneFollowup129.php';
+require_once __DIR__.'/SceneInstance130.php';
 
 final class IAHDynamicScenes126
 {
     const MODULE='{E7FC80FB-7CB6-48C4-AD53-8F5680C072B6}';
     const MODES=['manual'=>'Manuell','motion'=>'Neue Bewegung','clock'=>'Uhrzeit','interval'=>'Intervall','lux'=>'Unter Lux-Grenze','mode'=>'Tag-/Nachtwechsel','power'=>'Bei jedem Einschalten'];
     const PERIODS=['any'=>'Immer','day'=>'Tag','night'=>'Nacht'];
-    const TYPES=['on'=>'EIN','off'=>'AUS','dim'=>'Dimmen','rgb'=>'Farbe','ct'=>'Farbtemperatur','preset'=>'WLED-Preset','effect'=>'WLED-Effekt'];
+    const TYPES=['on'=>'EIN','off'=>'AUS','dim'=>'Dimmen','rgb'=>'Farbe','ct'=>'Farbtemperatur','preset'=>'WLED-Preset','effect'=>'WLED-Effekt','hueScene'=>'Hue-Szene aktivieren'];
     const DEFAULTS=['room'=>'all','name'=>'','period'=>'any','trigger'=>'manual','motion'=>'','lux'=>'','limit'=>50,'clock'=>'18:00','minutes'=>30,'hold'=>30,'button'=>0,'enabled'=>false,'alexa'=>false,'rotation'=>'','shuffle'=>false,'powerTrigger'=>0];
     static function scenes(array $c):array{return $c['global']['dynamicScenes126']??[];}
     static function check(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
@@ -47,7 +48,7 @@ final class IAHDynamicScenes126
         }
         return compact('name','ids','feeds','protect','wait','online','scale','instance','wled');
     }
-    static function targets(array $rows):array
+    static function targets(array $rows,array $scenes=[]):array
     {
         $out=[];$owners=[];$byCommand=[];
         foreach($rows as $ref=>$r){
@@ -136,6 +137,19 @@ final class IAHDynamicScenes126
             }
             $t['signature']=hash('sha256',json_encode([$t['ids'],$t['feeds'],$t['scale'],$t['instance']??0,$identity]));
         }unset($t);
+        foreach($out as &$t)if(isset($t['instance']))$t['transition']=IAHSceneInstance130::transition($t['instance']);
+        unset($t);
+        $base=$out;$directKeys=[];
+        foreach($scenes as $s)foreach($s['lamps']??[] as $l)if(!empty($l['instancePick'])){
+            try{
+                [$key,$t]=IAHSceneInstance130::target((int)$l['instancePick'],(string)($l['supplyRef']??''),($l['instanceConfirmed']??false)===true,$rows,$base);
+                if($key===($l['target']??'')){
+                    $out[$key]=$t;
+                    if(!empty($t['direct130']))$directKeys[$t['instance']][$key]=true;
+                }
+            }catch(Throwable $e){}
+        }
+        foreach($directKeys as $keys)if(count($keys)>1)foreach($keys as $key=>$_)unset($out[$key]);
         return $out;
     }
     static function header(array $s,array $rows):void
@@ -158,21 +172,29 @@ final class IAHDynamicScenes126
             $key=$l['target'];$t=$targets[$key]??null;
             self::check($t&&$t['signature']===($l['signature']??''),'Zuordnung geändert – Lampe erneut auswählen');
             $m=$l['type'];$ids=$t['ids'];$name=$t['name'];$names[]=$name;
-            self::check(isset(self::TYPES[$m])&&!isset($members[$key]),$name.' doppelt oder ungültig');
+            self::check(isset(IAHSceneInstance130::capabilities($t)[$m])&&!isset($members[$key]),$name.' doppelt oder ungültig');
             $members[$key]=true;
+            if(!empty($t['instance'])){self::check(!isset($members['instance:'.$t['instance']]),$name.' · Instanz doppelt');$members['instance:'.$t['instance']]=true;}
             $off=$l['offAfter']??0;$address=$l['wledAddress']??'';
             self::check(is_int($off)&&($off===0||($off>=5&&$off<=3600)),'Automatisch AUS: 0 oder 5–3600 Sekunden');
             self::check(is_string($address)&&($address===''||(!empty($t['wled'])&&IAHSceneFollowup129::privateAddress($address))),$name.' · lokale WLED-IPv4 prüfen');
-            self::check(!$off||($m!=='off'&&!$t['protect']&&!empty($t['instance'])&&!empty($ids['power'])),$name.' · automatisches AUS nur bei ungeschütztem Hue/WLED-Ziel');
+            self::check(!$off||($m!=='off'&&!$t['protect']&&empty($t['noTimedOff130'])&&!empty($t['instance'])&&!empty($ids['power'])),$name.' · automatisches AUS nur bei ungeschütztem Hue/WLED-Ziel');
             // The address is opt-in and specific to the selected native target.
             // No fallback to a guessed IP or to the MQTT command value.
             if($m==='preset'&&!empty($t['wled'])&&$address===''&&$t['feeds'])$wait=max($wait,15);
             if($off||$m==='preset'&&!empty($t['wled']))$follow[$key]=['target'=>$key,'signature'=>$t['signature'],'name'=>$name,
                 'ids'=>$ids,'feeds'=>$t['feeds'],'address'=>$address,'preset'=>$m==='preset'?$l['preset']:null,'offAfter'=>$off];
 
-            self::check(!$auto||!$t['protect']||!in_array($m,['off','preset','effect'],true),$name.' · Ausschalt-/Badschutz');
+            self::check(!$auto||!$t['protect']||!in_array($m,['off','preset','effect','hueScene'],true),$name.' · Ausschalt-/Badschutz');
             $v=$l['percent'];self::check(is_int($v)&&$v>=0&&$v<=100,'Helligkeit 0–100');
             $steps=[];
+            $transition=$l['transitionMs']??0;
+            self::check(is_int($transition)&&$transition>=0&&$transition<=60*1000,'Übergang 0–60000 ms');
+            if($transition){
+                self::check(!empty($t['transition'])&&$m!=='hueScene','Übergang nicht verfügbar');
+                $ids['transition']=$t['transition'];$steps['transition']=$transition;
+            }
+            if($m==='hueScene')$steps['hueScene']='activate';
             if($m!=='off'){
                 foreach($t['feeds'] as $sid=>$cmd)$feeds[$sid]=$cmd;
                 $wait=max($wait,$t['wait']??0);
@@ -196,7 +218,7 @@ final class IAHDynamicScenes126
                 $id=$ids[$role]??0;
                 self::check($id&&!isset($writes[$id]),$name.' · Funktion fehlt oder Ziel doppelt: '.$role);
                 $writes[$id]=$value;
-                $checks[$id]=[$name,$role,$role==='power'?($t['status']??$id):$id];
+                $checks[$id]=[$name,$role,$role==='power'?($t['status']??$id):($role==='hueScene'?0:$id)];
             }
         }
         if(!empty($s['button']))foreach($checks as $check)self::check($check[2]!==$s['button'],'Taster darf keine Zielrückmeldung sein');

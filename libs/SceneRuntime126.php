@@ -80,7 +80,7 @@ trait IAHSceneRuntime126
     }
     private function sceneSend126(int $id,$value,array &$sent):void
     {
-        IAHDynamicScenes126::check(IAHDynamicScenes126::writable($id,is_bool($value)?0:1),'Ziel gesperrt #'.$id);
+        IAHDynamicScenes126::check(IAHDynamicScenes126::writable($id,is_bool($value)?0:(is_string($value)?3:1))&&(!is_string($value)||($value==='activate'&&IAHSceneInstance130::profile($id)==='PhilipsHUE.Scene')),'Ziel gesperrt #'.$id);
         if(RequestAction($id,$value)===false)throw new RuntimeException('Aktion abgelehnt #'.$id);
         $sent[$id]=$value;
     }
@@ -163,7 +163,7 @@ trait IAHSceneRuntime126
             if($source==='Alexa'){if(empty($s['alexa']))return 'Alexa gesperrt';}
             elseif($source!=='Symcon'&&(!$s['button']||$source!=='button:'.$s['button']))return 'Unbekannter Auslöser';
             $rows=IAHLightingCatalog::rows($cat);$state=$this->sceneState126($hash);
-            $msg=$this->sceneExecute126($key,$s,$rows,$state,$source,IAHDynamicScenes126::targets($rows));
+            $msg=$this->sceneExecute126($key,$s,$rows,$state,$source,IAHDynamicScenes126::targets($rows,[$s]));
             $this->WriteAttributeString('SceneState126',IAHLightingCatalog::json($state));
             $this->scenePendingTimer128($state);
             return $msg;
@@ -184,7 +184,7 @@ trait IAHSceneRuntime126
         $rows=IAHLightingCatalog::rows($cat);
         // Keep the stored scene untouched. Only this manual test is armed.
         $scene['enabled']=true;
-        return [$scene,$rows,IAHDynamicScenes126::targets($rows)];
+        return [$scene,$rows,IAHDynamicScenes126::targets($rows,[$scene])];
     }
 
     public function TestEditScene127(int $editor,string $key,string $hash):string
@@ -304,7 +304,7 @@ trait IAHSceneRuntime126
         if(!IPS_SemaphoreEnter($this->sceneLock126(),100))return ['reason'=>'Szenensteuerung beschäftigt'];
         try{
             $scenes=IAHDynamicScenes126::scenes($cat);$state=$this->sceneState126($hash);
-            $now=time();$items=[];$actions=0;$targets=$scenes?IAHDynamicScenes126::targets($rows):[];
+            $now=time();$items=[];$actions=0;$targets=$scenes?IAHDynamicScenes126::targets($rows,$scenes):[];
             if($allow)$this->sceneButtons126($scenes,$targets);
             $armed=$this->ReadPropertyBoolean('SceneActions126');$auto=$armed&&$this->ReadPropertyBoolean('SceneAuto126');
             $groups=[];$feedback=[];
@@ -324,7 +324,7 @@ trait IAHSceneRuntime126
                         continue;
                     }
                     $feedback[]=['name'=>$name,'role'=>$role,'id'=>$sid,'expected'=>$expected,'actual'=>$role==='preset'?null:($v['value']??null),'updated'=>$v['updated']??0,
-                        'result'=>$role==='preset'?'Preset angefordert, keine unabhängige Rückmeldung':(!$fresh?'Keine neuere Meldung':(($v['value']??null)===$expected?'Wert stimmt überein':'Abweichung'))];
+                        'result'=>$role==='hueScene'?'Hue-Szene angefordert, keine unabhängige Bestätigung':($role==='preset'?'Preset angefordert, keine unabhängige Rückmeldung':(!$fresh?'Keine neuere Meldung':(($v['value']??null)===$expected?'Wert stimmt überein':'Abweichung')))];
                 }
             }
             foreach($scenes as $key=>$s){
